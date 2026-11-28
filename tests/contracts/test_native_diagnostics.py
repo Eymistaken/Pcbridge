@@ -21,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+READINESS_RS = (ROOT / "rust" / "crates" / "pcbridge-native" / "src" / "platform" / "linux"
+                / "readiness.rs")
 
 from pcbridge.config import NativeSpec, load_config  # noqa: E402
 from pcbridge.native import diagnostics, fetch  # noqa: E402
@@ -276,11 +278,12 @@ class NativeDiagnostics(unittest.TestCase):
             [m for m in self.levels(findings, "info") if m.startswith(("input.", "window.", "capture."))]
         )
 
+    @unittest.skipUnless(READINESS_RS.exists(), "the Rust sources are not in this tree")
     def test_the_by_design_reasons_are_the_helpers_own_words(self) -> None:
         # Matched exactly: if the helper rewords one, this fails here instead
-        # of the doctor line quietly turning back into a warning.
-        source = (ROOT / "rust" / "crates" / "pcbridge-native" / "src" / "platform" / "linux"
-                  / "readiness.rs").read_text(encoding="utf-8")
+        # of the doctor line quietly turning back into a warning. The package
+        # builds run the tests without the Rust tree; CI has it.
+        source = READINESS_RS.read_text(encoding="utf-8")
         for name, reason in diagnostics.BY_DESIGN_DEGRADED.items():
             with self.subTest(name):
                 self.assertIn(f'"name": "{name}"', source)
