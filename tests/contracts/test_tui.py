@@ -301,6 +301,39 @@ class FrameTests(unittest.TestCase):
 
         run(go())
 
+    def test_degraded_by_design_is_healthy_in_the_desktop_pane(self) -> None:
+        # "info" is what diagnostics gives the degraded-by-design entries;
+        # only "warn" draws the warning triangle.
+        class ByDesign(FakeBackend):
+            def __init__(self, keyboard_level):
+                super().__init__()
+                self.keyboard_level = keyboard_level
+
+            def native(self, cfg):
+                info = super().native(cfg)
+                info["findings"] = [
+                    (self.keyboard_level if t.startswith("input.keyboard") else
+                     "info" if level == "warn" else level, t)
+                    for level, t in info["findings"]]
+                return info
+
+        async def go(keyboard_level):
+            app = PcbridgeApp(ByDesign(keyboard_level))
+            async with app.run_test(size=SIZE) as pilot:
+                await settle(app, pilot)
+                await pilot.press("2")
+                await settle(app, pilot)
+                return text_of(app, "#perm-left") + " " + text_of(app, "#perm-right")
+
+        healthy = run(go("info"))
+        self.assertNotIn("▲", healthy)
+        self.assertIn("✓ keyboard", healthy)
+        self.assertIn("✓ window", healthy)
+        warned = run(go("warn"))
+        self.assertIn("▲ keyboard", warned)
+        self.assertIn("· degraded", warned)
+        self.assertIn("✓ pointer", warned)
+
     def test_a_broken_config_still_opens(self) -> None:
         backend = FakeBackend(config_error="port must be a number")
 

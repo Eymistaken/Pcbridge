@@ -211,10 +211,80 @@ class NativeDiagnostics(unittest.TestCase):
                 ],
             },
         )
-        warnings = self.levels(self.run_diagnose(probe=lambda _path: degraded), "warn")
+        info = self.levels(self.run_diagnose(probe=lambda _path: degraded), "info")
         self.assertTrue(
-            any("window.list" in m and "accessibility-visible" in m for m in warnings), warnings
+            any("window.list" in m and "accessibility-visible" in m for m in info), info
         )
+
+    def test_degraded_by_design_is_information_not_a_warning(self) -> None:
+        # What the helper reports on a healthy GNOME desktop (2026-11-28):
+        # doctor ended with these four warnings on every machine.
+        healthy = (
+            "2294156a1b2c",
+            {
+                "backend": "linux.mutter.pipewire",
+                "capabilities": [
+                    *SUPPORTED[1]["capabilities"],
+                    {"name": "input.keyboard", "status": "degraded",
+                     "permission_scope": "os.keyboard",
+                     "reason": "device access is checked on the first explicit keyboard request"},
+                    {"name": "input.pointer", "status": "degraded",
+                     "permission_scope": "os.pointer",
+                     "reason": "device access is checked on the first explicit pointer request"},
+                    {"name": "input.pointer_relative", "status": "degraded",
+                     "permission_scope": "os.pointer",
+                     "reason": "device access is checked on the first explicit pointer request"},
+                    {"name": "window.list", "status": "degraded",
+                     "limitations": ["Only accessibility-visible applications are listed."]},
+                ],
+            },
+        )
+        findings = self.run_diagnose(probe=lambda _path: healthy)
+        self.assertEqual(self.levels(findings, "warn"), [])
+        self.assertEqual(self.levels(findings, "fail"), [])
+        info = " | ".join(self.levels(findings, "info"))
+        for name in ("input.keyboard", "input.pointer", "input.pointer_relative", "window.list"):
+            self.assertIn(f"{name}: degraded (linux.mutter.pipewire)", info)
+        self.assertIn("first explicit keyboard request", info)
+
+    def test_a_degraded_entry_for_any_other_reason_stays_a_warning(self) -> None:
+        other = (
+            "2294156a1b2c",
+            {
+                "backend": "linux.mutter.pipewire",
+                "capabilities": [
+                    *SUPPORTED[1]["capabilities"],
+                    {"name": "input.keyboard", "status": "degraded",
+                     "reason": "the virtual keyboard could not be created"},
+                    {"name": "window.list", "status": "degraded",
+                     "limitations": ["Windows on other workspaces are not listed."]},
+                    {"name": "input.pointer", "status": "unavailable",
+                     "reason_code": "DEPENDENCY_MISSING",
+                     "reason": "the /dev/uinput device is missing"},
+                    # A by-design reason under another name is not by design.
+                    {"name": "capture.window", "status": "degraded",
+                     "reason": "device access is checked on the first explicit keyboard request"},
+                ],
+            },
+        )
+        findings = self.run_diagnose(probe=lambda _path: other)
+        warnings = self.levels(findings, "warn")
+        self.assertEqual(len(warnings), 4, warnings)
+        for name in ("input.keyboard", "window.list", "input.pointer", "capture.window"):
+            self.assertTrue(any(m.startswith(f"{name}: ") for m in warnings), (name, warnings))
+        self.assertFalse(
+            [m for m in self.levels(findings, "info") if m.startswith(("input.", "window.", "capture."))]
+        )
+
+    def test_the_by_design_reasons_are_the_helpers_own_words(self) -> None:
+        # Matched exactly: if the helper rewords one, this fails here instead
+        # of the doctor line quietly turning back into a warning.
+        source = (ROOT / "rust" / "crates" / "pcbridge-native" / "src" / "platform" / "linux"
+                  / "readiness.rs").read_text(encoding="utf-8")
+        for name, reason in diagnostics.BY_DESIGN_DEGRADED.items():
+            with self.subTest(name):
+                self.assertIn(f'"name": "{name}"', source)
+                self.assertIn(f'"{reason}"', source)
 
     def test_a_failed_handshake_is_a_failure(self) -> None:
         failures = self.levels(

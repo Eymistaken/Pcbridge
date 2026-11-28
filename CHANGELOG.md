@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Doctor no longer warns about a healthy desktop.** Every working GNOME
+  desktop ended `pcbridge doctor` with four warnings from the native helper:
+  `input.keyboard`, `input.pointer` and `input.pointer_relative` "degraded",
+  and `window.list` "degraded". They describe how the helper works, not a
+  fault: it opens `/dev/uinput` only on the first real keyboard or pointer
+  request, so a status check cannot know yet whether access works, and the
+  window list holds only applications that publish an accessibility tree.
+  Doctor and the Desktop page of the terminal UI now show these as
+  information. The `/dev/uinput` check in the desktop section still fails
+  when the device is not writable, and a degraded entry for any other
+  reason is still a warning.
+
 ## 2.11.2 - 2026-11-28
 
 ### Changed

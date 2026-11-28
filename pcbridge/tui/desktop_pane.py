@@ -504,7 +504,9 @@ class DesktopPane(ScrollPane):
             else:
                 level = "pass" if info.get("session_ok") else "warn"
                 state, backend = "", info.get("session", "").split(" · ")[0]
-            good = level == "pass"
+            # "info": degraded by design (diagnostics.BY_DESIGN_DEGRADED), such
+            # as uinput access that is only checked on the first real input.
+            good = level in ("pass", "info")
             line.append("✓ " if good else "▲ ", style=PALETTE["ok" if good else "warning"])
             line.append(f"{label:<14}")
             line.append((backend or state).removeprefix("linux."), style=PALETTE["dim"])

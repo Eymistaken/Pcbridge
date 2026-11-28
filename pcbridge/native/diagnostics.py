@@ -139,6 +139,25 @@ def handshake_capabilities(binary: Path) -> tuple[str, dict[str, Any]] | str:
 # clicks and text since Task 6.3. An older build answers neither.
 ACCESSIBILITY_CAPABILITIES = ("accessibility.read", "accessibility.action")
 
+# Degraded entries that describe how the helper works rather than a fault on
+# this machine, keyed by name, with the exact reason or limitation the helper
+# gives (rust/.../platform/linux/readiness.rs). Doctor shows them as
+# information. Every healthy GNOME desktop used to end with these four
+# warnings, and "doctor still shows warnings" was reported as a fault
+# (2026-11-28). Any other reason, from a future helper too, stays a warning.
+#
+# * input.*: the capability request never opens /dev/uinput, so access is
+#   unknown until the first real keyboard or pointer request. The desktop
+#   section of doctor checks the node itself ("/dev/uinput: writable").
+# * window.list: only applications that publish an accessibility tree are
+#   listed. That is how the reader works, not something to fix here.
+BY_DESIGN_DEGRADED = {
+    "input.keyboard": "device access is checked on the first explicit keyboard request",
+    "input.pointer": "device access is checked on the first explicit pointer request",
+    "input.pointer_relative": "device access is checked on the first explicit pointer request",
+    "window.list": "Only accessibility-visible applications are listed.",
+}
+
 
 def diagnose(
     cfg: Config,
@@ -242,7 +261,11 @@ def diagnose(
                     or "; ".join(capability.get("limitations") or [])
                     or "no reason given"
                 )
-                findings.append(Finding("warn", f"{text} — {reason}"))
+                by_design = (
+                    capability.get("status") == "degraded"
+                    and BY_DESIGN_DEGRADED.get(capability.get("name")) == reason
+                )
+                findings.append(Finding("info" if by_design else "warn", f"{text} — {reason}"))
         if not isinstance(info, str) and build_id and build_id != info.get("build_id"):
             findings.append(Finding(
                 "warn",
