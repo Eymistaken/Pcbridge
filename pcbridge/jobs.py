@@ -73,10 +73,9 @@ class JobStartError(RuntimeError):
 
 
 class JobManager:
-    def __init__(self, jobs_dir: Path, default_timeout: int = 1800):
+    def __init__(self, jobs_dir: Path):
         self.dir = jobs_dir
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.default_timeout = default_timeout
         # Start every job in its own transient systemd scope
         # (pcbridge-job-<id>.scope). The resident daemon turns this on: a job
         # then survives the daemon being restarted or crashing, and an
@@ -190,7 +189,11 @@ class JobManager:
         else:
             proc = subprocess.Popen(argv_run, **common, **popen_extra)
 
-        to = int(timeout if timeout is not None else self.default_timeout)
+        # No timeout means no time limit: the job runs until it ends or
+        # job_cancel stops it. Until 2.11.2 a default limit applied to every
+        # job, and a browser opened through shell_run_background closed when
+        # it ran out; a caller that wants a limit passes one.
+        to = int(timeout or 0)
         meta = {
             "id": job_id,
             "kind": kind,

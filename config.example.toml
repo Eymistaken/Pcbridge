@@ -93,7 +93,10 @@ state_dir = "~/.local/state/pcbridge"
 [limits]
 # Maximum characters returned in one answer
 max_output_chars = 12000
-# Default timeout of background jobs (seconds)
+# Time limit of a computer_task job whose call sets none (seconds; 0 = no
+# limit). shell_run_background and agent_run jobs have no time limit unless
+# the call sets `timeout`, so this does not stop a long agent run or close
+# an app opened in the background.
 default_job_timeout = 1800
 # Maximum wait for shell_run (synchronous)
 max_sync_timeout = 120
@@ -601,8 +604,9 @@ description = "Antigravity CLI (agy) - Google's terminal coding agent"
 # --print-timeout: agy's print mode defaults to 5 MINUTES and then throws the
 # work away with `status: ERROR, error: timeout waiting for response`.
 # Measured 2026-08-03: a computer_task GUI task hit that wall at 239 s while
-# doing nothing wrong -- GUI work is simply slow. 30 minutes matches
-# `default_job_timeout`, which stays the real ceiling.
+# doing nothing wrong -- GUI work is simply slow. pcbridge puts no time limit
+# on an agent_run job, so this flag is the ceiling of an agy run: raise it for
+# longer work (computer_task still stops at `default_job_timeout`).
 command = [
   "agy", "-p", "{prompt}",
   "--dangerously-skip-permissions",

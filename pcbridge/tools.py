@@ -662,12 +662,15 @@ def register(
         ] = 30,
         timeout: Annotated[
             int | None,
-            Field(description="Kill the agent after this many seconds. Default 1800."),
+            Field(description="Stop the agent after this many seconds. Leave it "
+                  "empty for no time limit (the default); job_cancel stops the "
+                  "agent at any time."),
         ] = None,
     ) -> str:
         """Start a coding agent (Claude Code / Antigravity CLI) on the user's
-        computer with the given prompt. Runs in the background and survives long
-        tasks. Returns a job id; poll it with job_status. Use model/effort to pick
+        computer with the given prompt. Runs in the background with no time limit
+        unless `timeout` is given, so long tasks are not cut off. Returns a job
+        id; poll it with job_status. Use model/effort to pick
         how much reasoning power the task deserves — the default is a cheap, fast
         model, so ask for a stronger one for hard work. Call list_agents to see
         what is available. This can modify files and run commands on the machine."""
@@ -1033,10 +1036,16 @@ def register(
     def shell_run_background(
         command: str,
         workdir: str | None = None,
-        timeout: int | None = None,
+        timeout: Annotated[
+            int | None,
+            Field(description="Stop the command after this many seconds. Leave "
+                  "it empty for no time limit (the default); job_cancel stops "
+                  "it at any time."),
+        ] = None,
     ) -> str:
         """Start a long-running shell command in the background (builds, installs,
-        downloads). Returns a job id to poll with job_status. A new graphical
+        downloads). Returns a job id to poll with job_status. The command has no
+        time limit unless `timeout` is given. A new graphical
         process started here shares pcbridge's service lifetime; use window_focus
         when the desktop must own that process and keep its window discoverable."""
         # Kapi BURADA DA duruyor. Yalnizca `shell_run` kapatilsaydi ajan
@@ -3678,7 +3687,8 @@ def register(
         ] = 0,
         timeout: Annotated[
             int | None,
-            Field(description="Kill the agent after this many seconds."),
+            Field(description="Stop the agent after this many seconds. Default: "
+                  "the `[limits] default_job_timeout` setting (0 = no limit)."),
         ] = None,
         force: _FORCE = False,
     ) -> str | ToolResult:
@@ -3800,7 +3810,9 @@ def register(
             cwd=cfg.default_workdir,
             label=jobslib._short(goal, 90),
             parser=agent_spec.parser,
-            timeout=timeout,
+            # The one job kind that keeps a default limit: it drives the
+            # screen, so an agent that never finishes must not drive it forever.
+            timeout=timeout if timeout is not None else cfg.default_job_timeout,
             pty=agent_spec.pty,
             # `pcb-do` bunu gorup BOSTA kontrolunu atlar -- ve YALNIZCA onu.
             # Ekran kilidi, izin penceresi ve hiz siniri aynen isler.

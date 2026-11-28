@@ -197,7 +197,7 @@ def build_mcp(root: Path) -> tuple[FastMCP, ShotStore]:
         toolslib.register(
             mcp,
             config,
-            JobManager(config.jobs_dir, default_timeout=60),
+            JobManager(config.jobs_dir),
             store,
             transport="stdio",
             runtime=runtime,

@@ -149,7 +149,7 @@ class DesktopCancellationTests(unittest.IsolatedAsyncioTestCase):
             return "alive"
 
         toolslib.register(self.mcp, self.cfg,
-            JobManager(self.cfg.jobs_dir, default_timeout=60), ShotStore(self.cfg),
+            JobManager(self.cfg.jobs_dir), ShotStore(self.cfg),
             transport="stdio", runtime=self.runtime)
         self.focus_patch = mock.patch.object(toolslib.appslib,
             "extension_focus_available", return_value=False)
@@ -349,7 +349,7 @@ class DesktopCancellationTests(unittest.IsolatedAsyncioTestCase):
         requests = RequestObserver()
         mcp.add_middleware(requests)
         toolslib.register(mcp, self.cfg,
-            JobManager(self.cfg.jobs_dir, default_timeout=60), ShotStore(self.cfg),
+            JobManager(self.cfg.jobs_dir), ShotStore(self.cfg),
             transport="stdio", runtime=runtime)
         async with Client(mcp) as client:
             task = asyncio.create_task(client.call_tool("computer_batch", {

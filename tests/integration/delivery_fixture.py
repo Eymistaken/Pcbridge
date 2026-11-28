@@ -354,7 +354,7 @@ def build(
     toolslib.register(
         mcp,
         config,
-        JobManager(config.jobs_dir, default_timeout=60),
+        JobManager(config.jobs_dir),
         store,
         transport=transport,
         runtime=runtime,

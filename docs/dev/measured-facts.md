@@ -1339,6 +1339,15 @@ for optional physical-hardware and engineering follow-ups.
   once 55.3 ms.
 - **Jobs run in their own `pcbridge-job-<id>.scope`** and survived `kill -9`
   of the daemon (scope cost ~12 ms). `pcbridge stop` still ends them.
+- **A job's time limit also closed the GUI app it started** (2026-11-28,
+  2.11.1): Helium opened through `shell_run_background` moved its main
+  process into its own `app-org.chromium.Chromium-<pid>.scope`, but its GPU
+  and renderer processes stayed in the job's scope (1 h 5 min of the CPU
+  time there, 1 min 37 s in Helium's own). When the 1800 s default ran out,
+  the job was stopped (`exit_code` 130, 5.0 s after the deadline) and the
+  browser closed with it, with no crash report and no coredump. Since 2.11.2
+  `shell_run_background` and `agent_run` jobs have no time limit unless the
+  call sets one.
 - **The daemon restarts itself for a new install only when idle** (no job,
   no grant, no call in flight; exit 75, systemd restarts it). An install
   must write its version stamp BEFORE restarting the daemon, or the new

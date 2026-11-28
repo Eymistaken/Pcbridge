@@ -391,7 +391,7 @@ def build_app(cfg: Config, transport: str = "http"):
         auth=provider,
     )
 
-    jm = JobManager(cfg.jobs_dir, default_timeout=cfg.default_job_timeout)
+    jm = JobManager(cfg.jobs_dir)
     shot_store = ShotStore(cfg)
     link_store = filelinkslib.LinkStore(cfg)
     desktop_runtime = toolsmod.register(
