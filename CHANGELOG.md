@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.11.2 - 2026-11-28
+
+### Changed
+
+- **Background jobs and agent runs have no time limit.** `shell_run_background`
+  and `agent_run` gave every job the `[limits] default_job_timeout` deadline
+  (1800 s unless changed), so a long agent run was cut off after 30 minutes,
+  and an application opened with `shell_run_background` closed with its job:
+  a browser playing a video shut down with no error, crash report or
+  coredump. Both now run until they end or `job_cancel` stops them; a call
+  that wants a limit still sets `timeout`. `computer_task` keeps
+  `default_job_timeout`, because it drives the screen. An existing config
+  needs no change: its value now applies only to `computer_task`. The
+  Antigravity CLI still ends its print mode at its own `--print-timeout`
+  (30 minutes in the example config).
+
 ## 2.11.1 - 2026-11-17
 
 ### Added
