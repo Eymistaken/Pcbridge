@@ -16,6 +16,16 @@
   Antigravity CLI still ends its print mode at its own `--print-timeout`
   (30 minutes in the example config).
 
+### Fixed
+
+- **Changing a setting or connecting Codex works with tomlkit 0.15.3.**
+  Adding a key that a config file did not have yet used a private tomlkit
+  method that 0.15.3 removed, so `pcbridge set`, the settings screen and
+  `pcbridge connect codex` failed with "'Container' object has no attribute
+  '_insert_after'" wherever the newest tomlkit is installed, such as the
+  Arch package. pcbridge now inserts the key itself; the file it writes is
+  the same as before.
+
 ## 2.11.1 - 2026-11-17
 
 ### Added

@@ -361,6 +361,8 @@ def _toml_set(table: Any, key: str, value: Any) -> None:
     """Set a plain key without landing it inside one of the table's sub-tables."""
     import tomlkit
 
+    from ..settings import insert_after_key
+
     if key in table:
         table[key] = value
         return
@@ -371,7 +373,7 @@ def _toml_set(table: Any, key: str, value: Any) -> None:
         else:
             table.append(key, value)
     else:
-        table.value._insert_after(after, key, tomlkit.item(value))
+        insert_after_key(table.value, after, key, tomlkit.item(value))
 
 
 def _codex_text(text: str, cmd: list[str] | None = None, enabled: bool | None = None) -> str:

@@ -526,6 +526,26 @@ def _last_plain_key(container: Any) -> str | None:
     return last
 
 
+def insert_after_key(container: Any, after: str, key: str, item: Any) -> None:
+    """Put `key` right after the plain key `after` in a tomlkit container.
+
+    tomlkit has no public way to do this. Its private `_insert_after` is gone
+    from 0.15.3, which the Arch package build resolved on 2026-11-28 and
+    failed on; `_insert_at` is in every version pcbridge supports. The line
+    break after `after` is ensured as `_insert_after` did, so the written file
+    is the same either way.
+    """
+    body = container.body
+    idx = max(i for i, (k, _v) in enumerate(body) if k is not None and k.key == after)
+    previous = body[idx][1]
+    if "\n" not in previous.trivia.trail:
+        previous.trivia.trail += "\n"
+    if idx + 1 < len(body):
+        container._insert_at(idx + 1, key, item)
+    else:
+        container.append(key, item)
+
+
 class ConfigEditor:
     """Read, change and save one config file."""
 
@@ -653,7 +673,7 @@ class ConfigEditor:
                 else:
                     container._insert_at(0, s.name, tomlkit.item(new))
             else:
-                container._insert_after(after, s.name, tomlkit.item(new))
+                insert_after_key(container, after, s.name, tomlkit.item(new))
         if key not in self.changed:
             self.changed.append(s.key)
 
@@ -669,7 +689,7 @@ class ConfigEditor:
         if after is None:
             self.doc._insert_at(0, name, tomlkit.item(value))
         else:
-            self.doc._insert_after(after, name, tomlkit.item(value))
+            insert_after_key(self.doc, after, name, tomlkit.item(value))
 
     @staticmethod
     def _update_table(table: Any, new: dict[str, Any]) -> None:
