@@ -188,9 +188,11 @@ palette over the terminal's background, mouse and keyboard.
 | [docs/security.md](docs/security.md) | What protects the machine, and what does not |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes |
 | [docs/architecture.md](docs/architecture.md) | Daemon, relay, layers, the native helper |
+| [docs/README.md](docs/README.md) | Every document, with a reading order |
 | [docs/dev/contributing.md](docs/dev/contributing.md) | Tests, live-test flags, adding tools and agents |
 | [docs/dev/measured-facts.md](docs/dev/measured-facts.md) | What was measured, with the numbers |
 | [docs/dev/desktop-rules.md](docs/dev/desktop-rules.md) | How the desktop tools must behave |
+| [docs/dev/porting.md](docs/dev/porting.md) | Adding support for a new system (NixOS starting points included) |
 | [docs/native/](docs/native/) | The Rust helper: protocol, capture, packaging |
 | [gnome-extension/README.md](gnome-extension/README.md) | The GNOME Shell extension |
 | [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md) | What changed, what is open |

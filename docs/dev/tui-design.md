@@ -1,179 +1,16 @@
-# Terminal UI redesign
+# Terminal UI design
 
-The details behind the ROADMAP item *Update every screen of the terminal
-UI, not only the Overview*. ROADMAP.md keeps the item and its order; this
-file keeps what the redesign has to fix and the decisions taken so far.
+The reference for the terminal UI (`pcbridge/tui/`): its rules, grid,
+frame, palette, controls, logo, tabs and dialogs. Change a screen against
+this file, and change this file when a screen changes on purpose.
 
-Collected with the maintainer on 2026-11-14, against pcbridge 2.9.0. The
-visual design is done outside this repository (Claude Design); this file
-is the brief and the checklist that design and the code work against.
+The redesign it came from (nine tabs, the `Ctrl+P` palette, the live logo)
+shipped in 2.9.1; the list of gaps it fixed is in the git history of
+`TUI_REDESIGN.md` and in [CHANGELOG.md](../../CHANGELOG.md). Every screen
+is checked at 120 and 80 columns by the `tests/contracts/test_tui*.py`
+suites (Textual's `run_test` with a size, text assertions on the screen).
 
-Each point is marked by where it came from:
-
-- **Maintainer**: a gap the maintainer found using the terminal UI.
-- **Proposed**: added in the review and accepted as a direction; the
-  details are open until the design settles them.
-- **Open**: a decision not taken yet.
-
-## The root problem
-
-The Settings tab mirrors the sections of `config.toml` (General, Server,
-Authentication, Paths, Limits, File links, Power, Native helper, Desktop
-control, Panel icon, Tools, one entry per agent). A user thinks in tasks
-("turn the tunnel on", "pick the agent", "show the tray icon"), and the
-screen asks which TOML section that lives in. Most of the gaps below follow
-from this. **Proposed:** arrange the terminal UI by task; keep the raw,
-file-shaped view for the few who want it, as an Advanced tab.
-
-## Overview
-
-- **Maintainer:** the Overview gets a new design around a live Pcbridge
-  logo. That is its own ROADMAP item, *Responsive Overview with a live
-  Pcbridge logo*, and part of this redesign.
-- **Proposed:** health at a glance. Show the `pcbridge doctor` summary
-  (for example "46 ok, 4 warnings") on the Overview; selecting a warning
-  shows its explanation and, where doctor has one, a Fix action
-  (`doctor --fix` for that check only).
-- **Proposed:** restart and update belong here, next to the daemon line,
-  instead of only on the `r` key and in the Commands table.
-- **Proposed:** the unlock button lets the user choose the duration; today
-  it always says "Unlock 15 min" (`[desktop] unlock_default_minutes`).
-
-## Settings
-
-- **Maintainer:** the settings that matter for daily use are either missing
-  or hard to reach. Turning remote access on and off is the clearest
-  example: it is not in Settings, and the Remote tab has no switch for it
-  either; the Overview only says "Remote tunnel open".
-- **Maintainer:** `default_agent` is a text field, so the agent name has to
-  be typed by hand. It is the agent `agent_run` uses when a call names
-  neither an agent nor a model of a known agent. **Proposed:** a choice
-  between the configured agents (today claude, antigravity, codex).
-- **Maintainer:** the panel (tray) icon setting could not be found. It
-  exists ("Panel icon" in the section list), so this is a discoverability
-  gap: it belongs with the other desktop settings, not as one more entry in
-  a list of file sections.
-- **Proposed:** every setting gets the control its type calls for. The
-  settings schema already knows the kinds (`pcbridge/settings.py`:
-  `bool`, `int`, `str`, `choice`, `list`, `table`); the screen should use
-  them: a switch for a boolean, a picker for a choice, a bounded number
-  input, and a Replace action for a secret. A key whose values are a known
-  set but is declared `str` today (`default_agent`) gets a `choice`.
-- **Proposed:** when a saved setting needs a restart ("applies after
-  restarting the daemon and the clients"), show a lasting notice with a
-  Restart button until the restart happens, instead of a gray line under
-  the field.
-- **Proposed:** the current Settings screen, filter included, stays as the
-  Advanced tab, so every key remains reachable without the task tabs
-  having to show all of them.
-
-## Commands
-
-- **Maintainer:** the Commands tab only lists commands. Selecting one
-  should run it and show its output in a proper output view.
-- **Proposed:** the commands are not all alike, so they cannot all just
-  run on a click:
-  - Read-only commands run at once and show their output: `status`,
-    `doctor`, `tools`, `clients`, `logs` (`-f` streams until stopped),
-    `keep-awake` without arguments.
-  - Commands that change state ask first: `restart`, `stop`, `update`,
-    `lock`, `unlock`, `remote start|stop|revoke`, `connect`, `disconnect`,
-    `reset`, `report`.
-  - Interactive ones need their own dialog or stay out: `setup`,
-    `uninstall [--purge]`, `set` for a secret.
-  - Some do not belong in the terminal UI at all: `serve` and `stdio` are
-    for the service and the MCP clients, `ui` and `list` are this screen.
-- **Proposed:** move each action to the tab it belongs to (restart and
-  update to the Overview, revoke to Remote, connect to Connections) and
-  offer every command through Textual's command palette (`Ctrl+P`),
-  searchable by name and description. **Decided (design, 2026-11-14):** no
-  Commands tab. Every command is in the `Ctrl+P` palette and the actions
-  sit on their tabs; see *The command palette* below.
-
-## Remote
-
-- **Maintainer:** the Remote tab needs a new interface.
-- **Proposed**, in this order on the screen:
-  1. The tunnel's state and a switch to start and stop it.
-  2. The public address, with a copy action, and a short "how to add this
-     in claude.ai" line.
-  3. The password (Replace) and the remote tool profile.
-  4. The connected apps as a table: name, connections, last connected,
-     token expiry, Revoke.
-- **Proposed:** an action to clean up stale registrations. The maintainer's
-  machine shows "Google: 1 connected, 16 registration(s)"; most of those
-  are likely leftovers from earlier connections.
-
-## New: Agents and jobs
-
-- **Proposed:** running coding agents is one of pcbridge's main jobs, and
-  the terminal UI does not show them. Add a view of the running and recent
-  jobs: agent, prompt summary, state, elapsed time, the tail of the output,
-  and Cancel. The default agent and the per-agent settings move here from
-  Settings.
-
-## New: Activity (the audit log)
-
-- **Proposed:** show what was done through pcbridge, read from the
-  existing audit log (`~/.local/state/pcbridge/audit.log`). The desktop,
-  shell, agent and file tools already write one JSON line per action there;
-  content is never recorded (the command but not its output, the path but
-  not the file). This answers "what did an agent do on my desktop last
-  night".
-- Storage stays bounded: nothing new is stored. The log rotates at
-  `[limits] audit_max_bytes` (5 MB) to one `.1` backup, so it never takes
-  more than about 10 MB. Measured on the maintainer's machine
-  (2026-11-14): 20,351 lines and 3 MB since 2026-08-01, so the limit is
-  reached in about six months, after which the oldest entries drop.
-- The view reads from the end of the file and pages backward, so a full
-  log does not slow the screen; it filters by kind (desktop, shell, file,
-  agent, remote access) and by client.
-- Found in the review: `auth.py`'s `audit()` appends to the same file
-  without the rotation check that `SafetyGate.audit()` does. Rotation still
-  happens at the next desktop or shell entry, so the bound holds in
-  practice; the two writers should become one function as part of this
-  work.
-
-## New: Logs
-
-- **Proposed:** the daemon's journal (`pcbridge logs -f`) as a live,
-  scrolling view inside the terminal UI.
-
-## Reviewed in the design
-
-The Tools and Connections tabs and the dialogs were gone through while
-drawing the design (2026-11-14). The gaps found, each fixed in the design
-below:
-
-- **Tools:** the profile cannot be changed from the tab; there is no way
-  to see only the hidden tools; the four hints (`TOOL_HINTS`) are not
-  shown, so a reader cannot tell a read-only tool from a destructive one.
-- **Connections:** a switch changes a client's file without showing what
-  it will write; installed and missing clients are mixed in one list; after
-  a change nothing says that the client must restart to pick it up.
-- **Confirmation:** the unlock question has no duration choice and shows
-  no key hints (Enter, Escape).
-- **Shown-once secret:** "I saved it" can be pressed without a pause; no
-  feedback says whether the copy reached the clipboard.
-- **Login password:** fine as it is; it gains the key hints and the
-  same frame as the other dialogs.
-- **Remote password:** no live check of the length and the repeat; the
-  offer to sign out the apps that hold tokens comes only after the
-  password changed, as a second dialog.
-
-## Proposed tab layout
-
-Overview · Desktop · Agents & Jobs · Connections · Remote · Tools ·
-Activity · Logs · Advanced
-
-- Desktop: the grant, desktop control on/off, the panel icon, the native
-  helper's state and capabilities.
-- Advanced: today's Settings screen.
-
-**Decided (design, 2026-11-14):** this layout, keys `1` to `9` in this
-order. Settings becomes Advanced; the Commands tab goes away.
-
-## Constraints for the design
+## Rules
 
 The design has to be buildable in the terminal UI as it is:
 
@@ -192,7 +29,7 @@ The design has to be buildable in the terminal UI as it is:
   maintainer's desktop theme, not a wish). The palette is under *Palette*
   below.
 
-## The design (2026-11-14)
+## The design
 
 Drawn in Claude Design and approved by the maintainer on 2026-11-14:
 <https://claude.ai/artifact/9X6T57CYvurzuDEiaWc3j7> (private to the
@@ -673,52 +510,19 @@ bold title, muted text, buttons right-aligned with their keys.
   update, lock, unlock, the clients' states, the audit pages, the
   journal.
 
-## Built (2026-11-14)
+## Where the code differs from the boards
 
-Every screen above is built in `pcbridge/tui/` and checked at 120 and 80
-columns by the `tests/contracts/test_tui*.py` suites (Textual's
-`run_test` with a size, text assertions on the screen). Each point marked
-Maintainer or Proposed, and what became of it:
-
-| Point | Status |
-|---|---|
-| Overview around a live logo | Built: wordmark at 96 columns and more, the icon below; idle, active and error from the jobs and the audit log; the five reactions; a click shows the reason. |
-| Health at a glance, Fix per check | Built: `pcbridge doctor` in a worker; `Doctor(only=...)` repairs one check, `fixable` marks the ones `--fix` can repair (also in `doctor --json`). A check without an unattended repair shows its hint instead of a button. |
-| Restart and update next to the daemon | Built: `Restart r` on the daemon line; `Update u` appears when the running daemon is not the installed code (`runs_installed_code`). |
-| Unlock with a chosen duration | Built: the bar's `▾` menu, the Desktop tab's picker and the `l` question; 5, 15, 30 min, 1 h, 2 h, stopping at `unlock_max_minutes`. |
-| Remote access on and off | Built: the Remote tab's tunnel switch (opening asks). `pcbridge remote start/stop` share `tunnel_start` / `tunnel_stop` with it. |
-| `default_agent` as a choice | Built: a `choice` of the configured agents in the settings schema, so `pcbridge set` checks it too; a picker in Agents & Jobs and Advanced. |
-| Panel icon discoverable | Built: in the Desktop tab. It is the GNOME extension's own GSettings key (`desktop/panelicon.py`), not a `config.toml` key, so it changes at once and is not in Advanced. |
-| A control per setting kind | Built: Switch, segmented picker, bounded number input, text, Replace for a secret. The ranges are `settings.BOUNDS`, only what `config.py` enforces, each checked against the loader by `test_settings_bounds.py`. `port` has no checked range (the loader takes any number), so none is printed. |
-| A lasting restart notice | Built: one banner on Desktop, Agents & Jobs, Tools, Remote and Advanced, `Restart now r`, no Later; it clears when the daemon restarted (from here, or a new daemon pid). |
-| Settings stays as Advanced | Built: tab 9, every key, with the filter and "Changed from default only". |
-| Commands run with an output view | Built as the `Ctrl+P` palette (no Commands tab): run now, asks first, opens a dialog, go to. `setup` and `uninstall` ask questions on a terminal, so their "dialog" says to run them there and copies the command. |
-| Remote tab layout | Built in the brief's order. The apps table is full width under the first three sections: five columns did not fit beside them. "LAST CONNECTED" replaces "LAST SEEN": the database records when an app registered, not when it last called. |
-| Clean up stale registrations | Built: no unexpired token and registered 30 days ago or more (`remoteclients.stale`); live sessions stay. "Unused for 30 days" could not be measured, for the same reason. |
-| Agents and jobs | Built: tab 3. Cancel is recorded in the audit log as `job_cancel` with `client: pcbridge ui`. |
-| Activity (the audit log) | Built: tab 7, read from the end in pages of 22, `.1` after the log. The writers are one function now (`pcbridge/auditing.py`), so auth and remote revocation rotate too; a new log file is created with mode 0600. |
-| Logs | Built: tab 8, `journalctl -o json`, followed in a worker. The daemon logs at journal priority 6 whatever the level, so the level is read from the message. |
-| Tools, Connections and dialog gaps | Built as listed under *Reviewed in the design*. |
-
-The open points of *Building it in Textual*:
-
-- **The glow's base.** Both options were drawn on the maintainer's green
-  (`#1f3a2c`): over a fixed `#0e1216` every glow cell shows as a dark
-  halo; over the terminal's own color it blends in. The UI asks the
-  terminal for its background (OSC 11) before Textual starts and blends
-  over the answer, falling back to `#0e1216` when there is none. Still to
-  check by eye in the maintainer's own terminal.
-- **The panel icon's key**: the extension's GSettings key, above.
-- **Int bounds**: `settings.BOUNDS`, above.
-
-Deviations from the boards: the footer is our own widget (Textual's
-`Footer` cannot right-align `? Help` and `q Quit`), and the palette is our
-own screen (Textual's cannot show group headings or put a question in
-place of the list). The tab underline is Textual's one-row bar.
-
-## Done when
-
-Every point above marked Maintainer or Proposed is either fixed or
-explicitly dropped with the reason, each screen matches *The design*
-section (and the boards linked there), and each screen is checked at a
-normal and a narrow terminal width.
+- The footer is our own widget: Textual's `Footer` cannot right-align
+  `? Help` and `q Quit`.
+- The command palette is our own screen: Textual's cannot show group
+  headings or put a question in place of the list.
+- The tab underline is Textual's one-row bar.
+- The glow's base: the UI asks the terminal for its background (OSC 11)
+  before Textual starts and blends over the answer, falling back to
+  `#0e1216` when there is none. Over a fixed `#0e1216` every glow cell
+  showed as a dark halo on a colored terminal background.
+- The int bounds are `settings.BOUNDS`, only what `config.py` enforces,
+  each checked against the loader by `test_settings_bounds.py`.
+- The panel icon is the GNOME extension's own GSettings key
+  (`desktop/panelicon.py`), not a `config.toml` key, so it lives in the
+  Desktop tab and not in Advanced.

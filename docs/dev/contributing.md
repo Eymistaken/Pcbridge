@@ -216,6 +216,25 @@ from the "edited" event), or by hand with
 `tests/contracts/test_release_notes.py` checks that a composed body starts
 with it.
 
+## Before you push
+
+Lessons that each cost a red CI run or a bad push once:
+
+- **Rust:** `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings` in
+  `rust/`, as `native.yml` runs them. The native workflow fails on
+  formatting alone (2.11.1 needed a formatting-only fix after its tag).
+- **Chain the commit to the guard tests with `&&`, never `;`**, so a
+  failing test stops the commit. A Windows stage was pushed once with a
+  failing English-only guard.
+- **Scan for secrets:** `config.toml` is not tracked, and neither your
+  password nor your static token appears in `git diff`.
+- **Known flaky jobs:** *headless KWin smoke (experimental)* and, on
+  Windows, `test_keep_awake_applies_without_a_restart` fail now and then; a
+  rerun has passed each time. Anything else that fails is a real failure.
+- **Documents:** a new or moved Markdown file goes into
+  [docs/README.md](../README.md), and `test_doc_links.py` must pass.
+
 ## Measurements
 
 A design decision that depends on a measurement is written after the

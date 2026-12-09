@@ -2,7 +2,7 @@
 
 The accents and states are our own colors, the same in every terminal; the
 background stays the terminal's (`ansi_default`). The tokens are the ones in
-TUI_REDESIGN.md, *Palette*. Every widget refers to them as `$pb-NAME` CSS
+docs/dev/tui-design.md, *Palette*. Every widget refers to them as `$pb-NAME` CSS
 variables; the few places that build Rich text use `PALETTE` directly.
 """
 

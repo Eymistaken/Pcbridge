@@ -34,6 +34,14 @@ The repository is **public** and pushed to `origin/main`. Push only when
 asked, and scan for secrets before every push: is `config.toml` tracked, do
 the real password or static token appear in the diff.
 
+**Not the maintainer's machine?** This file describes the maintainer's
+desktop. On a contributor's machine (another distribution such as NixOS,
+another desktop) the safety rules hold unchanged, but commits go under the
+contributor's own name to a branch in their fork and a pull request, never
+straight to `main`, and releases stay the maintainer's. Adding a system has
+a method: [docs/dev/porting.md](docs/dev/porting.md). Every document and the
+order to read them in: [docs/README.md](docs/README.md).
+
 ## Commands
 
 ```bash
@@ -161,14 +169,16 @@ code; guards limit damage, they do not make mistakes impossible.
 
 ## Working style
 
-- Make your task list and have the maintainer confirm it before starting.
+- Make your task list and have the maintainer (on a contributor's machine,
+  the person at it) confirm it before starting.
 - **Test after every step.** "It raised no error" is not evidence: verify
   with `IdleMonitor`, a screenshot, a window title or a fresh process.
 - A decision that depends on a measurement is made after the measurement.
   Record new measurements in `docs/dev/measured-facts.md`.
-- Commit at the end of each section. Commits are authored as Eymistaken
-  with the GitHub noreply address; the maintainer's personal name does not
-  appear in the repository.
+- Commit at the end of each section. The maintainer's commits are
+  authored as Eymistaken with the GitHub noreply address; the maintainer's
+  personal name does not appear in the repository. A contributor commits
+  under their own name.
 - Suggest `edit` (gnome-text-editor) instead of `nano` for file edits;
   `edit admin:///path` for root files.
 
@@ -177,8 +187,9 @@ code; guards limit damage, they do not make mistakes impossible.
 | | |
 |---|---|
 | [README.md](README.md) | The product page |
+| [docs/README.md](docs/README.md) | the index of every document, with a reading order |
 | [docs/](docs/) | install, usage (tool catalog, permission map), configuration, security, troubleshooting, architecture |
-| [docs/dev/](docs/dev/) | contributing, measured facts, desktop rules |
+| [docs/dev/](docs/dev/) | contributing, measured facts, desktop rules, porting to a new system, the Windows port, the terminal UI design |
 | [docs/native/](docs/native/) | the Rust helper: protocol, capture, packaging, verification |
 | [gnome-extension/README.md](gnome-extension/README.md) | the extension, its emergency undo, nested development |
 | [config.example.toml](config.example.toml) | every setting, commented: the reference |
