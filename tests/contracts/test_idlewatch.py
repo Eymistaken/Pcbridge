@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -23,6 +24,12 @@ class IdleRecordTests(unittest.TestCase):
         # A process whose command line holds "idle-watch", like the watcher.
         self.writer = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(60)", idlewatch.WATCH_ARGUMENT])
+        # Popen returns before the child's exec: until then /proc/<pid>/cmdline
+        # is this test's own (and a wrapped interpreter, as on NixOS, execs
+        # once more), so the writer is not yet recognised as a watcher.
+        deadline = time.monotonic() + 5
+        while not idlewatch._writer_alive(self.writer.pid) and time.monotonic() < deadline:
+            time.sleep(0.01)
         self.environment = mock.patch.dict(os.environ, {
             "WAYLAND_DISPLAY": "wayland-test", "HYPRLAND_INSTANCE_SIGNATURE": "test-session",
         })

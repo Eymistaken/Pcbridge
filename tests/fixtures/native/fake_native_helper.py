@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """Deterministic executable fixture for the Python native supervisor tests."""
 
 from __future__ import annotations

@@ -223,15 +223,20 @@ class MissingDependencyTests(unittest.TestCase):
             root = Path(raw)
             (root / "site").mkdir()
             (root / "site" / "sitecustomize.py").write_text(_BLOCKER)
-            # A PATH without wl-copy / wl-paste / gnome-screenshot.
+            # This PATH without wl-copy / wl-paste / gnome-screenshot. Every
+            # directory of it, not only /usr/bin: NixOS keeps bash and the rest
+            # in /run/current-system/sw/bin; the first one of a name wins.
             bin_dir = root / "bin"
             bin_dir.mkdir()
-            for entry in Path("/usr/bin").iterdir():
-                if entry.name not in {"wl-copy", "wl-paste", "gnome-screenshot"}:
-                    try:
-                        (bin_dir / entry.name).symlink_to(entry)
-                    except OSError:
-                        pass
+            for d in os.environ.get("PATH", "/usr/bin:/bin").split(os.pathsep):
+                if not d or not Path(d).is_dir():
+                    continue
+                for entry in Path(d).iterdir():
+                    if entry.name not in {"wl-copy", "wl-paste", "gnome-screenshot"}:
+                        try:
+                            (bin_dir / entry.name).symlink_to(entry)
+                        except OSError:
+                            pass  # an earlier directory had this name
             cfg = root / "config.toml"
             cfg.write_text(_CONFIG.format(state=root / "state"))
             cfg.chmod(0o600)
