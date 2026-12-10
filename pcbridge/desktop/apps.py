@@ -44,6 +44,7 @@ DORT IC ISLEM (Task 6.4)
 from __future__ import annotations
 
 import gettext
+import importlib.util
 import json
 import os
 import re
@@ -51,6 +52,7 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -122,6 +124,12 @@ _KWIN_HELPER = Path(__file__).parent / "platforms" / "linux" / "kwin_helper.py"
 SYSTEM_PYTHON = "python3"
 
 
+def kwin_python() -> str:
+    """The python `kwin_helper.py` runs in: this one when it has PyGObject (the
+    Nix package carries it; NixOS has no system python3), else the system's."""
+    return sys.executable if importlib.util.find_spec("gi") is not None else SYSTEM_PYTHON
+
+
 def _kwin(request: dict) -> dict | None:
     """KDE Plasma: one `kwin_helper.py` call (system python). None on failure.
 
@@ -130,7 +138,7 @@ def _kwin(request: dict) -> dict | None:
     """
     try:
         proc = subprocess.run(
-            [SYSTEM_PYTHON, str(_KWIN_HELPER)],
+            [kwin_python(), str(_KWIN_HELPER)],
             input=json.dumps(request),
             capture_output=True,
             text=True,

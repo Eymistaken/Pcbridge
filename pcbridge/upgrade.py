@@ -9,7 +9,9 @@ Three parts, each usable alone:
 - `install()` puts the new version on disk, by the kind of installation:
   the user install gets the release wheel, checked against the release's
   sha256sums.txt, in its own venv; a .deb or Arch package gets the
-  release's package for this system through sudo; a git checkout pulls.
+  release's package for this system through sudo; a Nix install (NixOS)
+  builds the release's pinned pcbridge-vX.Y.Z.nix, checked against
+  sha256sums.txt, into its own profile; a git checkout pulls.
   The running daemon and terminal UI keep the old code.
 - `finish()` runs the NEW version's `pcbridge setup --yes --no-packages
   --no-connect --no-aliases`, which refreshes the units, launchers and the
@@ -364,6 +366,8 @@ def install(release: Release, *, kind: str | None = None, opener: Opener = urlli
     try:
         if kind == "user":
             return _install_user(release, fetch, inst)
+        if kind == "nix":
+            return _install_nix(release, fetch, inst)
         if kind == "deb":
             name = pick_deb(fetch.names(), deb_flavors())
             if not name:
@@ -408,6 +412,27 @@ def _install_user(release: Release, fetch: _Fetcher, inst: Any) -> str:
         inst.warn("the desktop extra (Pillow) was not installed; only desktop control uses it")
     inst.ok(f"installed into {short_home(venv)}")
     return f"installed {release.version} into {short_home(venv)}"
+
+
+def _install_nix(release: Release, fetch: _Fetcher, inst: Any) -> str:
+    from . import nixos
+
+    name = f"pcbridge-{release.tag}.nix"
+    if name not in fetch.names():
+        raise UpgradeError(f"release {release.tag} has no {name} (releases before NixOS support have none); "
+                           f"see {release.url}")
+    path = fetch.get(name)
+    inst.ok(f"downloaded {name} and checked it against sha256sums.txt")
+    argv = nixos.profile_argv(path, nixos.ocr_languages())
+    inst.say("  $ " + " ".join(argv))
+    if inst.run_streamed(argv, timeout=1800) != 0:
+        raise UpgradeError("nix-env could not build the new release (its output is above); "
+                           "the profile still runs the old one")
+    keep = nixos.nix_file()
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, keep)  # what a later rebuild (an OCR language) starts from
+    inst.ok(f"built into {short_home(nixos.profile())}")
+    return f"installed {release.version} into {short_home(nixos.profile())}"
 
 
 def _install_package(fetch: _Fetcher, name: str, argv: list[str], inst: Any) -> str:

@@ -98,9 +98,13 @@ async def main() -> int:
         check("ui_dump sees Kate", doc.name in dump, dump[:200])
 
         # Click into the document through the window's own geometry, via KWin.
+        # The python pcbridge runs the helper in: the system's, or on NixOS
+        # the package's own (there is no /usr/bin/python3).
+        from pcbridge.desktop.apps import kwin_python
+
         reply = json.loads(subprocess.run(
-            ["/usr/bin/python3", str(Path(__file__).resolve().parents[3]
-                                      / "pcbridge/desktop/platforms/linux/kwin_helper.py")],
+            [kwin_python(), str(Path(__file__).resolve().parents[3]
+                                / "pcbridge/desktop/platforms/linux/kwin_helper.py")],
             input='{"cmd": "focused"}', capture_output=True, text=True).stdout)
         x, y, w, h = reply["geometry"]
         target = {"x": int(x + w / 2), "y": int(y + h / 2)}

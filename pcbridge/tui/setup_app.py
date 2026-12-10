@@ -45,6 +45,7 @@ from textual.widgets import Button, ContentSwitcher, Static
 
 from .. import __version__
 from .. import distro as distrolib
+from .. import nixos as nixoslib
 from ..cli import connect as connectlib
 from ..cli import install as inst
 from ..cli import setupflow
@@ -58,9 +59,9 @@ FPS = 10
 NARROW = 100            # below this many columns the narrow layout is used
 
 LABELS = {"welcome": "hello", "parts": "parts", "clients": "clients", "review": "review",
-          "install": "install", "path": "path", "done": "ready"}
+          "install": "install", "nixos": "nixos", "path": "path", "done": "ready"}
 TITLES = {"welcome": "Welcome", "parts": "Components", "clients": "Clients", "review": "Review",
-          "install": "Installing", "path": "Shell PATH", "done": "Ready"}
+          "install": "Installing", "nixos": "configuration.nix", "path": "Shell PATH", "done": "Ready"}
 BEFORE_INSTALL = ("welcome", "parts", "clients", "review")
 
 STOPPED, DONE, OPEN = "stopped", "done", "open"
@@ -756,13 +757,13 @@ Screen.narrow RevealLogo {
 #install-end {
     margin-top: 1;
 }
-#go-continue, #path-continue {
+#go-continue, #path-continue, #nixos-continue {
     display: none;
 }
-#go-continue.shown, #path-continue.shown {
+#go-continue.shown, #path-continue.shown, #nixos-continue.shown {
     display: block;
 }
-#path-line {
+#path-line, #nixos-lines, #nixos-result {
     margin-top: 1;
 }
 #done-cols {
@@ -809,6 +810,7 @@ class SetupApp(App[str]):
         Binding("c", "copy", show=False),
         Binding("y", "path_answer('yes')", show=False),
         Binding("n", "path_answer('no')", show=False),
+        Binding("s", "nixos_skip", show=False),
     ]
 
     def __init__(self, ctx: setupflow.Context, *, terminal_background: RGB | None = None,
@@ -835,9 +837,12 @@ class SetupApp(App[str]):
         self.finished = False
         self.path_choice: str | None = None
         self.path_result = ""
+        self.nixos_done = False
         self.done_since: int | None = None
         args = ctx.args
         self.keys = ["welcome", "parts"] + ([] if args.no_connect else ["clients"]) + ["review", "install"]
+        if setupflow.needs_nixos_config(ctx.found):
+            self.keys.append("nixos")
         if inst.path_fix() is not None:
             self.keys.append("path")
         self.keys.append("done")
@@ -941,6 +946,7 @@ class SetupApp(App[str]):
                 yield from self._compose_clients()
                 yield from self._compose_review()
                 yield from self._compose_install()
+                yield from self._compose_nixos()
                 yield from self._compose_path()
                 yield from self._compose_done()
             yield SkyFill("right", classes="gutter")
@@ -1048,6 +1054,26 @@ class SetupApp(App[str]):
                                 Button(key_label("Continue", "⏎"), id="go-continue", compact=True,
                                        classes="primary"))
 
+    def _compose_nixos(self) -> ComposeResult:
+        with Vertical(id="nixos"):
+            yield Static(Text("One more thing for NixOS: the keyboard and pointer", style="bold"))
+            why = Text("Desktop control types and clicks through /dev/uinput, which only ", style=C["muted"])
+            why.append(nixoslib.CONFIGURATION, style=C["text"])
+            why.append(" can give. Add these lines inside its { ... }, then run ", style=C["muted"])
+            why.append("sudo nixos-rebuild switch", style=C["text"])
+            why.append(":", style=C["muted"])
+            yield Static(why)
+            yield Static(Text(nixoslib.UINPUT_SNIPPET), id="nixos-lines", classes="cmdbox")
+            yield Static(Text(nixoslib.MERGE_NOTE, style=C["dim"]))
+            yield Static("", id="nixos-result")
+            yield SkyFill("nixos")
+            yield self._buttons(Button(key_label("I ran it: check", "⏎"), id="go-nixos-check", compact=True,
+                                       classes="primary"),
+                                Button(key_label("Copy the lines", "c"), id="go-nixos-copy", compact=True),
+                                Button(key_label("Skip", "s"), id="go-nixos-skip", compact=True),
+                                Button(key_label("Continue", "⏎"), id="nixos-continue", compact=True,
+                                       classes="primary"))
+
     def _compose_path(self) -> ComposeResult:
         with Vertical(id="path"):
             title = Text("One more thing: make ", style="bold")
@@ -1152,6 +1178,8 @@ class SetupApp(App[str]):
             + [("esc", "back")],
             "install": [("l", "hide the output" if self._log_shown() else "show the output")]
             + ([("⏎", "continue")] if self.finished else []),
+            "nixos": [("⏎", "check"), ("c", "copy the lines"), ("s", "skip")] if not self.nixos_done
+            else [("⏎", "continue")],
             "path": [("y", "add the line"), ("n", "leave it")] if self.path_choice is None
             else [("⏎", "continue")],
             "done": [("⏎", "open pcbridge"), ("q", "exit")],
@@ -1514,10 +1542,47 @@ class SetupApp(App[str]):
             self.query_one("#logbox", Static).update(Text("\n".join(lines) or "nothing yet"))
 
     def after_install(self) -> None:
+        if self.outcome is not None and self.outcome.nixos_config and "nixos" in self.keys:
+            self.goto("nixos")
+        else:
+            self.after_nixos()
+
+    def after_nixos(self) -> None:
         if self.outcome is not None and self.outcome.path_fix is not None and "path" in self.keys:
             self.goto("path")
         else:
             self.goto("done")
+
+    # -- nixos --------------------------------------------------------------------------
+
+    def action_nixos_check(self) -> None:
+        if self.step != "nixos" or self.nixos_done or self.outcome is None:
+            return
+        ok, why = setupflow.nixos_config_check(self.ctx, self.outcome)
+        result = Text()
+        result.append("✓  " if ok else "✕  ", style=C["ok"] if ok else C["error"])
+        result.append(why[0].upper() + why[1:] + (": keyboard and pointer control can work." if ok else "."))
+        self.query_one("#nixos-result", Static).update(result)
+        if ok:
+            self._nixos_finish()
+
+    def action_nixos_skip(self) -> None:
+        if self.step != "nixos" or self.nixos_done:
+            return
+        result = Text("○  ", style=C["dim"])
+        result.append("Skipped. Keyboard and pointer control do not work until the lines are in; "
+                      "`pcbridge doctor` shows them again.")
+        self.query_one("#nixos-result", Static).update(result)
+        self._nixos_finish()
+
+    def _nixos_finish(self) -> None:
+        self.nixos_done = True
+        for bid in ("#go-nixos-check", "#go-nixos-copy", "#go-nixos-skip"):
+            self.query_one(bid).display = False
+        cont = self.query_one("#nixos-continue")
+        cont.add_class("shown")
+        cont.focus()
+        self._update_keys()
 
     # -- path ---------------------------------------------------------------------------
 
@@ -1682,6 +1747,14 @@ class SetupApp(App[str]):
             self.action_path_answer("no")
         elif bid == "path-continue":
             self.goto("done")
+        elif bid == "go-nixos-check":
+            self.action_nixos_check()
+        elif bid == "go-nixos-copy":
+            self.action_copy()
+        elif bid == "go-nixos-skip":
+            self.action_nixos_skip()
+        elif bid == "nixos-continue":
+            self.after_nixos()
         elif bid == "go-open":
             self.exit(OPEN)
 
@@ -1698,6 +1771,11 @@ class SetupApp(App[str]):
             self.start_install()
         elif key == "install" and self.finished:
             self.after_install()
+        elif key == "nixos":
+            if self.nixos_done:
+                self.after_nixos()
+            else:
+                self.action_nixos_check()
         elif key == "path" and self.path_choice is not None:
             self.goto("done")
         elif key == "done":
@@ -1725,6 +1803,10 @@ class SetupApp(App[str]):
         self._update_keys()
 
     def action_copy(self) -> None:
+        if self.step == "nixos" and not self.nixos_done:
+            self.copy_to_clipboard(nixoslib.UINPUT_SNIPPET)
+            self.query_one("#go-nixos-copy", Button).label = key_label("✓ Copied", "c")
+            return
         if self.step != "review":
             return
         cmd = self.package_command()

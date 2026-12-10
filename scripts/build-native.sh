@@ -28,17 +28,21 @@ missing=()
 command -v cargo >/dev/null || missing+=("the Rust toolchain: https://rustup.rs (rust/rust-toolchain.toml selects 1.95.0 by itself)")
 command -v pkg-config >/dev/null || missing+=("pkg-config")
 pkg-config --exists libpipewire-0.3 2>/dev/null || missing+=("the libpipewire-0.3 headers (with libspa-0.2)")
-# Debian keeps libclang under /usr/lib/llvm-*/lib; Arch in /usr/lib.
+# Debian keeps libclang under /usr/lib/llvm-*/lib; Arch in /usr/lib; NixOS's
+# dev shell (packaging/nix/shell.nix) names it in LIBCLANG_PATH.
 if ! ldconfig -p 2>/dev/null | grep -q 'libclang' \
    && ! compgen -G '/usr/lib/llvm-*/lib/libclang*.so*' >/dev/null \
-   && ! compgen -G '/usr/lib/libclang.so*' >/dev/null; then
+   && ! compgen -G '/usr/lib/libclang.so*' >/dev/null \
+   && ! compgen -G "${LIBCLANG_PATH:-/nonexistent}/libclang*.so*" >/dev/null; then
   missing+=("libclang (for the bindgen of the pipewire crate)")
 fi
 if [ ${#missing[@]} -gt 0 ]; then
   echo "Build requirements are missing:" >&2
   for item in "${missing[@]}"; do echo "  - $item" >&2; done
   echo "System packages (sudo, once):" >&2
-  if grep -qsE '^ID(_LIKE)?=.*\barch\b' /etc/os-release; then
+  if grep -qsE '^ID=nixos' /etc/os-release; then
+    echo "  none on NixOS: run this in the dev shell, nix-shell packaging/nix/shell.nix" >&2
+  elif grep -qsE '^ID(_LIKE)?=.*\barch\b' /etc/os-release; then
     echo "  sudo pacman -S --needed libpipewire clang pkgconf" >&2
   else
     echo "  sudo apt install libpipewire-0.3-dev libspa-0.2-dev libclang-dev pkg-config" >&2

@@ -2,7 +2,7 @@
 # Install or update pcbridge for this user, then hand over to `pcbridge setup`.
 #
 #   curl -fsSL https://github.com/Eymistaken/Pcbridge/releases/latest/download/install.sh | sh
-#   sh install.sh [--yes] [--version vX.Y.Z | --wheel FILE] [setup options]
+#   sh install.sh [--yes] [--version vX.Y.Z | --wheel FILE | --nix FILE] [setup options]
 #   sh install.sh --uninstall [--purge] [--yes]
 #   ./install.sh                 (from a git checkout: installs the checkout)
 #
@@ -11,6 +11,9 @@
 # then runs `pcbridge setup`, which detects the machine, shows the plan and
 # asks once. From a git checkout: installs the checkout into its own .venv
 # (editable), builds the native helper when Rust is there, then the same.
+# On NixOS: downloads the release's pcbridge-vX.Y.Z.nix instead, checks it
+# the same way and builds it with Nix into ~/.local/share/pcbridge/nix/profile
+# (every file it uses is pinned by sha256; nothing goes into /usr).
 #
 # Needs Python 3.12 or newer; with an older one it offers a pcbridge-only
 # Python (downloaded with uv into ~/.local/share/pcbridge, no root) or the
@@ -51,22 +54,23 @@ fi
 usage() {
     sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
     say ""
-    say "Options: --yes  --version vX.Y.Z  --wheel FILE  --python PATH  --uninstall [--purge]"
+    say "Options: --yes  --version vX.Y.Z  --wheel FILE  --nix FILE  --python PATH  --uninstall [--purge]"
 }
 
 # -- options (the rest goes to `pcbridge setup`) ------------------------------
 
-YES=0 WHEEL="" VERSION="" UNINSTALL=0 PURGE=0
+YES=0 WHEEL="" VERSION="" NIXFILE="" UNINSTALL=0 PURGE=0
 n=$#
 while [ "$n" -gt 0 ]; do
     a=$1; shift; n=$((n - 1))
     case $a in
         -y|--yes) YES=1; set -- "$@" --yes ;;
-        --wheel|--version|--python)
+        --wheel|--version|--python|--nix)
             [ "$n" -gt 0 ] || die "$a needs a value"
             v=$1; shift; n=$((n - 1))
-            case $a in --wheel) WHEEL=$v ;; --version) VERSION=$v ;; --python) PYTHON=$v ;; esac ;;
+            case $a in --wheel) WHEEL=$v ;; --version) VERSION=$v ;; --python) PYTHON=$v ;; --nix) NIXFILE=$v ;; esac ;;
         --wheel=*) WHEEL=${a#*=} ;;
+        --nix=*) NIXFILE=${a#*=} ;;
         --version=*) VERSION=${a#*=} ;;
         --python=*) PYTHON=${a#*=} ;;
         --uninstall) UNINSTALL=1 ;;
@@ -105,11 +109,15 @@ remove_dir() {  # to the trash when there is one; these are our own files
     fi
 }
 
+NIXPROFILE=$DATA/nix/profile
+
 if [ "$UNINSTALL" = 1 ]; then
     if [ "$CHECKOUT" = 1 ] && [ -x "$HERE/.venv/bin/pcbridge" ]; then
         PCB=$HERE/.venv/bin/pcbridge
     elif [ -x "$VENV/bin/pcbridge" ]; then
         PCB=$VENV/bin/pcbridge
+    elif [ -x "$NIXPROFILE/bin/pcbridge" ]; then
+        PCB=$NIXPROFILE/bin/pcbridge
     else
         PCB=$(command -v pcbridge || true)
     fi
@@ -119,7 +127,8 @@ if [ "$UNINSTALL" = 1 ]; then
     [ "$PURGE" = 1 ] && set -- "$@" --purge
     if [ "$TTY" = 1 ]; then "$PCB" uninstall "$@" </dev/tty; else "$PCB" uninstall "$@"; fi
     # --purge already moved $DATA (venv and Python included) to the trash.
-    for d in "$VENV" "$DATA/python" "$DATA/uv"; do remove_dir "$d"; done
+    # The Nix profile's links go; `nix-collect-garbage` then frees the store.
+    for d in "$VENV" "$DATA/python" "$DATA/uv" "$DATA/nix"; do remove_dir "$d"; done
     [ "$CHECKOUT" = 1 ] && say "The checkout's .venv is left in place: $HERE/.venv"
     exit 0
 fi
@@ -129,7 +138,8 @@ fi
 py_ok() { "$1" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; }
 py_venv() { "$1" -c 'import venv, ensurepip' 2>/dev/null; }
 
-os_field() { sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n 1 | tr -d '"'; }
+# PCBRIDGE_OS_RELEASE: another os-release file (the tests use it).
+os_field() { sed -n "s/^$1=//p" "${PCBRIDGE_OS_RELEASE:-/etc/os-release}" 2>/dev/null | head -n 1 | tr -d '"'; }
 OS_ID=$(os_field ID)
 OS_LIKE=$(os_field ID_LIKE)
 OS_NAME=$(os_field NAME)
@@ -220,6 +230,71 @@ check_sha256() {  # DIR SUMS_LINE: the file named in the line, in DIR, must matc
     (cd "$1" && printf '%s\n' "$2" | sha256sum -c --status -) || die "checksum mismatch: $(printf '%s' "$2" | awk '{print $2}')"
 }
 
+latest_version() {  # sets VERSION to the latest release's tag
+    download "https://api.github.com/repos/$REPO/releases/latest" "$TMP/latest.json"
+    VERSION=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$TMP/latest.json" | head -n 1)
+    [ -n "$VERSION" ] || die "could not read the latest release from GitHub"
+}
+
+run_setup() {
+    say ""
+    if [ "$TTY" = 1 ]; then
+        exec "$PCB" setup "$@" </dev/tty
+    fi
+    exec "$PCB" setup "$@"
+}
+
+# NixOS: a prebuilt Python (uv's) does not run without nix-ld, and nothing
+# may go into /usr. The release's pcbridge-vX.Y.Z.nix builds the same wheel,
+# its dependencies pinned by sha256, into a Nix profile of pcbridge's own.
+nixos_install() {
+    command -v nix-env >/dev/null 2>&1 || die "nix-env is missing"
+    if [ -n "$NIXFILE" ]; then
+        [ -f "$NIXFILE" ] || die "no such file: $NIXFILE"
+        dir=$(CDPATH='' cd -- "$(dirname -- "$NIXFILE")" && pwd)
+        if [ -f "$dir/sha256sums.txt" ]; then
+            line=$(grep " \*\{0,1\}$(basename -- "$NIXFILE")\$" "$dir/sha256sums.txt" || true)
+            [ -n "$line" ] || die "$(basename -- "$NIXFILE") is not listed in $dir/sha256sums.txt"
+            check_sha256 "$dir" "$line"
+            say "sha256 ok: $(basename -- "$NIXFILE")"
+        else
+            say "note: no sha256sums.txt next to $NIXFILE; its checksum is not checked"
+        fi
+        cp "$NIXFILE" "$TMP/pcbridge.nix"
+    else
+        [ -n "$VERSION" ] || latest_version
+        name=pcbridge-$VERSION.nix
+        BASE=https://github.com/$REPO/releases/download/$VERSION
+        say "Downloading pcbridge $VERSION for Nix"
+        download "$BASE/sha256sums.txt" "$TMP/sha256sums.txt"
+        line=$(grep " \*\{0,1\}$name\$" "$TMP/sha256sums.txt" || true)
+        [ -n "$line" ] || die "release $VERSION has no $name (releases before NixOS support have none)"
+        download "$BASE/$name" "$TMP/$name"
+        check_sha256 "$TMP" "$line"
+        say "sha256 ok: $name"
+        cp "$TMP/$name" "$TMP/pcbridge.nix"
+    fi
+    nix-instantiate --eval -E '<nixpkgs>' >/dev/null 2>&1 ||
+        die "Nix finds no <nixpkgs> (a system without channels?): run this again with NIX_PATH=nixpkgs=flake:nixpkgs, or nixpkgs=<the path of your nixpkgs>"
+    # A rebuild keeps the OCR languages the profile has (setup adds the locale's).
+    langs=eng
+    if [ -x "$NIXPROFILE/libexec/pcbridge/python3" ]; then
+        langs=$("$NIXPROFILE/libexec/pcbridge/python3" -I -c 'from pcbridge import nixos; print(nixos.ocr_languages())' 2>/dev/null || echo eng)
+    fi
+    mkdir -p "$DATA/nix"
+    say "Building pcbridge with Nix into $NIXPROFILE (OCR: $langs). The first build downloads what this system does not have yet..."
+    nix-env -p "$NIXPROFILE" -f "$TMP/pcbridge.nix" -i --argstr ocrLanguages "$langs" ||
+        die "the Nix build failed (its output is above); nothing else was changed"
+    # What `pcbridge setup` rebuilds from when it adds an OCR language.
+    cp "$TMP/pcbridge.nix" "$DATA/nix/pcbridge.nix"
+    PCB=$NIXPROFILE/bin/pcbridge
+}
+
+if [ "$OS_ID" = nixos ] && [ -z "$WHEEL" ] && { [ "$CHECKOUT" = 0 ] || [ -n "$VERSION" ]; } || [ -n "$NIXFILE" ]; then
+    nixos_install
+    run_setup "$@"
+fi
+
 uv_python() {
     case $(uname -m) in
         x86_64|amd64) t=x86_64-unknown-linux-gnu ;;
@@ -271,6 +346,7 @@ find_python() {
 }
 
 offer_python() {
+    [ "$OS_ID" != nixos ] || die "no Python 3.12+ with venv here. On NixOS a checkout installs from its dev shell: nix-shell packaging/nix/shell.nix --run ./install.sh"
     have=$(python3 -c 'import platform; print(platform.python_version())' 2>/dev/null || echo none)
     if command -v python3 >/dev/null 2>&1 && py_ok python3; then
         say "Python $have is here, but its venv module is missing."
@@ -365,11 +441,7 @@ else
             x86_64|amd64) ARCH=x86_64 ;;
             *) die "there is no release wheel for $(uname -m) yet; install from a git checkout instead" ;;
         esac
-        if [ -z "$VERSION" ]; then
-            download "https://api.github.com/repos/$REPO/releases/latest" "$TMP/latest.json"
-            VERSION=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$TMP/latest.json" | head -n 1)
-            [ -n "$VERSION" ] || die "could not read the latest release from GitHub"
-        fi
+        [ -n "$VERSION" ] || latest_version
         BASE=https://github.com/$REPO/releases/download/$VERSION
         say "Downloading pcbridge $VERSION"
         download "$BASE/sha256sums.txt" "$TMP/sha256sums.txt"
@@ -402,8 +474,4 @@ else
     PCB=$VENV/bin/pcbridge
 fi
 
-say ""
-if [ "$TTY" = 1 ]; then
-    exec "$PCB" setup "$@" </dev/tty
-fi
-exec "$PCB" setup "$@"
+run_setup "$@"

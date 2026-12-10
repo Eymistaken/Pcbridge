@@ -466,7 +466,9 @@ class Doctor:
         # kwin_helper.py loads those scripts from the system python3 with
         # PyGObject, the one Python helper left (ROADMAP: "Move KWin scripting
         # into the native helper").
-        sysgi = inst.run(["/usr/bin/python3", "-c", "import gi; gi.require_version('Gio', '2.0'); "
+        from ..desktop.apps import kwin_python
+
+        sysgi = inst.run([kwin_python(), "-c", "import gi; gi.require_version('Gio', '2.0'); "
                           "from gi.repository import Gio"])
         self.add(g, "KWin scripts (system python3-gi)", "ok" if sysgi.returncode == 0 else "fail",
                  "available" if sysgi.returncode == 0 else sysgi.stderr.strip()[-160:],
@@ -592,6 +594,10 @@ class Doctor:
 
 
 def udev_hint() -> str:
+    if distrolib.family() == distrolib.NIXOS:
+        from .. import nixos
+
+        return nixos.uinput_hint()
     try:
         rule = inst.assetslib.asset_path("udev/60-pcbridge-uinput.rules")
         mod = inst.assetslib.asset_path("modules-load/pcbridge-uinput.conf")
