@@ -253,7 +253,11 @@ class MissingDependencyTests(unittest.TestCase):
             self.assertIn("still-alive", out["shell_run"])
             caps = out["system_capabilities"]
             missing = [ln for ln in caps.splitlines() if "DEPENDENCY_MISSING" in ln]
-            self.assertTrue(any("clipboard.read" in ln for ln in missing), caps)
+            # The Nix package's interpreter appends the wl-clipboard it carries
+            # to PATH (packaging/nix/package.nix), so hiding it here does not
+            # make it missing there.
+            if not sys.prefix.startswith("/nix/store/"):
+                self.assertTrue(any("clipboard.read" in ln for ln in missing), caps)
             # Without a readable monitor table (a CI runner) capture.monitor
             # reports that instead; where the table is readable, Pillow is named.
             monitor_line = next((ln for ln in caps.splitlines() if "`capture.monitor`" in ln), "")

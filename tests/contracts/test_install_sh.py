@@ -198,6 +198,8 @@ def run_on_nixos(tmp: Path, args: tuple[str, ...], *, nixpkgs: bool = True,
     return proc.returncode, proc.stdout + proc.stderr
 
 
+@unittest.skipUnless(sys.platform.startswith("linux") and Path("/bin/sh").exists(), "needs a POSIX shell")
+@unittest.skipUnless(SCRIPT.is_file(), "install.sh is not next to the tests (a package's test copy)")
 class InstallNixosTests(unittest.TestCase):
     def setUp(self) -> None:
         import hashlib
