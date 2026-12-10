@@ -1407,8 +1407,11 @@ class SetupApp(App[str]):
     def _finish_task(self, task: Task) -> None:
         kinds = [k for k, _ in task.messages]
         task.state = "fail" if "fail" in kinds else "warn" if "warn" in kinds else "ok"
-        if task.key == "clients" and task.state == "ok" and task.messages:
-            task.detail = f"{len(task.messages)} connected"
+        if task.key == "clients" and task.state == "ok":
+            # A skipped client and "none chosen" are ok lines too, not connections.
+            n = sum(1 for _, m in task.messages if m.partition(": ")[0] in connectlib.CLIENTS
+                    and not m.endswith("client not installed"))
+            task.detail = f"{n} connected" if n else "none connected"
         else:
             picks = [m for k, m in task.messages if k == task.state]
             task.detail = picks[-1] if picks else (task.messages[-1][1] if task.messages else "done")
