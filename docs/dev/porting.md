@@ -90,39 +90,29 @@ Rules that hold for every stage:
   plan with the reason, then continue.
 - Setup steps that need root are printed for the person to run, not run.
 
-## NixOS: what is known before measuring
+## NixOS: what the port changed
 
-None of this is measured yet; it is where pcbridge's assumptions and NixOS
-differ, read from the code. Measure each point in stage 0 and record the
-result.
+The predictions this section held were measured in stage 0 (the numbers:
+[measured-facts.md](measured-facts.md#nixos-2026-12-10)). Where they ended up:
 
-- **The distribution family.** NixOS's `/etc/os-release` says `ID=nixos`
-  and names no `ID_LIKE`, so `distro.family()` falls back to Debian and
-  every hint prints an `apt-get` command. NixOS needs a family of its own
-  whose hints are the `configuration.nix` options or `nix-shell` packages
-  to add, since there is no imperative install.
-- **`/etc` is generated.** `setup_uinput.sh` and doctor's fix write
-  `/etc/udev/rules.d/` and `/etc/modules-load.d/`, which NixOS rebuilds
-  from its configuration. The same rule
-  (`KERNEL=="uinput", GROUP="input", MODE="0660", TAG+="uaccess"`) has to
-  come from `services.udev.extraRules` (or `hardware.uinput.enable`), the
-  module from `boot.kernelModules`, the group from
-  `users.users.<name>.extraGroups`. Doctor should print that snippet.
-- **Prebuilt binaries.** The release's native helper and some wheels are
-  linked against `/lib64/ld-linux-x86-64.so.2`, which NixOS does not have
-  unless `programs.nix-ld.enable` is set. The helper can instead be built
-  from source: `scripts/build-native.sh` needs `pkg-config`,
-  `libpipewire-0.3` with `libspa-0.2`, and libclang (the `pipewire` crate
-  runs bindgen), all from a `nix-shell` or a flake dev shell. Its libclang
-  check looks only in Debian and Arch paths.
-- **Fixed paths.** `cli/plan.py` looks for libraries in `/usr/lib*` when
-  `ldconfig -p` fails and runs `/usr/bin/python3` for the KDE helper; the
-  service units may be looked up in `/usr/lib/systemd/user`. None of these
-  exist on NixOS. `~/.config/systemd/user` does.
-- **Packaging.** A Nix flake or package (`packaging/nix/`) is the native
-  way to install there. Whether to add one, and who maintains it, is the
-  maintainer's decision.
-- **The desktop backends do not change.** GNOME, KDE Plasma and Hyprland
-  on NixOS use the same backends as elsewhere; what differs is how their
-  pieces (the GNOME extension, AT-SPI, PipeWire, the portals) are
-  installed and found.
+- **The family.** `distro.NIXOS` (`ID=nixos`): its package names are
+  nixpkgs attributes, and its hints are `configuration.nix` lines
+  (`nixos.system_packages_hint`) or, for an OCR language, a rebuild of
+  pcbridge's own profile. There is no `apt-get` fallback.
+- **Installation is a Nix package.** `packaging/nix/generate.py` writes
+  `pcbridge-vX.Y.Z.nix` (the release wheel and PyPI's wheels for the
+  pins, by sha256, patched with `autoPatchelfHook`) and the self-updating
+  `pcbridge.nix` into every release. install.sh builds the pinned file
+  into `~/.local/share/pcbridge/nix/profile`; `install_kind()` is `"nix"`
+  for code in `/nix/store`. Neither nix-ld nor a copy into `/usr` is used.
+- **`/etc` is generated.** `/dev/uinput` comes from `configuration.nix`
+  (`nixos.UINPUT_SNIPPET`): setup shows it, waits for
+  `nixos-rebuild switch` and checks the device (`nixos.uinput_state`).
+  `users.users.<name>.extraGroups` is not used; `uaccess` is enough.
+- **Fixed paths.** The KWin helper runs in the interpreter that has
+  PyGObject (`apps.kwin_python()`), the Plasma version is read from the
+  session's `XDG_DATA_DIRS`, D-Bus services are also looked up in
+  `/run/current-system/sw/share`, and `build-native.sh` takes libclang
+  from `LIBCLANG_PATH` (set by `packaging/nix/shell.nix`).
+- **The desktop backends did not change.** Plasma on NixOS passed the same
+  MCP checks as on Arch. GNOME on NixOS was not tested.

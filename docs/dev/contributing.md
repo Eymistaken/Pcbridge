@@ -79,6 +79,30 @@ exits without doing anything outside a Plasma session.
 `tests/live/kde/headless_smoke.sh` needs no VM session: it starts a virtual
 KWin under its own `dbus-run-session` (CI runs it in an Arch container).
 
+### NixOS: the test VM
+
+NixOS is tested in a VM built by Nix itself, with the configuration.nix the
+graphical installer writes for Plasma 6 (or GNOME), so input stays in the
+VM even when the machine you work on runs NixOS:
+
+```bash
+scripts/dev/nixos-vm.sh create     # build the image from the host's <nixpkgs> (Nix and KVM, no sudo)
+scripts/dev/nixos-vm.sh fresh      # a throwaway disk over it
+PCBRIDGE_VM_DISK=... scripts/dev/nixos-vm.sh start
+scripts/dev/nixos-vm.sh put install.sh dist/pcbridge-vX.Y.Z.nix dist/sha256sums.txt
+scripts/dev/nixos-vm.sh ssh 'sh install.sh --nix pcbridge-vX.Y.Z.nix'
+scripts/dev/nixos-vm.sh sync && scripts/dev/nixos-vm.sh session \
+  '~/.local/share/pcbridge/nix/profile/libexec/pcbridge/python3 ~/pcbridge/tests/live/kde/check_mcp.py'
+```
+
+`PCBRIDGE_VM_DESKTOP=gnome` selects the GNOME image and
+`PCBRIDGE_VM_NIXPKGS=channel:nixos-26.11` another nixpkgs. `install.sh --nix
+FILE` installs a local `pcbridge-vX.Y.Z.nix` (checked against a
+`sha256sums.txt` beside it); its wheel must be in the VM's store
+(`nix-store --add-fixed sha256 WHEEL`) when the URL inside does not exist
+yet. On a NixOS host, run the suites from `nix-shell
+packaging/nix/shell.nix`, which also has what `build-native.sh` needs.
+
 ### The install script: a clean machine each time
 
 The install path is measured from a clean machine with one command, on a

@@ -159,6 +159,77 @@ Python, pacman reports that the upgrade breaks pcbridge's dependency.
 Rebuild the package (`git pull && makepkg -si`) and upgrade both together.
 CI builds the same package and attaches it to each release.
 
+### On NixOS
+
+The same command, as your own user. On NixOS (`ID=nixos` in
+`/etc/os-release`) the script installs through Nix instead of a venv:
+
+```bash
+curl -fsSL https://github.com/Eymistaken/Pcbridge/releases/latest/download/install.sh | sh
+```
+
+1. It downloads the release's `pcbridge-vX.Y.Z.nix` and `sha256sums.txt`
+   and checks the file's sha256. That file names the release wheel and
+   each dependency at the version `constraints.txt` pins, as a wheel from
+   PyPI, every one with its sha256.
+2. It builds it with `nix-env` into a profile of pcbridge's own,
+   `~/.local/share/pcbridge/nix/profile`, and keeps the file as
+   `~/.local/share/pcbridge/nix/pcbridge.nix` for later rebuilds. Nothing
+   is compiled: `autoPatchelfHook` points the prebuilt native helper and
+   the compiled wheels at your nixpkgs' glibc and PipeWire. Nothing goes
+   into `/usr`, and nix-ld is not needed. Your nixpkgs is `<nixpkgs>` (the
+   channel); on a system with flakes only, run it with
+   `NIX_PATH=nixpkgs=flake:nixpkgs`.
+3. It hands over to `pcbridge setup`, which detects NixOS. Everything
+   pcbridge runs (tmux, notify-send, wl-clipboard, tesseract with English,
+   gtk-launch) comes with the package. The one system-level part,
+   `/dev/uinput` for the virtual keyboard and pointer, can only come from
+   `/etc/nixos/configuration.nix`, so setup shows these lines, waits while
+   you add them and run `sudo nixos-rebuild switch`, then checks that the
+   device is writable. No new login is needed:
+
+   ```nix
+   # pcbridge: /dev/uinput for the virtual keyboard and pointer
+   boot.kernelModules = [ "uinput" ];
+   services.udev.packages = [
+     (pkgs.writeTextDir "lib/udev/rules.d/60-pcbridge-uinput.rules"
+       ''KERNEL=="uinput", GROUP="input", MODE="0660", TAG+="uaccess"'')
+   ];
+   ```
+
+   If your configuration.nix already sets `boot.kernelModules` or
+   `services.udev.packages`, add these values to that list: Nix refuses the
+   same option twice in one file. Setup never edits configuration.nix and
+   never runs sudo for it; `pcbridge doctor` prints the same lines.
+
+OCR languages other than English are offered by setup as elsewhere; on
+NixOS they rebuild the profile (`--argstr ocrLanguages eng+tur`), and a
+later install or upgrade keeps them. `pcbridge upgrade` builds the newer
+release's pinned file into the same profile. `sh install.sh --uninstall`
+removes the profile with the rest. From a git checkout, use the dev shell:
+`nix-shell packaging/nix/shell.nix --run ./install.sh`.
+
+Releases after 2.11.3 publish two Nix files:
+
+- `pcbridge-vX.Y.Z.nix` is one release, pinned. Every file it fetches is
+  checked by sha256, so with the same nixpkgs it builds the same store
+  path every time. install.sh and `pcbridge upgrade` use this one.
+- `pcbridge.nix` always builds the newest release:
+  `https://github.com/Eymistaken/Pcbridge/releases/latest/download/pcbridge.nix`.
+  Each evaluation downloads the newest `sha256sums.txt`, takes the pinned
+  file's sha256 from it and builds that pinned file. In return for
+  following releases, it gives up three things:
+  - Reproducibility. Which release it builds depends on when it is
+    evaluated. `sha256sums.txt` is fetched without a hash, so evaluation
+    is impure: flakes and `--pure-eval` refuse it unless you pass
+    `--impure`.
+  - Freshness. Nix caches that download for `tarball-ttl` (one hour by
+    default), so a new release shows up only after that.
+  - Trust. As with install.sh, the root of trust is GitHub over HTTPS:
+    whoever can publish a release decides what it builds.
+
+  Pin `pcbridge-vX.Y.Z.nix` where those matter.
+
 ### From git
 
 ```bash
@@ -446,6 +517,8 @@ downloads what this installation needs, checks it against the release's
   installed with `sudo apt-get install` or `sudo pacman -U`; sudo asks for
   the password itself.
 - Git checkout: `git pull --ff-only`.
+- NixOS (Nix install): the release's `pcbridge-vX.Y.Z.nix`, built with
+  `nix-env` into pcbridge's profile with the OCR languages it has. No sudo.
 
 Then it runs the new version's `pcbridge setup --yes --no-packages
 --no-connect --no-aliases`, which refreshes the service, the launchers and
