@@ -44,7 +44,7 @@ class HintTests(unittest.TestCase):
     def test_every_need_has_a_name_in_every_family(self) -> None:
         for need, names in distro.PACKAGES.items():
             with self.subTest(need=need):
-                self.assertEqual(len(names), 3)
+                self.assertEqual(len(names), 4)
                 self.assertTrue(all(n.strip() for n in names))
 
     def test_the_install_command_uses_the_family_package_manager(self) -> None:

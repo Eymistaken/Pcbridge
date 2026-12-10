@@ -65,6 +65,7 @@ More numbers, and why things are the way they are:
 | Arch Linux, KDE Plasma 6 (Wayland) | tested end to end in a VM; the package builds, installs and passes the suites in CI |
 | Arch Linux, Hyprland 0.56.2 (Wayland) | native desktop control and capture tested in a two-output VM, including a 17-case acceptance cohort; physical hardware is untested |
 | Arch Linux, GNOME 50 (Wayland) | the extension and screen capture tested in a headless shell |
+| NixOS 26.05, KDE Plasma 6.6 (Wayland) | installed through Nix by the install script in a fresh VM; doctor and the MCP desktop checks (capture, input, accessibility, OCR, the grant's Lock now) pass there; the Nix files build in CI on 26.05 and 26.11 |
 | Debian 13, Ubuntu 26.04 | the `.deb` builds, installs and passes the suites in CI |
 | GNOME 47-49 on Wayland | expected to work, untested; `system_capabilities` reports it |
 | Debian 13 and Debian 12 (standing in for Pardus 23), Cinnamon and Xfce on X11 | the desktop checks (capture, input, window focus, lock, idle, grant frame, kill switch) pass through MCP in VMs; X11 is a weaker security model, see [security](docs/security.md) |
@@ -81,6 +82,7 @@ More numbers, and why things are the way they are:
 curl -fsSL https://github.com/Eymistaken/Pcbridge/releases/latest/download/install.sh | sh
 # or the package for your release:
 sudo apt install ./pcbridge_<version>_<distro>_amd64.deb && pcbridge setup
+# on NixOS the same command builds it through Nix (docs/install.md#on-nixos)
 # or on Arch, from a checkout:
 (cd packaging/arch && makepkg -si) && pcbridge setup
 # or from git:

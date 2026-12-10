@@ -22,6 +22,7 @@ from pathlib import Path
 from .. import oscompat
 from .. import __version__
 from .. import distro as distrolib
+from .. import nixos as nixoslib
 from .. import paths as pathslib
 from ..platforminfo import Platform
 from . import connect as connectlib
@@ -51,6 +52,8 @@ class Outcome:
     clients: list[tuple[str, str, str]]
     rollback: Path | None
     path_fix: inst.PathFix | None
+    # NixOS: configuration.nix lines /dev/uinput still needs ("" = none).
+    nixos_config: str = ""
 
 
 def parser() -> argparse.ArgumentParser:
@@ -193,7 +196,14 @@ def execute(ctx: Context, install_now: bool, clients: list[str] | None = None) -
         else:
             inst.warn("native helper: not downloaded without a terminal or --yes")
             notes.append("pcbridge doctor --fix   # downloads the native helper")
-    if (found.desktop_supported and not oscompat.IS_WINDOWS
+    nixos_config = ""
+    if needs_nixos_config(found):
+        # Only configuration.nix can give it: shown, waited for and checked
+        # after the steps (`nixos_config_check`, the setup screen's page).
+        inst.warn(f"/dev/uinput is not writable: keyboard and pointer control need lines in {nixoslib.CONFIGURATION}")
+        nixos_config = nixoslib.UINPUT_SNIPPET
+        notes.append(nixoslib.uinput_hint())
+    elif (found.desktop_supported and not oscompat.IS_WINDOWS
             and not os.access("/dev/uinput", os.R_OK | os.W_OK)):
         from .doctor import udev_hint
 
@@ -296,7 +306,7 @@ def execute(ctx: Context, install_now: bool, clients: list[str] | None = None) -
     else:
         inst.fail(f"a fresh client failed: {n}" + (f" (expected {want})" if isinstance(n, int) else ""))
     outcome = Outcome(ready=ready, tools=n, want=want, notes=notes, clients=results, rollback=None,
-                      path_fix=inst.path_fix() if path_note else None)
+                      path_fix=inst.path_fix() if path_note else None, nixos_config=nixos_config)
     write_rollback(ctx, outcome)
     return outcome
 
@@ -319,6 +329,43 @@ def add_path_line(ctx: Context, outcome: Outcome) -> str:
     outcome.path_fix = None
     write_rollback(ctx, outcome)
     return line
+
+
+def needs_nixos_config(found: Platform) -> bool:
+    """NixOS with desktop control, and /dev/uinput not usable yet."""
+    return (found.family == distrolib.NIXOS and found.desktop_supported
+            and not nixoslib.uinput_state()[0])
+
+
+def nixos_config_check(ctx: Context, outcome: Outcome) -> tuple[bool, str]:
+    """After `nixos-rebuild switch`: did it take effect? (ok, what is still missing)."""
+    ok, why = nixoslib.uinput_state()
+    if ok and outcome.nixos_config:
+        outcome.nixos_config = ""
+        outcome.notes = [n for n in outcome.notes if n != nixoslib.uinput_hint()]
+        write_rollback(ctx, outcome)
+    return ok, why
+
+
+def _nixos_config_plain(ctx: Context, outcome: Outcome) -> None:
+    inst.say(f"\nNixOS: keyboard and pointer control need /dev/uinput, which only {nixoslib.CONFIGURATION} can give.")
+    inst.say(f"  Add these lines inside the {{ ... }} of {nixoslib.CONFIGURATION}:\n")
+    for line in nixoslib.UINPUT_SNIPPET.splitlines():
+        inst.say(f"    {line}")
+    inst.say(f"\n  {nixoslib.MERGE_NOTE}")
+    inst.say("  Then run: sudo nixos-rebuild switch")
+    while True:
+        try:
+            answer = input("  Press Enter once it has run (s to skip): ").strip().lower()
+        except EOFError:
+            answer = "s"
+        if answer in ("s", "skip", "n", "q"):
+            inst.say("  Skipped: `pcbridge doctor` shows the lines again.")
+            return
+        ok, why = nixos_config_check(ctx, outcome)
+        (inst.ok if ok else inst.warn)(why)
+        if ok:
+            return
 
 
 def _ask_yes(question: str) -> bool:
@@ -363,6 +410,12 @@ def run_plain(args: argparse.Namespace) -> int:
             inst.ok(add_path_line(ctx, outcome) + "; open a new terminal for it to apply")
         else:
             inst.say("  Left alone.")
+    if outcome.nixos_config and not args.yes and planlib.interactive():
+        _nixos_config_plain(ctx, outcome)
+    elif outcome.nixos_config:
+        inst.say(f"\nNixOS: add these lines to {nixoslib.CONFIGURATION}, then run sudo nixos-rebuild switch:")
+        for line in nixoslib.UINPUT_SNIPPET.splitlines():
+            inst.say(f"    {line}")
     if outcome.rollback:
         inst.say(f"\nBackups and undo instructions: {outcome.rollback}")
     inst.say("\nSummary")
@@ -376,5 +429,6 @@ def run_plain(args: argparse.Namespace) -> int:
     return 0 if outcome.ready else 1
 
 
-__all__ = ["Context", "Outcome", "add_path_line", "desktop_enabled", "desktop_title", "execute", "parser", "prepare",
-           "run_plain", "steps", "wants_screen", "write_rollback"]
+__all__ = ["Context", "Outcome", "add_path_line", "desktop_enabled", "desktop_title", "execute",
+           "needs_nixos_config", "nixos_config_check", "parser", "prepare", "run_plain", "steps",
+           "wants_screen", "write_rollback"]

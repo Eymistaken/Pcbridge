@@ -61,9 +61,11 @@ jobs:
       # The install script is served from the release (`.../releases/latest/
       # download/install.sh`) and reads constraints.txt and sha256sums.txt
       # from it, so both are release assets too.
+      # A fork's release installs from that fork (the Nix files below name
+      # it too); in this repository the line stays as it is.
       - name: Install scripts and dependency constraints
         run: |
-          cp install.sh dist/install.sh
+          sed "s|^REPO=Eymistaken/Pcbridge\$|REPO=$GITHUB_REPOSITORY|" install.sh > dist/install.sh
           cp install.ps1 dist/install.ps1
           cp packaging/constraints.txt dist/constraints.txt
 
@@ -83,6 +85,14 @@ jobs:
             install -m 0755 "$helper" "dist/pcbridge-native-$target.exe"
           done
           ls -l dist/pcbridge-native-*
+
+      # NixOS: install.sh builds pcbridge-<tag>.nix, which pins this wheel
+      # and every dependency by sha256; pcbridge.nix always builds the newest
+      # release (packaging/nix/latest.nix says how, and what that trades).
+      # The package workflow's nix job built the same template from this
+      # commit against each NixOS release.
+      - name: Nix files
+        run: python3 packaging/nix/generate.py --tag "$GITHUB_REF_NAME" --dist dist
 
       - name: Checksums
         working-directory: dist

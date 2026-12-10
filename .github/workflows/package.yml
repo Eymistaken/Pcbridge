@@ -1,5 +1,5 @@
 # Build the .deb per distribution release and the Arch package, and install
-# each in a clean container.
+# each in a clean container; build the Nix package against each NixOS release.
 #
 # The venv inside a package is bound to the release's python3, so every
 # release builds its own package. The native helper is built once, on Debian
@@ -188,6 +188,68 @@ jobs:
           name: deb-${{ matrix.name }}
           path: dist/pcbridge_*.deb
           if-no-files-found: error
+
+  # NixOS: the pinned Nix file a release carries (packaging/nix/), built from
+  # this commit's wheel against each NixOS release's nixpkgs the way install.sh
+  # builds it there, then the suites against the built package.
+  nix:
+    name: nix ${{ matrix.channel }}
+    needs: native
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {channel: nixos-26.05, experimental: false}
+          - {channel: nixos-26.11, experimental: false}
+          - {channel: nixos-unstable, experimental: true}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-helper
+          path: pcbridge/_native/
+      - name: Wheel
+        run: |
+          chmod +x pcbridge/_native/*/pcbridge-native   # artifacts drop the mode
+          python -m pip install build
+          python -m build --outdir dist
+      - uses: cachix/install-nix-action@v32
+        with:
+          nix_path: nixpkgs=channel:${{ matrix.channel }}
+      # The pinned file names the wheel by its release URL, which a commit
+      # does not have: the wheel goes into the store by its sha256 first, and
+      # fetchurl finds it there instead of downloading it.
+      - name: Build the pinned file
+        run: |
+          python3 packaging/nix/generate.py --tag v0.0.0-ci --dist dist
+          nix-store --add-fixed sha256 dist/pcbridge-*-py3-none-linux_x86_64.whl
+          nix-build dist/pcbridge-v0.0.0-ci.nix -o result
+          nix-instantiate --parse dist/pcbridge.nix > /dev/null
+          result/bin/pcbridge --version
+          test -x result/libexec/pcbridge/python3
+          result/libexec/pcbridge/python3 -c "
+          import importlib.util, pathlib, pcbridge
+          native = next(pathlib.Path(pcbridge.__file__).parent.glob('_native/*/pcbridge-native'))
+          assert native.is_file(), native
+          assert importlib.util.find_spec('gi'), 'PyGObject for the KWin scripts'
+          "
+      - name: Suites against the built package
+        run: |
+          P=$PWD/result/libexec/pcbridge/python3
+          mkdir /tmp/pkgtest
+          cp -r tests config.example.toml skills gnome-extension systemd packaging bin README.md /tmp/pkgtest/
+          cd /tmp/pkgtest
+          $P -c "import pcbridge; assert pcbridge.__file__.startswith('/nix/store/'), pcbridge.__file__"
+          $P -c "from pcbridge.cli import install; assert install.install_kind() == 'nix', install.install_kind()"
+          $P tests/test_models.py
+          $P tests/test_desktop.py
+          # The English guard and the doc link check read the git checkout, not the package.
+          $P -m unittest $(ls tests/contracts/test_*.py | grep -v -e test_english_only -e test_doc_links | tr / . | sed "s/\.py$//")
 
   arch:
     name: arch

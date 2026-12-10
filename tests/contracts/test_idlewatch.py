@@ -21,8 +21,14 @@ class IdleRecordTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.path = Path(self.dir.name) / "idle.json"
         # A process whose command line holds "idle-watch", like the watcher.
+        # It says when it runs: Popen returns before the child's exec, and a
+        # wrapped interpreter (Nix's) execs once more, with an empty
+        # /proc/<pid>/cmdline in between. Polling /proc caught the wrapper and
+        # read the gap later (1 run in 4 with the Nix package).
         self.writer = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)", idlewatch.WATCH_ARGUMENT])
+            [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)",
+             idlewatch.WATCH_ARGUMENT], stdout=subprocess.PIPE)
+        self.writer.stdout.readline()
         self.environment = mock.patch.dict(os.environ, {
             "WAYLAND_DISPLAY": "wayland-test", "HYPRLAND_INSTANCE_SIGNATURE": "test-session",
         })
@@ -31,6 +37,7 @@ class IdleRecordTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.writer.kill()
         self.writer.wait()
+        self.writer.stdout.close()
         self.environment.stop()
         self.dir.cleanup()
 

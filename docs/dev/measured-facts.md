@@ -851,6 +851,91 @@ Windows login check behind `pcbridge set auth.password` (the test set the
 VM's remote password through the settings editor), and claude.ai through
 the tunnel.
 
+## NixOS (2026-12-10)
+
+Measured on a NixOS 26.05 host (Plasma 6.6.6, Wayland, Nix 2.34.9) and in
+`scripts/dev/nixos-vm.sh` VMs built from the same nixpkgs, with the
+configuration.nix the graphical installer writes for Plasma 6. All input
+was sent inside the VM.
+
+- **What a fresh NixOS lacks.** No python3, tmux, notify-send, wl-copy,
+  tesseract, gtk-launch, gio, git, `/usr/share` or `/usr/bin/python3`.
+  `/dev/uinput` is `crw------- root root` and the module (`=m`) is not
+  loaded. `org.a11y.Bus` is activatable from
+  `/run/current-system/sw/share/dbus-1/services`. There is no
+  `wayland-sessions` directory under `/run/current-system/sw/share`: Plasma's
+  session files are only on the session's `XDG_DATA_DIRS`, so the Plasma
+  version read from `/usr/share` was missing. `~/.local/bin` is not on PATH
+  in bash.
+- **The 2.11.3 install script fails there,** at uv: "Could not start
+  dynamically linked executable" (NixOS's stub loader). The release's
+  native helper asks for `/lib64/ld-linux-x86-64.so.2` and
+  `libpipewire-0.3.so.0`; without nix-ld neither exists.
+- **The Nix package.** `packaging/nix/package.nix` installs the release
+  wheel and the exact PyPI wheels of `packaging/constraints.txt`, each by
+  sha256, and `autoPatchelfHook` rewrites the native helper and the compiled
+  wheels for that nixpkgs: 0 unsatisfied dependencies, `pip check` clean.
+  PyPI had wheels for every pin on Python 3.12, 3.13 and 3.14 (64 shared,
+  8 per Python). nixpkgs' own fastmcp is 3.2.3, below the 3.4.5 pin, which
+  is why the package does not use nixpkgs' Python libraries. The closure is
+  1.0 GiB, 706 MiB of it PipeWire, which a desktop on the same nixpkgs
+  already has. In the fresh VM the first build fetched 85 store paths
+  (125.2 MiB download, 407.2 MiB unpacked) plus the wheels; the whole
+  `install.sh --nix` took 38 s. The VM built the same `.drv` hashes as the
+  host.
+- **One wrapper, not two.** `buildPythonPackage` wraps the console scripts
+  and puts the package's own store path first on PATH; the env's wrapper
+  then calls that one, so `pcbridge` on PATH was the store path and doctor
+  warned "not ~/.local/bin/pcbridge". `dontWrapPythonPrograms` leaves the
+  env's wrapper alone, which adds only the bundled tools, at the end of PATH.
+- **The profile path is the stable name.** The user units run
+  `~/.local/share/pcbridge/nix/profile/libexec/pcbridge/python3`, a link to
+  the env's interpreter, so a rebuild changes nothing in the unit. KWin
+  authorizes the native helper by its exact path, which does change with
+  every build: setup rewrites `pcbridge-native.desktop`, and a daemon that
+  kept running on the old build had every screenshot refused ("The process
+  is not authorized"). The build fingerprint therefore includes the store
+  path, so setup restarts it.
+- **/dev/uinput from configuration.nix.** `boot.kernelModules = [ "uinput" ]`
+  plus the same udev rule as the `.deb` through `services.udev.packages`:
+  `nixos-rebuild switch` took 16-19 s, after which `/dev/uinput` was
+  `crw-rw----+ root input` with `user:tester:rw-`, the module loaded and the
+  device writable at once, without a new login (`uaccess`). A separate
+  `users.users.<name>.extraGroups` line was refused (the installer's file
+  already defines `users.users.<name>`), so the snippet uses no group.
+- **The setup screen.** On NixOS it adds a configuration.nix step: the
+  first check said "The udev rule is not active yet"; after the rebuild the
+  same button said "/dev/uinput is writable by this user".
+- **Doctor in the VM:** 37 ok, 2 warnings (claude and antigravity are not
+  installed there), 0 failures: Plasma 6.6.6, `/dev/uinput` writable,
+  AT-SPI, KWin screenshots and scripting, the native helper. A new bash
+  finds `pcbridge` at `~/.local/bin/pcbridge`.
+- **MCP desktop checks.** `tests/readiness/check.py --desktop` against the
+  installed launcher passed (initialize 24 ms, unlock 112 ms, lock 267 ms).
+  `tests/live/kde/check_mcp.py` passed with 0 failures: capture of a window
+  and of all monitors, `window_focus`, `ui_dump`, a click into Kate and
+  typed text, OCR finding it, lock and the refusal after it, Qt
+  accessibility restored, the notification closed. Its first run hit the
+  idle guard, because the previous test's input was 6 s old; the rerun
+  waited 75 s.
+- **The grant's signal.** During a grant `notify-send ... -A lock=Lock now`
+  ran. `find_text` found "Lock now" on the screen, and a click on it,
+  sent through pcbridge's pointer, closed the grant, so the next capture
+  was refused. notify-send was gone afterwards, and `pcbridge-lock.desktop`
+  starts `~/.local/bin/pcbridge lock`.
+- **OCR languages.** Rebuilding the profile with `--argstr ocrLanguages
+  eng+tur` took 5.6 s with the package already in the store. A later
+  install keeps the languages the profile has.
+- **A checkout without nix-ld.** In the VM (no nix-ld),
+  `nix-shell packaging/nix/shell.nix --run "./install.sh --yes"` built the
+  native helper (61 s; libclang from the shell) and ended with 40 tools in
+  2 min 4 s. The daemon then ran from the checkout's `.venv` under systemd,
+  outside the shell and without `LD_LIBRARY_PATH`, and served the readiness
+  probe.
+- **GNOME was not tested.** The one thing seen: NixOS 26.11 ships GNOME
+  Shell 51.1, and after a login it lists the extension as `OUT OF DATE`
+  (it declares 46 and 50). nixpkgs 26.05 has GNOME 50.6.
+
 ## Remote clients, revocation and the password (2026-10-14)
 
 Measured with unreleased code against a throwaway daemon (temp config, state

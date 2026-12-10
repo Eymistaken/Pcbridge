@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import distro as distrolib
+from .. import nixos as nixoslib
 from .. import paths as pathslib
 from ..desktop.session import KDE, X11_KINDS
 from ..platforminfo import Platform
@@ -32,8 +33,10 @@ STATE_FILE = "setup.json"
 
 
 # Where D-Bus looks for activatable session services; at-spi2-core puts the
-# accessibility bus there (`org.a11y.Bus`, measured on Zorin OS 18).
-DBUS_SERVICE_DIRS = (Path("/usr/share/dbus-1/services"), Path("/usr/local/share/dbus-1/services"))
+# accessibility bus there (`org.a11y.Bus`, measured on Zorin OS 18). NixOS has
+# no /usr/share: the system profile's share (measured in the NixOS VM).
+DBUS_SERVICE_DIRS = (Path("/usr/share/dbus-1/services"), Path("/usr/local/share/dbus-1/services"),
+                     Path("/run/current-system/sw/share/dbus-1/services"))
 
 
 def _has_a11y_bus() -> bool:
@@ -50,8 +53,10 @@ def _has_library(name: str) -> bool:
 
 
 def _has_system_gi() -> bool:
-    """The system python3 imports PyGObject (`kwin_helper.py` runs there)."""
-    probe = inst.run(["/usr/bin/python3", "-c",
+    """The python `kwin_helper.py` runs in imports PyGObject."""
+    from ..desktop.apps import kwin_python
+
+    probe = inst.run([kwin_python(), "-c",
                       "import gi; gi.require_version('Gio', '2.0'); from gi.repository import Gio"])
     return probe.returncode == 0
 
@@ -153,6 +158,10 @@ class Plan:
         names = self.chosen_packages()
         if not names or not self.platform.package_manager:
             return None
+        if self.family == distrolib.NIXOS:
+            # Only the OCR languages of pcbridge's own Nix profile; the rest
+            # is configuration.nix (`nixos.system_packages_hint`).
+            return nixoslib.install_argv(names)
         if self.platform.package_manager == "winget":
             # One package at a time is what winget takes; there is only one.
             return ["winget", "install", "--id", names[0], "-e", "--silent",
@@ -279,7 +288,8 @@ def build(platform: Platform, *, profile_now: str = "full", recorded_profile: st
             # libpipewire, which Xfce does not install (measured).
             if not probes.which("xclip"):
                 needs.append("xclip")
-            if not probes.library("libpipewire-0.3.so.0"):
+            # The Nix package links the helper to its own PipeWire.
+            if probes.kind() != "nix" and not probes.library("libpipewire-0.3.so.0"):
                 needs.append("libpipewire")
         elif not probes.which("wl-copy"):
             needs.append("wl-clipboard")
@@ -394,6 +404,8 @@ def show(plan: Plan) -> None:
     argv = plan.install_argv()
     if argv:
         inst.say("Runs: " + shlex.join(argv))
+    elif plan.chosen_packages() and plan.family == distrolib.NIXOS:
+        inst.say("NixOS: " + nixoslib.system_packages_hint(plan.chosen_packages()))
     elif plan.chosen_packages():
         inst.say("No known package manager here: install those packages yourself "
                  "(the names above are Debian's).")
@@ -465,14 +477,14 @@ def install_packages(plan: Plan) -> tuple[bool, str]:
     if argv is None:
         names = plan.chosen_packages()
         return (not names), (distrolib.install_command(raw=tuple(names), fam=plan.family) if names else "")
-    if argv[0] == "winget":
+    if argv[0] in ("winget", "nix-env"):
         # No sudo: the installer asks Windows for administrator rights itself
-        # (a UAC prompt) when it needs them.
+        # (a UAC prompt) when it needs them; nix-env rebuilds pcbridge's own profile.
         inst.say("  $ " + shlex.join(argv))
         try:
             done = inst.run_streamed(argv, timeout=900) == 0
         except OSError as exc:
-            inst.fail(f"winget: {exc}")
+            inst.fail(f"{argv[0]}: {exc}")
             done = False
         return done, ("" if done else shlex.join(argv))
     if not shutil.which("sudo"):

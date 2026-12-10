@@ -180,7 +180,8 @@ class FakeEngineTests(unittest.TestCase):
         self.install(langs="eng")
         ok, why = ocr.available("tur+eng")
         self.assertFalse(ok)
-        self.assertIn(distro.tesseract_language_package("tur"), why)
+        # The family's own hint for it: a package name, or on NixOS a configuration.nix line.
+        self.assertIn(distro.install_command(raw=(distro.tesseract_language_package("tur"),)), why)
         self.assertTrue(ocr.available("eng")[0])
 
     def test_the_png_goes_on_stdin_and_the_boxes_come_back(self) -> None:

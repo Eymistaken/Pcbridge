@@ -748,6 +748,8 @@ def update(argv: list[str]) -> int:
         inst.say("Package install: update with `sudo pacman -U pcbridge-<version>-x86_64.pkg.tar.zst`; the daemon then restarts itself when idle.")
     elif kind == "user":
         inst.say("User install: download the new wheel and run `pcbridge setup` from it; this command then restarts the daemon when idle.")
+    elif kind == "nix":
+        inst.say("Nix install: `pcbridge upgrade` builds the newest release into pcbridge's Nix profile; this command then restarts the daemon when idle.")
     inst.write_version_stamp()
     cfg = _load_cfg()
     msg = _restart_when_idle(cfg, args.idle_wait)

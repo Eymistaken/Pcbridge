@@ -229,7 +229,7 @@ def repo_root() -> Path | None:
 
 def install_kind() -> str:
     """"deb" or "pacman" (a distribution package), "user" (setup's venv
-    under ~/.local/share), "git" or "pip"."""
+    under ~/.local/share), "git", "nix" (built by Nix: packaging/nix/) or "pip"."""
     prefix = Path(sys.prefix).resolve()
     if str(prefix).startswith(str(SYSTEM_PREFIX)):
         return "pacman" if distrolib.family() == distrolib.ARCH else "deb"
@@ -237,22 +237,52 @@ def install_kind() -> str:
         return "user"
     if repo_root() is not None:
         return "git"
+    if str(prefix).startswith("/nix/store/"):
+        return "nix"
     return "pip"
+
+
+def nix_profile_runs_this() -> bool:
+    """pcbridge's own Nix profile (install.sh on NixOS) holds the build running now.
+
+    Its path survives upgrades, while the build's /nix/store path changes
+    with each one; launchers and units point into the profile for that.
+    """
+    from .. import nixos
+
+    try:
+        return (nixos.profile() / "bin" / "pcbridge").resolve().parents[1] == Path(sys.prefix).resolve()
+    except (OSError, IndexError):
+        return False
 
 
 def bin_path(name: str) -> Path:
     """The entry point of this installation (not a symlink to it)."""
     if oscompat.IS_WINDOWS:
         return Path(sys.prefix) / "Scripts" / f"{name}.exe"
+    if install_kind() == "nix" and nix_profile_runs_this():
+        from .. import nixos
+
+        return nixos.profile() / "bin" / name
     return Path(sys.prefix) / "bin" / name
+
+
+def unit_python() -> str:
+    """The interpreter the user units start: the profile's stable name for a Nix install."""
+    if install_kind() == "nix" and nix_profile_runs_this():
+        from .. import nixos
+
+        return str(nixos.profile() / "libexec" / "pcbridge" / "python3")
+    return sys.executable
 
 
 def launcher_path() -> Path:
     """The stable path clients and aliases use to run pcbridge.
 
-    ~/.local/bin/pcbridge for a user install (a symlink setup maintains, so a
-    reinstalled venv keeps the same path), /usr/bin/pcbridge for a
-    distribution package, the venv's own script otherwise.
+    ~/.local/bin/pcbridge for a user or Nix install (a symlink setup
+    maintains, so a reinstalled venv or a new Nix build keeps the same path),
+    /usr/bin/pcbridge for a distribution package, the venv's own script
+    otherwise.
     """
     kind = install_kind()
     if oscompat.IS_WINDOWS:
@@ -261,7 +291,7 @@ def launcher_path() -> Path:
         return bin_path("pcbridge")
     if kind in SYSTEM_KINDS:
         return Path("/usr/bin/pcbridge")
-    if kind == "user":
+    if kind in ("user", "nix"):
         return LOCAL_BIN / "pcbridge"
     return bin_path("pcbridge")
 
@@ -602,7 +632,7 @@ def apply_path_fix(fix: PathFix, backup: Backup) -> str:
 
 def render_unit(name: str, python: str | None = None) -> str:
     text = assetslib.asset_path(f"systemd/{name}").read_text(encoding="utf-8")
-    return text.replace("__PYTHON__", python or sys.executable)
+    return text.replace("__PYTHON__", python or unit_python())
 
 
 def is_system_package() -> bool:

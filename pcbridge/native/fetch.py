@@ -106,6 +106,8 @@ def remedy(kind: str | None = None, *, has_cargo: bool | None = None) -> str:
         kind = install_kind()
     if kind in ("deb", "pacman"):
         return "reinstall the pcbridge package: it carries the native helper"
+    if kind == "nix":
+        return "rebuild pcbridge with Nix (`pcbridge upgrade`, or install.sh again): the package carries the native helper"
     if has_cargo is None:
         has_cargo = shutil.which("cargo") is not None
     if kind == "git" and has_cargo:

@@ -90,6 +90,11 @@ class FakeInstall:
                 raise RuntimeError(self.fail)
             if key == self.warn_on:
                 inst.warn(f"{title}: something to look at")
+            elif key == "clients":
+                # As setupflow reports them: a skipped client is an ok line too.
+                for c in clients or []:
+                    inst.ok(f"{c}: connected")
+                inst.ok("hermes: client not installed")
             else:
                 inst.ok(f"{title} done")
         return setupflow.Outcome(ready=self.ready, tools=40 if self.ready else "timeout", want=40,
@@ -350,7 +355,7 @@ class OutcomeTests(unittest.TestCase):
             await pilot.press("enter")
             await settle(app, pilot)
             self.assertIn("✓ MCP clients", flat(app))
-            self.assertIn("1 connected", flat(app))
+            self.assertIn("2 connected", flat(app))   # the skipped hermes line does not count
             await pilot.press("enter")
             await settle(app, pilot)
             text = flat(app)

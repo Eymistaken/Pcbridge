@@ -55,6 +55,25 @@ class FingerprintTests(unittest.TestCase):
         (self.root / "c.py").rename(self.root / "d.py")
         self.assertNotEqual(buildlib.fingerprint(self.root), added)
 
+    def test_in_the_nix_store_the_path_is_part_of_the_build(self) -> None:
+        # Same files, another store path: KWin authorizes the helper by its path.
+        base = buildlib.fingerprint(self.root)
+        real = Path.resolve
+
+        def at(store: str):
+            return patch.object(Path, "resolve", lambda p, *a, **k: Path(store) if p == self.root
+                                else real(p, *a, **k))
+
+        with at("/nix/store/aaa-python3.13-pcbridge/site-packages/pcbridge"):
+            first = buildlib.fingerprint(self.root)
+        with at("/nix/store/bbb-python3.13-pcbridge/site-packages/pcbridge"):
+            second = buildlib.fingerprint(self.root)
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(first, base)
+        # Anywhere else a moved package is the same build, as before.
+        with at("/elsewhere/pcbridge"):
+            self.assertEqual(buildlib.fingerprint(self.root), base)
+
     def test_bytecode_caches_are_ignored(self) -> None:
         base = buildlib.fingerprint(self.root)
         (self.root / "__pycache__").mkdir()

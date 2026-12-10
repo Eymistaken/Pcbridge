@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **NixOS.** The install script detects NixOS and installs pcbridge
+  through Nix: it builds the release's pinned `pcbridge-vX.Y.Z.nix` into a
+  profile of pcbridge's own (`~/.local/share/pcbridge/nix/profile`), with
+  no nix-ld and nothing copied into `/usr`. The release wheel and each
+  pinned dependency come from PyPI by sha256, and `autoPatchelfHook`
+  points the prebuilt code at the system's nixpkgs. `pcbridge setup`
+  shows the `configuration.nix` lines for `/dev/uinput`, waits for
+  `nixos-rebuild switch` and checks that the device became writable.
+  Doctor, the hints and `pcbridge upgrade` know NixOS, and OCR languages
+  rebuild the profile. Every release now carries `pcbridge-vX.Y.Z.nix`
+  (pinned) and `pcbridge.nix` (always the newest release; impure, see
+  [install](docs/install.md#on-nixos)). Tested end to end on NixOS 26.05
+  with KDE Plasma 6.6 in a VM.
+
+### Fixed
+
+- **The setup screen counted clients that were not connected.** "MCP
+  clients: N connected" counted every line of the step, so a client that
+  was not installed, or "none chosen", showed as a connection.
+- **The KWin scripts and the Plasma version no longer assume
+  `/usr`.** The KWin helper ran only under `/usr/bin/python3`, and the
+  Plasma version was read only from `/usr/share`; both now also work where
+  those paths do not exist.
+- **Tests that assumed `/usr/bin`.** A fixture's `#!/usr/bin/python3`, a
+  PATH of `/usr/bin:/bin` in the install-script tests, a `bin` mirror of
+  `/usr/bin` alone, the KDE live check's `/usr/bin/python3`, and a race in
+  the idle-watcher tests that read `/proc/PID/cmdline` before the process
+  had exec'd. They failed on systems without `/usr/bin` (22 failures and
+  errors on NixOS).
+
 ## 2.11.3 - 2026-11-28
 
 ### Fixed

@@ -223,15 +223,20 @@ class MissingDependencyTests(unittest.TestCase):
             root = Path(raw)
             (root / "site").mkdir()
             (root / "site" / "sitecustomize.py").write_text(_BLOCKER)
-            # A PATH without wl-copy / wl-paste / gnome-screenshot.
+            # This PATH without wl-copy / wl-paste / gnome-screenshot. Every
+            # directory of it, not only /usr/bin: NixOS keeps bash and the rest
+            # in /run/current-system/sw/bin; the first one of a name wins.
             bin_dir = root / "bin"
             bin_dir.mkdir()
-            for entry in Path("/usr/bin").iterdir():
-                if entry.name not in {"wl-copy", "wl-paste", "gnome-screenshot"}:
-                    try:
-                        (bin_dir / entry.name).symlink_to(entry)
-                    except OSError:
-                        pass
+            for d in os.environ.get("PATH", "/usr/bin:/bin").split(os.pathsep):
+                if not d or not Path(d).is_dir():
+                    continue
+                for entry in Path(d).iterdir():
+                    if entry.name not in {"wl-copy", "wl-paste", "gnome-screenshot"}:
+                        try:
+                            (bin_dir / entry.name).symlink_to(entry)
+                        except OSError:
+                            pass  # an earlier directory had this name
             cfg = root / "config.toml"
             cfg.write_text(_CONFIG.format(state=root / "state"))
             cfg.chmod(0o600)
@@ -248,7 +253,11 @@ class MissingDependencyTests(unittest.TestCase):
             self.assertIn("still-alive", out["shell_run"])
             caps = out["system_capabilities"]
             missing = [ln for ln in caps.splitlines() if "DEPENDENCY_MISSING" in ln]
-            self.assertTrue(any("clipboard.read" in ln for ln in missing), caps)
+            # The Nix package's interpreter appends the wl-clipboard it carries
+            # to PATH (packaging/nix/package.nix), so hiding it here does not
+            # make it missing there.
+            if not sys.prefix.startswith("/nix/store/"):
+                self.assertTrue(any("clipboard.read" in ln for ln in missing), caps)
             # Without a readable monitor table (a CI runner) capture.monitor
             # reports that instead; where the table is readable, Pillow is named.
             monitor_line = next((ln for ln in caps.splitlines() if "`capture.monitor`" in ln), "")

@@ -164,10 +164,18 @@ PLASMA_SESSION_FILES = (
 )
 
 
+def _plasma_session_files() -> list[Path]:
+    """PLASMA_SESSION_FILES, then the same names under $XDG_DATA_DIRS: NixOS has
+    no /usr/share, and the session's data dirs hold plasma-workspace's share."""
+    extra = [Path(d) / rel.relative_to("/usr/share") for d in os.environ.get("XDG_DATA_DIRS", "").split(":")
+             if d and d != "/usr/share" for rel in PLASMA_SESSION_FILES]
+    return [*PLASMA_SESSION_FILES, *extra]
+
+
 def desktop_version(name: str) -> str:
     """The desktop's version, from its own binary; "" when unknown."""
     if name == "KDE Plasma":
-        for path in PLASMA_SESSION_FILES:
+        for path in _plasma_session_files():
             try:
                 version = _properties(path.read_text(encoding="utf-8")).get("X-KDE-PluginInfo-Version", "")
             except OSError:
