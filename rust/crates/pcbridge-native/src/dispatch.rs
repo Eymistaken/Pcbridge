@@ -2779,7 +2779,17 @@ mod tests {
     fn production_mode_never_advertises_fake_backend() {
         let mode = BackendMode::production();
         let capabilities = mode.capabilities();
-        assert_eq!(capabilities["backend"], "linux.mutter.pipewire");
+        // The backend of the desktop the tests run in (Mutter in CI, KWin
+        // inside a Plasma session), never the fake one.
+        let expected = match DesktopKind::detect() {
+            DesktopKind::Cinnamon | DesktopKind::Xfce => X11_BACKEND,
+            DesktopKind::Kde => KWIN_BACKEND,
+            DesktopKind::Gnome => MUTTER_BACKEND,
+            DesktopKind::Hyprland => HYPRLAND_BACKEND,
+            DesktopKind::Unknown => "unavailable",
+        };
+        assert_eq!(capabilities["backend"], expected);
+        assert_ne!(capabilities["backend"], "test.fake");
         assert_eq!(
             mode.features(),
             vec![
@@ -2800,10 +2810,11 @@ mod tests {
         let monitor = &capabilities["capabilities"][0];
         assert_eq!(monitor["name"], "capture.monitor");
         // A runtime probe now: `supported` needs Mutter and PipeWire on this
-        // machine, and anything else has to say why.
+        // machine, and anything else has to say why. Under KWin a binary its
+        // .desktop file does not authorize (this test) is `permission_required`.
         match monitor["status"].as_str() {
             Some("supported") => assert!(monitor.get("reason").is_none()),
-            Some("unavailable") => assert!(
+            Some("unavailable" | "permission_required") => assert!(
                 monitor["reason"]
                     .as_str()
                     .is_some_and(|reason| !reason.is_empty())
