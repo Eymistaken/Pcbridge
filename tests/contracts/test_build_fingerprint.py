@@ -55,6 +55,7 @@ class FingerprintTests(unittest.TestCase):
         (self.root / "c.py").rename(self.root / "d.py")
         self.assertNotEqual(buildlib.fingerprint(self.root), added)
 
+    @unittest.skipIf(sys.platform == "win32", "the Nix store exists only on Linux")
     def test_in_the_nix_store_the_path_is_part_of_the_build(self) -> None:
         # Same files, another store path: KWin authorizes the helper by its path.
         base = buildlib.fingerprint(self.root)
