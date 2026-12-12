@@ -84,9 +84,7 @@ manual_redirect = false
 # Directory used when a tool call gives no workdir
 default_workdir = "~"
 # Job records, logs, the grant state and the OAuth database live here.
-# Default: $XDG_STATE_HOME/pcbridge (~/.local/state/pcbridge); on Windows
-# %LOCALAPPDATA%\pcbridge\state, where setup leaves this key commented out
-# and this exact Linux path counts as unset.
+# Default: $XDG_STATE_HOME/pcbridge (~/.local/state/pcbridge).
 state_dir = "~/.local/state/pcbridge"
 
 
@@ -125,13 +123,8 @@ download_max_mb = 2048
 
 [shell]
 # The shell shell_run and shell_run_background run commands with.
-#   ""            the default: bash on Linux; on Windows PowerShell 7 (pwsh)
-#                 when installed, else Windows PowerShell, without a profile
-#   "bash"        bash (on Windows: Git Bash, when installed)
-#   "pwsh"        PowerShell 7
-#   "powershell"  Windows PowerShell 5.1
-#   "cmd"         cmd.exe (Windows)
-#   a full path   that program, called as `<path> -c <command>`
+#   ""             the default: bash, as `bash -lc <command>`
+#   "zsh", a path  that program, called as `<program> -c <command>`
 # Commands always run without a terminal; output is read as UTF-8.
 program = ""
 

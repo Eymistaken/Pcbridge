@@ -173,7 +173,7 @@ class ExecutionLock:
         # O_CLOEXEC matters: a job started while the lock is held must not
         # inherit the descriptor and keep the desktop locked after we exit.
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
-        flags |= oscompat.O_NOFOLLOW
+        flags |= os.O_NOFOLLOW
         descriptor = os.open(self.lock_path, flags, 0o600)
         locked = False
         try:
@@ -198,15 +198,15 @@ class ExecutionLock:
             finally:
                 slot._set_holder(None)
         finally:
-            # Closing releases the lock on Linux; Windows may release a
-            # byte-range lock only some time after the handle closes, so
-            # it is released explicitly first.
+            # Released explicitly, not only by the close: a child process
+            # started at this moment holds a copy of the descriptor until
+            # its exec, and the lock would stay with that copy.
             if locked:
                 oscompat.unlock_fd(descriptor)
             os.close(descriptor)
 
     def _read_state(self) -> dict[str, Any]:
-        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | oscompat.O_NOFOLLOW
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | os.O_NOFOLLOW
         try:
             descriptor = os.open(self.state_path, flags)
         except OSError:
@@ -231,7 +231,7 @@ class ExecutionLock:
             with os.fdopen(descriptor, "wb", closefd=True) as stream:
                 descriptor = -1
                 stream.write(payload)
-            oscompat.replace_file(raw_path, self.state_path)
+            os.replace(raw_path, self.state_path)
         finally:
             if descriptor >= 0:
                 os.close(descriptor)

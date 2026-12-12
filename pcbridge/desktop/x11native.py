@@ -1,9 +1,8 @@
-"""What the native helper answers about windows and monitors, where it is
-the one that knows: the X11 desktops (Cinnamon, Xfce) and Windows.
+"""What the native helper answers for the X11 desktops (Cinnamon, Xfce).
 
-pcbridge has no X11 or Win32 window code of its own: the monitor table, the
-focused window and window activation there come from the native helper, as
-the GNOME extension and the KWin scripts answer them elsewhere. Each call here starts
+pcbridge has no X11 code of its own: the monitor table, the focused window
+and window activation on X11 come from the native helper, as the GNOME
+extension and the KWin scripts answer them elsewhere. Each call here starts
 one helper, asks one question and stops it, as `kwin_helper.py` starts one
 Python per question on Plasma. The window requests carry the current
 desktop grant, which the helper checks: a title is screen content.
@@ -68,14 +67,14 @@ def request(method: str, params: dict | None = None, *, grant: bool = True) -> d
     try:
         binary = discover_native_binary(cfg.native)
     except DesktopError as exc:
-        log.info("native windows: no native helper: %s", exc.message)
+        log.info("x11: no native helper: %s", exc.message)
         return None
     client = NativeClient(binary, state_dir=Path(cfg.state_dir), runtime_dir=runtime_dir(),
                           default_timeout=REQUEST_TIMEOUT_S)
     try:
         response = client.request(method, body)
     except DesktopError as exc:
-        log.info("native windows: %s failed: %s", method, exc.message)
+        log.info("x11: %s failed: %s", method, exc.message)
         return None
     finally:
         client.close()
@@ -83,7 +82,7 @@ def request(method: str, params: dict | None = None, *, grant: bool = True) -> d
 
 
 def display_snapshot() -> dict | None:
-    """The helper's `display.snapshot` (RandR on X11, GDI on Windows). No grant."""
+    """The helper's `display.snapshot`: RandR's monitor table. No grant."""
     return request("display.snapshot", grant=False)
 
 

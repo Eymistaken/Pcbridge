@@ -25,8 +25,6 @@ def _target_triple() -> str | None:
         return "aarch64-apple-darwin"
     if sys.platform == "darwin" and machine in ("amd64", "x86_64"):
         return "x86_64-apple-darwin"
-    if sys.platform == "win32" and machine in ("amd64", "x86_64"):
-        return "x86_64-pc-windows-msvc"
     return None
 
 
@@ -98,8 +96,7 @@ def discover_native_binary(
     target = _target_triple()
     if target is not None:
         root = package_root or Path(__file__).resolve().parents[1]
-        suffix = ".exe" if sys.platform == "win32" else ""
-        packaged = root / "_native" / target / f"pcbridge-native{suffix}"
+        packaged = root / "_native" / target / "pcbridge-native"
         if packaged.is_file() and os.access(packaged, os.X_OK):
             # Only the packaged helper is judged: one named by the user or
             # the environment is theirs to choose.

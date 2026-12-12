@@ -159,13 +159,13 @@ class ExtensionFocusSourceTests(unittest.TestCase):
 
     def test_the_focus_hint_carries_the_title_and_both_names(self) -> None:
         stdout = ('{"type":"bsss","data":[true,"helium","helium",'
-                  '"Download Windows 11 - Helium"]}')
+                  '"Download Zorin OS - Helium"]}')
         with mock.patch.object(apps.compositorlib, "is_x11", return_value=False), \
                 mock.patch.object(apps.compositorlib, "current",
                                   return_value=SimpleNamespace(kind="gnome")), \
                 mock.patch.object(apps.subprocess, "run", return_value=self.reply(stdout)):
             self.assertEqual(apps.compositor_focus_hint(),
-                             {"title": "Download Windows 11 - Helium", "apps": ["helium"]})
+                             {"title": "Download Zorin OS - Helium", "apps": ["helium"]})
         stdout = '{"type":"bsss","data":[true,"fdm","org.fdm.App","Free Download Manager"]}'
         with mock.patch.object(apps.compositorlib, "is_x11", return_value=False), \
                 mock.patch.object(apps.compositorlib, "current",

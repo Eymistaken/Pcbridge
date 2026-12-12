@@ -109,7 +109,7 @@ class LeaseStore:
     def _locked(self, *, exclusive: bool) -> Iterator[None]:
         self._ensure_directory()
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
-        flags |= oscompat.O_NOFOLLOW
+        flags |= os.O_NOFOLLOW
         descriptor = os.open(self.lock_path, flags, 0o600)
         try:
             oscompat.restrict_fd(descriptor)
@@ -155,7 +155,7 @@ class LeaseStore:
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
-            oscompat.replace_file(temporary, self.state_path)
+            os.replace(temporary, self.state_path)
             oscompat.fsync_directory(self.state_dir)
         finally:
             if descriptor >= 0:

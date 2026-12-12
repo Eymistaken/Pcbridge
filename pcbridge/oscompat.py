@@ -1,4 +1,8 @@
-"""POSIX (Linux) implementations: the code pcbridge always ran, in one place."""
+"""File privacy, file locks and process checks, in one place.
+
+Thin wrappers over what Linux offers (flock, file modes, /proc, process
+groups), so the modules that need them do not each carry their own copy.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,6 @@ import os
 import signal
 import stat
 from pathlib import Path
-from typing import NoReturn
 
 
 def lock_fd(fd: int, *, exclusive: bool = True, blocking: bool = True) -> None:
@@ -53,19 +56,6 @@ def fsync_directory(path: str | os.PathLike[str]) -> None:
 def owned_by_me(path: str | os.PathLike[str] | os.stat_result) -> bool:
     info = path if isinstance(path, os.stat_result) else os.lstat(path)
     return info.st_uid == os.getuid()
-
-
-def is_link_or_reparse(path: str | os.PathLike[str]) -> bool:
-    try:
-        return stat.S_ISLNK(os.lstat(path).st_mode)
-    except FileNotFoundError:
-        return False
-
-
-def current_user() -> str:
-    import pwd
-
-    return pwd.getpwuid(os.getuid()).pw_name
 
 
 def pid_alive(pid: int) -> bool:
@@ -129,7 +119,3 @@ def terminate_group(pid: int, *, force: bool = False, own_group: bool = False) -
     """
     group = pid if own_group else os.getpgid(pid)
     os.killpg(group, signal.SIGKILL if force else signal.SIGTERM)
-
-
-def exec_replace(argv: list[str]) -> NoReturn:
-    os.execv(argv[0], argv)

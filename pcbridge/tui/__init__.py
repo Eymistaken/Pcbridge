@@ -8,6 +8,7 @@ background and takes mouse clicks where the terminal reports them. Everything it
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 
@@ -34,8 +35,6 @@ def run(argv: list[str]) -> int:
         # "Restart to upgrade": the new version's code opens the UI again.
         from ..upgrade import launcher
 
-        from .. import oscompat
-
         exe = launcher()
-        oscompat.exec_replace([exe])
+        os.execv(exe, [exe])
     return 0

@@ -397,12 +397,7 @@ class RemoteAccessTests(unittest.TestCase):
         self.assertNotIn(STATIC, text)
         self.assertIn('password = "scrypt$', text)
         self.assertIn('static_token = "sha256$', text)
-        if sys.platform == "win32":
-            from pcbridge import oscompat
-
-            self.assertIsNone(oscompat.private_problem(self.cfg))
-        else:
-            self.assertEqual(stat.S_IMODE(self.cfg.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.cfg.stat().st_mode), 0o600)
         self.assertIn("as hashes", (self.tmp / "daemon.log").read_text())
 
         # ...and both still work: the static token, and the password on the consent page.

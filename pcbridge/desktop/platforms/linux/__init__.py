@@ -1,1 +1,1 @@
-"""Linux desktops: KDE Plasma (KWin), Hyprland and the X11 desktops."""
+"""Linux desktops: KDE Plasma (KWin) and Hyprland."""

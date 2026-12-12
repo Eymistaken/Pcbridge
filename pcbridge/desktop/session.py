@@ -35,7 +35,6 @@ import os
 import re
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 # Onarilan degisken adlari -- tanida ve loglarda gosterilir.
@@ -49,8 +48,6 @@ def _runtime_dir(env: dict[str, str]) -> Path | None:
         p = Path(raw)
         if p.is_dir():
             return p
-    if sys.platform == "win32":
-        return None
     p = Path(f"/run/user/{os.getuid()}")
     return p if p.is_dir() else None
 
@@ -80,9 +77,6 @@ def ensure_session_env(env: dict[str, str] | None = None) -> list[str]:
     """
     e = os.environ if env is None else env
     fixed: list[str] = []
-    if sys.platform == "win32":
-        # No session bus or XDG runtime directory to repair on Windows.
-        return fixed
 
     runtime = _runtime_dir(e)  # type: ignore[arg-type]
     if runtime is not None and e.get("XDG_RUNTIME_DIR") != str(runtime):
@@ -321,11 +315,9 @@ HYPRLAND = "hyprland"
 CINNAMON = "cinnamon"
 XFCE = "xfce"
 UNKNOWN = "unknown"
-# The Windows desktop (the port's W7): the native helper's Win32 backends.
-WINDOWS = "windows"
 # The desktops pcbridge's desktop tools are built for, as users know them.
 DESKTOP_NAMES = {GNOME: "GNOME", KDE: "KDE Plasma", HYPRLAND: "Hyprland",
-                 CINNAMON: "Cinnamon", XFCE: "Xfce", WINDOWS: "Windows"}
+                 CINNAMON: "Cinnamon", XFCE: "Xfce"}
 # The desktops the native helper drives through X11 (stage 7). They count
 # only in an X11 session; the others only on Wayland.
 X11_KINDS = frozenset({CINNAMON, XFCE})
@@ -531,10 +523,6 @@ def desktop_kind(env: dict[str, str] | None = None) -> str:
     global _kind_cache
     e = os.environ if env is None else env
     tokens = _desktop_tokens(e)
-    if sys.platform == "win32" and not tokens and not e.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        # Windows has one desktop. (A Linux desktop named in the
-        # environment, as the contract tests do, is still read.)
-        return WINDOWS
     if tokens and not e.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return _fitting(_kind_from_tokens(tokens), e)
     now = time.monotonic()
@@ -621,8 +609,8 @@ def platform_summary(env: dict[str, str] | None = None) -> dict:
     if env is None and _platform_cache and now - _platform_cache[0] < _PLATFORM_TTL:
         return _platform_cache[1]
     e = os.environ if env is None else env
+    names = _bus_names()
     kind = desktop_kind(e)
-    names = [] if kind == WINDOWS else _bus_names()
     shell = plasma = hyprland = ""
     if kind == GNOME:
         raw = _busctl("get-property", "org.gnome.Shell", "/org/gnome/Shell",
@@ -663,14 +651,8 @@ def platform_summary(env: dict[str, str] | None = None) -> dict:
         notes.append(f"GNOME Shell {shell} is untested (pcbridge was tested on "
                      f"{', '.join(sorted(TESTED_SHELL_MAJORS))}); the capabilities "
                      "above are what was actually found.")
-    windows = ""
-    if kind == WINDOWS:
-        import platform
-
-        windows = f"{platform.release()} (build {platform.version()})"
     result = {
         "environment": kind,
-        "windows": windows or None,
         "gnome_shell": shell or None,
         "plasma": plasma or None,
         "hyprland": hyprland or None,

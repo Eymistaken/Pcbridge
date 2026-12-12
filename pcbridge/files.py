@@ -691,10 +691,10 @@ def upload_chunk(path: Path, data: bytes, offset: int, *, chunk_sha256: str,
 def search_text(root: Path, query: str, max_results: int) -> str:
     """`grep -rnI`'s answer without grep: "path:line:text" lines under `root`.
 
-    For a machine with neither ripgrep nor grep (Windows without them). The
-    query is a regular expression, or plain text when it is not a valid one;
-    binary files (a NUL byte in the first 8 KiB) and dot directories are
-    skipped, as grep -I and ripgrep do."""
+    For a machine with neither ripgrep nor grep. The query is a regular
+    expression, or plain text when it is not a valid one; binary files (a NUL
+    byte in the first 8 KiB) and dot directories are skipped, as grep -I and
+    ripgrep do."""
     import re as _re
 
     try:
@@ -722,16 +722,3 @@ def search_text(root: Path, query: str, max_results: int) -> str:
                     if len(hits) >= max_results:
                         return "\n".join(hits)
     return "\n".join(hits)
-
-
-def is_hidden(path: Path) -> bool:
-    """A dot file, or on Windows one with the hidden attribute (AppData,
-    desktop.ini, NTUSER.DAT)."""
-    if path.name.startswith("."):
-        return True
-    attributes = 0
-    try:
-        attributes = getattr(path.lstat(), "st_file_attributes", 0)
-    except OSError:
-        pass
-    return bool(attributes & 0x2)  # FILE_ATTRIBUTE_HIDDEN

@@ -17,10 +17,7 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# This script builds the Linux helper. The Windows helper
-# (x86_64-pc-windows-msvc) is built on a Windows runner by package.yml's
-# native-windows job, or in the test VM (docs/dev/windows-port-plan.md);
-# macOS is not supported.
+# The only target: pcbridge runs on x86_64 Linux desktops.
 TARGET="x86_64-unknown-linux-gnu"
 DEST="$DIR/pcbridge/_native/$TARGET"
 

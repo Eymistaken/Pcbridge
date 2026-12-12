@@ -28,23 +28,6 @@ def _expand(p: str) -> Path:
     return Path(os.path.expandvars(os.path.expanduser(p))).resolve()
 
 
-# config.example.toml's value: the Linux default spelled out.
-_TEMPLATE_STATE_DIR = "~/.local/state/pcbridge"
-
-
-def _own_state_dir(value: Any) -> bool:
-    """Whether `[paths] state_dir` names a directory of the user's own.
-
-    On Windows the template's Linux path is no choice of the user's: a config
-    written by a pre-release Windows setup, or copied from the template,
-    carries it, and the state would land in `~\\.local\\state` while setup,
-    upgrade and uninstall work in %LOCALAPPDATA%\\pcbridge\\state.
-    """
-    if not value:
-        return False
-    return not (oscompat.IS_WINDOWS and str(value).strip() == _TEMPLATE_STATE_DIR)
-
-
 @dataclass
 class AgentSpec:
     name: str
@@ -315,8 +298,7 @@ class Config:
     # (`read_keep_awake`), so it needs no restart.
     keep_awake: bool = False
     # [shell] program: what shell_run and shell_run_background run commands
-    # with. "" (default) is bash on Linux and PowerShell on Windows (pwsh when
-    # installed); see pcbridge/shell.py for the other values.
+    # with. "" (default) is bash; see pcbridge/shell.py for the other values.
     shell_program: str = ""
     source_path: Path | None = None
     # Where the file was found: "explicit" (-c), "env" ($PCBRIDGE_CONFIG),
@@ -498,10 +480,9 @@ def _mode_warning(path: Path) -> str | None:
     problem = oscompat.private_problem(path)
     if problem is None:
         return None
-    fix = "`pcbridge doctor --fix`" if oscompat.IS_WINDOWS else f"`pcbridge doctor --fix` or `chmod 600 {path}`"
     return (
         f"{path} holds the password and static token but is readable by other users "
-        f"({problem}); run {fix}."
+        f"({problem}); run `pcbridge doctor --fix` or `chmod 600 {path}`."
     )
 
 
@@ -1212,7 +1193,7 @@ def _load_config(explicit: str | None = None, *, check_state: bool = True) -> Co
     )
 
     state_dir = (
-        _expand(paths["state_dir"]) if _own_state_dir(paths.get("state_dir")) else pathslib.state_home()
+        _expand(paths["state_dir"]) if paths.get("state_dir") else pathslib.state_home()
     )
     if check_state:
         _ensure_writable_state(state_dir)

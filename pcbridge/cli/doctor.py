@@ -142,15 +142,13 @@ class Doctor:
                 continue
             problem = oscompat.private_problem(path)
             if problem is not None:
-                hint = "pcbridge doctor --fix" if oscompat.IS_WINDOWS else f"chmod 600 {path}"
                 c = self.add(g, f"mode of {Path(path).name}", "fail", f"{path} is {problem}; it holds secrets",
-                             hint)
+                             f"chmod 600 {path}")
                 if self.fixing(c):
                     oscompat.restrict_path(path)
                     c.fixed = True
             else:
-                detail = "private" if oscompat.IS_WINDOWS else f"{stat.S_IMODE(Path(path).stat().st_mode):o}"
-                self.add(g, f"mode of {Path(path).name}", "ok", detail)
+                self.add(g, f"mode of {Path(path).name}", "ok", f"{stat.S_IMODE(Path(path).stat().st_mode):o}")
         if "DEGISTIR" in cfg.public_url or "CHANGE" in cfg.public_url:
             self.add(g, "public_url", "warn", "public_url is still the example value; remote access will not work",
                      f"edit {cfg.source_path}")
@@ -330,11 +328,11 @@ class Doctor:
             found = exelib.find_executable(exe)
             self.add(g, name, "ok" if found else "warn", str(found) if found else f"`{exe}` not found",
                      "" if found else f"install it, or set its full path in [agents.{name}] command")
-        for tool, pkg, why in (() if oscompat.IS_WINDOWS else (
+        for tool, pkg, why in (
             ("tmux", "tmux", "tmux tools"),
             ("script", "script", "agents with pty = true"),
             ("notify-send", "notify-send", "notifications"),
-        )):
+        ):
             have = shutil.which(tool)
             self.add(g, tool, "ok" if have else "warn", have or f"missing ({why})",
                      "" if have else distrolib.install_command(pkg))
@@ -610,10 +608,10 @@ def udev_hint() -> str:
 
 
 def handshake(sock: Path, timeout: float = 3.0) -> dict | str:
-    from ..localipc import connect
+    from ..relay import connect_socket
 
     try:
-        s = connect(sock, timeout=timeout)
+        s = connect_socket(sock, timeout=timeout)
     except (OSError, ValueError) as exc:
         return str(exc) or type(exc).__name__
     s.settimeout(timeout)

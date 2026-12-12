@@ -103,10 +103,7 @@ class RevokeResult:
 
 @contextlib.contextmanager
 def _connect(db: Path) -> Iterator[sqlite3.Connection]:
-    """A connection that commits (or rolls back) and is then closed.
-
-    An open handle keeps the file locked on Windows.
-    """
+    """A connection that commits (or rolls back) and is then closed."""
     conn = sqlite3.connect(db, timeout=15)
     try:
         conn.row_factory = sqlite3.Row

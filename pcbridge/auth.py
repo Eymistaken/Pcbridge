@@ -195,9 +195,8 @@ class SqliteOAuthProvider(OAuthProvider):
     def _conn(self) -> Iterator[sqlite3.Connection]:
         """A connection that commits (or rolls back) and is then closed.
 
-        `sqlite3.Connection` as a context manager only ends the transaction;
-        an open handle keeps the file locked on Windows, so uninstall,
-        upgrade and test cleanup could not remove oauth.db.
+        `sqlite3.Connection` as a context manager only ends the transaction
+        and leaves the handle open.
         """
         conn = sqlite3.connect(self.db_path, timeout=15)
         try:

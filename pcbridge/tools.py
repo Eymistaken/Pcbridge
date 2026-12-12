@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import logging
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -32,7 +31,6 @@ from pydantic import BaseModel, Field
 from . import __version__
 from . import assets as assetslib
 from . import distro as distrolib
-from . import oscompat
 from . import sessionctx
 from . import shell as shelllib
 from . import executables as exelib
@@ -75,7 +73,6 @@ MAX_INLINE = 4000
 _DESC_AGENT = "Agent name, e.g. 'claude' or 'antigravity'."
 _DESC_MODEL = "Model to run with."
 _DESC_EFFORT = "Reasoning effort level."
-_WIN = oscompat.IS_WINDOWS
 
 
 # Gorsel ajan yonergesi. TEK KAYNAK: depodaki dosya. `pcbridge setup` bunu
@@ -93,29 +90,6 @@ def _default_skill_path() -> Path:
 
 
 _SKILL_PATH = _default_skill_path()
-
-
-def _windows_doc(windows: bool, replacements: dict[str, str]):
-    """On Windows, swap the Linux-only phrases of a tool's docstring.
-
-    The tool names stay the same on both systems (renaming one breaks every
-    connected client), but what a model reads about them must be true where
-    it runs. Whitespace in a phrase matches any whitespace, so a phrase may
-    cross a line break of the docstring. A phrase that is missing raises:
-    the tool-surface test builds the Windows surface, so a docstring edit
-    that drops one fails there and not silently on a user's machine.
-    """
-    def apply(fn):
-        if windows:
-            doc = fn.__doc__ or ""
-            for old, new in replacements.items():
-                rx = r"\s+".join(re.escape(w) for w in old.split())
-                doc, n = re.subn(rx, lambda _m, new=new: new, doc)
-                if n == 0:
-                    raise AssertionError(f"{fn.__name__}: docstring has no {old!r}")
-            fn.__doc__ = doc
-        return fn
-    return apply
 
 
 # Every write tool's `force`, one text (ROADMAP: review the texts an agent
@@ -507,11 +481,7 @@ def register(
     runtime: DesktopRuntime | None = None,
     link_store: "filelinkslib.LinkStore | None" = None,
 ) -> DesktopRuntime:
-    global _DESC_AGENT, _DESC_MODEL, _DESC_EFFORT, _WIN
-    # Read here, not at import, so a test can build the other system's surface.
-    # Parameter descriptions read the global: with postponed annotations they
-    # are evaluated against the module, not this function.
-    win = _WIN = oscompat.IS_WINDOWS
+    global _DESC_AGENT, _DESC_MODEL, _DESC_EFFORT
     local_profile = getattr(cfg, "tools_profile", "full")
     remote = remote_profile(cfg)
     _with_hints(mcp, tools_in_profile(local_profile) | tools_in_profile(remote))
@@ -688,10 +658,7 @@ def register(
         exe = exelib.find_executable(argv[0], (env or {}).get("PATH")) if argv else None
         if exe is None:
             return exelib.not_found_message(res.agent, argv[0] if argv else "", cfg.source_path)
-        direct = exelib.direct_argv(exe)
-        if direct is None:
-            return exelib.refused_shim_message(exe)
-        argv[:1] = direct
+        argv[0] = str(exe)
         if resume_session and spec.resume_args:
             argv += [a.replace("{session_id}", resume_session) for a in spec.resume_args]
 
@@ -793,17 +760,9 @@ def register(
 
     # =================================================================== TMUX
     def _no_terminal_sessions() -> str:
-        if oscompat.IS_WINDOWS:
-            return ("Live terminal sessions need pywinpty and pyte, which pcbridge installs with "
-                    "itself on Windows; reinstall it: `pcbridge upgrade`.")
         return f"tmux is not installed: `{distrolib.install_command('tmux')}`"
 
-    # On Windows the tmux_* tools keep their names but drive ConPTY sessions
-    # (pcbridge.conpty), which take the same key names.
     @mcp.tool(annotations={"title": "List live terminal sessions"})
-    @_windows_doc(win, {"live tmux terminal sessions": "live terminal sessions",
-                        "attach to physically.": "attach to physically: on Windows these are "
-                        "ConPTY sessions, not tmux, and `pcbridge attach NAME` opens one."})
     def tmux_list() -> str:
         """List the live tmux terminal sessions on the computer. These are real
         terminals the user can also attach to physically."""
@@ -811,7 +770,7 @@ def register(
             return _no_terminal_sessions()
         rows = tmuxctl.list_sessions()
         if not rows:
-            return "No terminal sessions are open." if win else "No tmux sessions are open."
+            return "No tmux sessions are open."
         out = ["| session | running | directory | attached on the PC |", "|---|---|---|---|"]
         for r in rows:
             out.append(
@@ -821,8 +780,6 @@ def register(
         return "\n".join(out)
 
     @mcp.tool(annotations={"title": "Open a live terminal session"})
-    @_windows_doc(win, {"persistent terminal session": "persistent terminal session (a ConPTY "
-                        "session)"})
     def tmux_start(
         session: Annotated[str, Field(description="Short name, e.g. 'cc' or 'work'.")],
         command: Annotated[
@@ -888,9 +845,7 @@ def register(
         keys: Annotated[
             list[str],
             Field(
-                description=("Key names in tmux's notation, which pcbridge also takes on "
-                             "Windows" if _WIN else "tmux key names")
-                + ", e.g. ['Enter'], ['Escape'], ['C-c'] (Ctrl+C), "
+                description="tmux key names, e.g. ['Enter'], ['Escape'], ['C-c'] (Ctrl+C), "
                 "['Down','Enter'], ['y']. Use for confirming prompts or menus."
             ),
         ],
@@ -969,9 +924,6 @@ def register(
         )
 
     @mcp.tool(annotations={"title": "Run a shell command"})
-    @_windows_doc(win, {"The shell is bash by default (`[shell] program` in the config picks "
-                        "another).": "The shell is PowerShell 7 when installed, else Windows "
-                        "PowerShell; `[shell] program` in the config picks another."})
     def shell_run(
         command: Annotated[str, Field(description="Shell command line to execute.")],
         workdir: str | None = None,
@@ -1058,14 +1010,9 @@ def register(
             gate.audit("shell_run_background_denied", reason="no_workdir",
                        path=str(cwd)[:200])
             return f"Directory not found: {cwd}"
-        try:
-            shell_argv = shelllib.argv(command, cfg.shell_program)
-        except FileNotFoundError as exc:
-            gate.audit("shell_run_background_denied", reason="no_shell", cmd=_short(command))
-            return f"The shell is not available: {exc}"
         job_id = jm.start(
             kind="shell",
-            argv=shell_argv,
+            argv=shelllib.argv(command, cfg.shell_program),
             cwd=cwd,
             label=jobslib._short(command, 90),
             parser="plain",
@@ -1087,7 +1034,7 @@ def register(
             return f"Directory not found: {d}"
         entries = []
         for item in sorted(d.iterdir(), key=lambda p: (p.is_file(), p.name.lower())):
-            if not show_hidden and fileslib.is_hidden(item):
+            if not show_hidden and item.name.startswith("."):
                 continue
             try:
                 stat = item.stat()
@@ -1494,7 +1441,7 @@ def register(
         rg = exelib.find_executable("rg")
         if rg is not None:
             search = [str(rg), "-n", "--no-heading", "-m", str(max_results), "--", query, "."]
-        elif not oscompat.IS_WINDOWS and shutil.which("grep"):
+        elif shutil.which("grep"):
             search = ["grep", "-rnI", "-m", str(max_results), "--", query, "."]
         else:
             search = None
@@ -1577,10 +1524,6 @@ def register(
             return f"⚠️ Screen capture is not ready: {exc}"
         if compositorlib.current().kind == "hyprland":
             return "📷 Screen capture is ready."
-        if compositorlib.is_windows():
-            return ("📷 Screenshots come from Windows' desktop duplication: silent, no flash. "
-                    "The frame around the screens and the tray icon (with Lock now) show "
-                    "the grant until it closes.")
         if compositorlib.is_x11():
             # X11 needs no share: any client may read the screen. The frame
             # the native helper draws around the screens is the indicator.
@@ -1795,10 +1738,9 @@ def register(
         if not cfg.desktop.enabled:
             text = (
                 "⛔ Desktop control is disabled. Set `[desktop] enabled = true` in "
-                f"{cfg.source_path} and restart pcbridge (`pcbridge update`)."
-                + ("" if win else
-                   " Keyboard and pointer control also need access to /dev/uinput "
-                   "(`pcbridge doctor` prints the command); reading the screen does not.")
+                f"{cfg.source_path} and restart pcbridge (`pcbridge update`). "
+                "Keyboard and pointer control also need access to /dev/uinput "
+                "(`pcbridge doctor` prints the command); reading the screen does not."
             )
             error = DesktopError(
                 code=ErrorCode.DESKTOP_DISABLED,
@@ -1907,7 +1849,7 @@ def register(
                 note += "\n· screen capture closed; the grant notification is gone"
             elif kind == compositorlib.GNOME_SHELL.kind:
                 note += "\n· screen sharing stopped (the sharing indicator is gone)"
-            elif kind in (compositorlib.HYPRLAND.kind, compositorlib.WINDOWS.kind):
+            elif kind == compositorlib.HYPRLAND.kind:
                 note += "\n· screen capture closed; native grant frame cleanup requested"
             else:
                 note += "\n· screen capture closed"
@@ -2222,7 +2164,7 @@ def register(
             str | None,
             Field(
                 description="For key/hold/release: a combination like 'ctrl+v', "
-                + ("'win'" if _WIN else "'super'") + ", 'alt+tab', 'Return', 'Escape', 'f5', 'down'. Any number "
+                "'super', 'alt+tab', 'Return', 'Escape', 'f5', 'down'. Any number "
                 "of keys may be combined with '+' and they all go down together — "
                 "the virtual keyboard has none of the ghosting limits of real "
                 "hardware. 'shift' is the left Shift; use 'rightshift' when the "
@@ -2232,16 +2174,11 @@ def register(
         raw: Annotated[
             bool,
             Field(
-                description=(
-                    "For type: type with the keyboard layout's own keys instead of pasting "
-                    "via the clipboard. On Windows this is not limited to ASCII, but the "
-                    "clipboard path stays the default because it is faster. Leave this false unless the target "
-                    "application ignores paste." if _WIN else
-                    "For type: send raw key codes instead of pasting via the "
-                    "clipboard. The clipboard path is the default because it is immune to "
-                    "the machine's keyboard layout; raw only handles ASCII and will produce "
-                    "wrong punctuation on a non-US layout. Leave this false unless the "
-                    "target application ignores paste.")
+                description="For type: send raw key codes instead of pasting via the "
+                "clipboard. The clipboard path is the default because it is immune to "
+                "the machine's keyboard layout; raw only handles ASCII and will produce "
+                "wrong punctuation on a non-US layout. Leave this false unless the "
+                "target application ignores paste."
             ),
         ] = False,
         confirm_close: Annotated[
@@ -2441,7 +2378,6 @@ def register(
         output_schema=None,
         annotations={"title": "Take a screenshot"},
     )
-    @_windows_doc(win, {"For GTK applications prefer": "For native Windows applications prefer"})
     def screen_capture(
         monitor: Annotated[
             str,
@@ -3059,8 +2995,7 @@ def register(
             Field(
                 description=(
                     "Which window to read: 'focused' (default) for the active "
-                    "window, or an application name like "
-                    + ("'Notepad'." if _WIN else "'gnome-text-editor'.")
+                    "window, or an application name like 'gnome-text-editor'."
                 )
             ),
         ] = "focused",
@@ -3253,28 +3188,16 @@ def register(
         output_schema=None,
         annotations={"title": "Bring a window to the front"}
     )
-    @_windows_doc(win, {
-        "An open window is activated through the GNOME Shell extension when available; "
-        "a closed application is started directly. Only when an open window cannot be "
-        "activated that way does desktop search run, as a slower fallback.":
-        "An open window is activated directly by the native helper; a closed "
-        "application is started from the Start menu's list.",
-        "The extension path takes milliseconds, a cold launch about a second, the search "
-        "fallback several seconds.": "Activating takes milliseconds, a cold launch about a second.",
-    })
     def window_focus(
         window: Annotated[
             str,
             Field(
-                description="Application or window name as a human would say it, e.g. "
-                + ("'Notepad', 'File Explorer', 'Google Chrome'." if _WIN else
-                   "'Text Editor', 'Google Chrome', 'Vesktop'.")
-                + " The application "
-                "does NOT have to be running: a closed application is launched"
-                + (" from the Start menu's list (shortcuts and Store apps)." if _WIN else
-                   ". On Hyprland, use an exact hyprland:0x... identity from window_list "
-                   "or an unambiguous application/title. GNOME titles require its "
-                   "Shell extension; without it, give the installed application's name.")
+                description="Application or window name as a human would say it, "
+                "e.g. 'Text Editor', 'Google Chrome', 'Vesktop'. The application "
+                "does NOT have to be running: a closed application is launched. "
+                "On Hyprland, use an exact hyprland:0x... identity from window_list "
+                "or an unambiguous application/title. GNOME titles require its "
+                "Shell extension; without it, give the installed application's name."
             ),
         ],
         force: _FORCE = False,
@@ -3799,10 +3722,7 @@ def register(
             return exelib.not_found_message(
                 res.agent, task_argv[0] if task_argv else "", cfg.source_path
             )
-        task_direct = exelib.direct_argv(task_exe)
-        if task_direct is None:
-            return exelib.refused_shim_message(task_exe)
-        task_argv[:1] = task_direct
+        task_argv[0] = str(task_exe)
 
         job_id = jm.start(
             kind=f"computer_task:{res.agent}",
@@ -3912,12 +3832,12 @@ def register(
     ) -> str:
         """Pop up a desktop notification on the user's computer screen. Useful to
         leave a note for when they get back to the machine."""
-        from . import notifications
-
         try:
-            failure = notifications.send(title, message)
-            if failure:
-                return f"Notification failed: {failure}"
+            subprocess.run(
+                ["notify-send", "-a", "pcbridge", title, message],
+                timeout=10,
+                capture_output=True,
+            )
             return "Notification sent."
         except FileNotFoundError:
             return f"notify-send not found: `{distrolib.install_command('notify-send')}`"
@@ -3925,16 +3845,6 @@ def register(
             return f"Notification failed: {exc}"
 
     @mcp.tool(annotations={"title": "Show or hide pcbridge's panel icon"})
-    @_windows_doc(win, {
-        "Show or hide pcbridge's icon in the GNOME top bar, when the user asks for it. "
-        "`hide` hides the icon only while desktop control is closed: whenever desktop "
-        "control is granted the icon appears anyway, and nothing can hide it then. The "
-        "setting persists across logins.":
-        "Report pcbridge's tray icon, when the user asks about it. On Windows the tray "
-        "icon shows only while desktop control is granted, together with the frame "
-        "around the screens, and its menu has Lock now; there is no setting to change, "
-        "so every action only reports this.",
-    })
     def panel_icon(
         action: Annotated[
             Literal["show", "hide", "status"],
@@ -3955,10 +3865,6 @@ def register(
             return ("KDE Plasma has no pcbridge panel icon: there the grant shows as a "
                     "notification only while desktop control is open, so there is "
                     "nothing to hide.")
-        if kind == sessionlib.WINDOWS:
-            return ("On Windows pcbridge's tray icon shows only while desktop control is "
-                    "granted, together with the frame around the screens; its menu has "
-                    "Lock now. There is nothing to hide while control is closed.")
         if kind == sessionlib.HYPRLAND:
             return ("The GNOME panel icon setting is not applicable on Hyprland. "
                     "No panel or tray is required; the native glow is the required "

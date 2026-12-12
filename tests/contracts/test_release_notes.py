@@ -18,7 +18,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "release_notes.py"
 LINUX = "curl -fsSL https://github.com/Eymistaken/Pcbridge/releases/latest/download/install.sh | sh"
-WINDOWS = "irm https://github.com/Eymistaken/Pcbridge/releases/latest/download/install.ps1 | iex"
 
 NOTES = "This release fixes four problems.\n\n## One\n\nText.\n\n---\n\nA rule inside the notes.\n"
 # The block as v2.9.4 had it: a heading, the commands, then a rule.
@@ -41,32 +40,20 @@ class ReleaseNotesTests(unittest.TestCase):
         cls.rn = load()
 
     def test_a_composed_body_starts_with_the_block(self) -> None:
-        for windows in (True, False):
-            with self.subTest(windows=windows):
-                body = self.rn.compose("v2.11.0", NOTES, windows)
-                block = self.rn.install_block("v2.11.0", windows)
-                self.assertTrue(body.startswith("## Install\n"))
-                self.assertTrue(body.startswith(block + "\n---\n\n"))
-                self.assertTrue(body.endswith(NOTES))
-                self.assertTrue(self.rn.starts_with_block(body, "v2.11.0", windows))
-                self.assertFalse(self.rn.starts_with_block(NOTES, "v2.11.0", windows))
+        body = self.rn.compose("v2.11.0", NOTES)
+        block = self.rn.install_block("v2.11.0")
+        self.assertTrue(body.startswith("## Install\n"))
+        self.assertTrue(body.startswith(block + "\n---\n\n"))
+        self.assertTrue(body.endswith(NOTES))
+        self.assertTrue(self.rn.starts_with_block(body, "v2.11.0"))
+        self.assertFalse(self.rn.starts_with_block(NOTES, "v2.11.0"))
 
-    def test_the_block_has_both_commands_and_the_version(self) -> None:
-        block = self.rn.install_block("v2.11.0", windows=True)
+    def test_the_block_has_the_command_and_the_version(self) -> None:
+        block = self.rn.install_block("v2.11.0")
         self.assertIn(LINUX, block)
-        self.assertIn(WINDOWS, block)
         self.assertIn("--version v2.11.0", block)
-        self.assertIn('$env:PCBRIDGE_VERSION = "v2.11.0"', block)
         self.assertIn("/blob/v2.11.0/docs/install.md", block)
         self.assertNotIn("{{", block)
-        self.assertNotIn("<!--", block)
-
-    def test_a_release_without_a_windows_wheel_gets_no_windows_lines(self) -> None:
-        block = self.rn.install_block("v2.10.3", windows=False)
-        self.assertIn(LINUX, block)
-        self.assertNotIn("install.ps1", block)
-        self.assertNotIn("PowerShell", block)
-        self.assertNotIn("<!--", block)
         self.assertNotIn("\n\n\n", block)
 
     def test_composing_again_changes_nothing(self) -> None:
@@ -74,7 +61,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(self.rn.compose("v2.11.0", once), once)
 
     def test_an_older_block_is_replaced_not_doubled(self) -> None:
-        body = self.rn.compose("v2.9.4", OLD_BODY, windows=False)
+        body = self.rn.compose("v2.9.4", OLD_BODY)
         self.assertEqual(body.count("## Install"), 1)
         self.assertNotIn("Older wording", body)
         self.assertTrue(body.endswith("## What changed\n\nText.\n"))
@@ -89,11 +76,11 @@ class ReleaseNotesTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.rn.install_block(bad)
 
-    def _ensure(self, body: str, windows: bool = False, **kw) -> list[str]:
+    def _ensure(self, body: str, **kw) -> list[str]:
         from unittest import mock
 
         edits: list[str] = []
-        with mock.patch.object(self.rn, "_release", return_value=(body, windows)), \
+        with mock.patch.object(self.rn, "_release", return_value=body), \
                 mock.patch.object(self.rn, "_edit", side_effect=lambda v, b: edits.append(b)), \
                 mock.patch("builtins.print"):
             self.rn._ensure("v2.11.0", **kw)
@@ -101,7 +88,7 @@ class ReleaseNotesTests(unittest.TestCase):
 
     def test_ensure_adds_a_missing_block_and_leaves_a_good_body_alone(self) -> None:
         edits = self._ensure(NOTES)
-        self.assertEqual(edits, [self.rn.compose("v2.11.0", NOTES, windows=False)])
+        self.assertEqual(edits, [self.rn.compose("v2.11.0", NOTES)])
         self.assertEqual(self._ensure(edits[0]), [])
 
     def test_the_daily_pass_leaves_an_older_block_as_it_is(self) -> None:
@@ -114,9 +101,8 @@ class ReleaseNotesTests(unittest.TestCase):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn("scripts/release_notes.py block", release)
         self.assertNotIn('sed "s/{{VERSION}}', release)
-        # The draft carries the assets the block's Windows lines point to.
-        self.assertIn("cp install.ps1 dist/install.ps1", release)
-        self.assertIn("name: wheel-windows", release)
+        # The draft carries the script the block's command downloads.
+        self.assertIn("install.sh > dist/install.sh", release)
         notes = (ROOT / ".github/workflows/release-notes.yml").read_text(encoding="utf-8")
         self.assertRegex(notes, r"types: \[published, edited\]")
         self.assertIn("scripts/release_notes.py ensure", notes)

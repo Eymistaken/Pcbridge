@@ -39,16 +39,6 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: wheel-windows
-          path: dist/
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: native-helper-windows
-          path: native-windows/
-
-      - uses: actions/download-artifact@v8
-        with:
           pattern: deb-*
           path: dist/
           merge-multiple: true
@@ -63,10 +53,9 @@ jobs:
       # from it, so both are release assets too.
       # A fork's release installs from that fork (the Nix files below name
       # it too); in this repository the line stays as it is.
-      - name: Install scripts and dependency constraints
+      - name: Install script and dependency constraints
         run: |
           sed "s|^REPO=Eymistaken/Pcbridge\$|REPO=$GITHUB_REPOSITORY|" install.sh > dist/install.sh
-          cp install.ps1 dist/install.ps1
           cp packaging/constraints.txt dist/constraints.txt
 
       # A git checkout without a Rust toolchain cannot build the helper;
@@ -78,11 +67,6 @@ jobs:
           for helper in pcbridge/_native/*/pcbridge-native; do
             target=$(basename "$(dirname "$helper")")
             install -m 0755 "$helper" "dist/pcbridge-native-$target"
-          done
-          # Windows: pcbridge-native-x86_64-pc-windows-msvc.exe
-          for helper in native-windows/*/pcbridge-native.exe; do
-            target=$(basename "$(dirname "$helper")")
-            install -m 0755 "$helper" "dist/pcbridge-native-$target.exe"
           done
           ls -l dist/pcbridge-native-*
 
@@ -105,12 +89,9 @@ jobs:
       # install. Write the final notes with `scripts/release_notes.py publish`
       # (docs/dev/contributing.md), which keeps the block on top; the
       # release-notes workflow puts it back if a body is replaced by hand.
-      # The Windows lines appear only when the Windows wheel is in dist/.
       - name: Install block for the release notes
         run: |
-          windows=--no-windows
-          ls dist/*-win_amd64.whl >/dev/null 2>&1 && windows=
-          python3 scripts/release_notes.py block "$GITHUB_REF_NAME" $windows \
+          python3 scripts/release_notes.py block "$GITHUB_REF_NAME" \
             > "$RUNNER_TEMP/release-install.md"
           cat "$RUNNER_TEMP/release-install.md"
 

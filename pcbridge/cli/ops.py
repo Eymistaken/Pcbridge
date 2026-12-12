@@ -260,7 +260,7 @@ def remote(argv: list[str]) -> int:
     args = p.parse_args(argv)
     cfg = _load_cfg()
     if not shutil.which("tailscale"):
-        inst.fail(f"tailscale is not installed: {_TAILSCALE_DOWNLOAD}")
+        inst.fail("tailscale is not installed: https://tailscale.com/download/linux")
         return 1
     port = str(cfg.port)
 
@@ -313,21 +313,11 @@ def funnel_open(cfg) -> bool:
     return f":{cfg.port}" in inst.run(["tailscale", "funnel", "status"], timeout=10).stdout
 
 
-_TAILSCALE_DOWNLOAD = ("https://tailscale.com/download/windows" if oscompat.IS_WINDOWS
-                       else "https://tailscale.com/download/linux")
-
-
-def _root_hint(command: str) -> str:
-    if oscompat.IS_WINDOWS:
-        return f"If Tailscale refuses, check that it is running and logged in, then run: {command}"
-    return f"If it needs root, run: sudo {command}"
-
-
 def tunnel_start(cfg) -> tuple[bool, list[str]]:
     """Open the tunnel (the daemon first); (worked, what to say). Needs the
     remote password to be set already: the callers ask for it."""
     if not shutil.which("tailscale"):
-        return False, [f"tailscale is not installed: {_TAILSCALE_DOWNLOAD}"]
+        return False, ["tailscale is not installed: https://tailscale.com/download/linux"]
     if not cfg.has_password:
         return False, ["remote access needs a password first, and none is set"]
     port = str(cfg.port)
@@ -343,7 +333,7 @@ def tunnel_start(cfg) -> tuple[bool, list[str]]:
     res = inst.run(["tailscale", "funnel", "--bg", port], timeout=30)
     if res.returncode != 0:
         return False, ["tailscale refused: " + (res.stderr or res.stdout).strip()[:300],
-                       _root_hint(f"tailscale funnel --bg {port}"),
+                       f"If it needs root, run: sudo tailscale funnel --bg {port}",
                        "If HTTPS is not enabled: https://login.tailscale.com/admin/dns"]
     return True, [f"remote access open: give remote clients {cfg.mcp_url}"]
 
@@ -356,7 +346,7 @@ def tunnel_stop(cfg) -> tuple[bool, list[str]]:
     res = inst.run(["tailscale", "funnel", "--bg", port, "off"], timeout=30)
     if res.returncode != 0 and funnel_open(cfg):
         return False, ["tailscale refused: " + (res.stderr or res.stdout).strip()[:300],
-                       _root_hint(f"tailscale funnel --bg {port} off")]
+                       f"If it needs root, run: sudo tailscale funnel --bg {port} off"]
     return True, ["remote access closed (local clients keep working)"]
 
 
@@ -473,8 +463,6 @@ def logs(argv: list[str]) -> int:
     p.add_argument("-f", "--follow", action="store_true")
     p.add_argument("-n", "--lines", type=int, default=200)
     args = p.parse_args(argv)
-    if oscompat.IS_WINDOWS:
-        return _windows_logs(args.lines, args.follow)
     cmd = ["journalctl", "--user", "-u", "pcbridge.service", "-u", "pcbridge.socket", "-n", str(args.lines), "--no-pager"]
     if args.follow:
         cmd.append("-f")
@@ -482,38 +470,6 @@ def logs(argv: list[str]) -> int:
         return subprocess.call(cmd)
     except KeyboardInterrupt:
         return 0
-
-
-def _windows_logs(lines: int, follow: bool) -> int:
-    """`pcbridge logs` on Windows: the supervisor's daemon.log."""
-    from ..supervisor import log_path
-
-    path = log_path()
-    try:
-        with open(path, "rb") as stream:
-            stream.seek(max(0, path.stat().st_size - 4 * 1024 * 1024))
-            tail = stream.read().decode("utf-8", "replace").splitlines()[-lines:]
-            position = stream.tell()
-    except OSError:
-        inst.say(f"no log yet: {path}")
-        return 0
-    for line in tail:
-        print(line)
-    try:
-        while follow:
-            size = path.stat().st_size if path.exists() else 0
-            if size < position:
-                position = 0
-            if size > position:
-                with open(path, "rb") as stream:
-                    stream.seek(position)
-                    sys.stdout.write(stream.read().decode("utf-8", "replace"))
-                    sys.stdout.flush()
-                    position = stream.tell()
-            time.sleep(0.5)
-    except KeyboardInterrupt:
-        pass
-    return 0
 
 
 _SECRET_KEYS = re.compile(r'(?im)^(\s*(password|static_token|token|secret)[\w]*\s*=\s*)(".*?"|\'.*?\'|\S+)')
@@ -542,13 +498,8 @@ def report(argv: list[str]) -> int:
         cfg, secret_values, raw_cfg = None, [], ""
     doc = Doctor(fix=False)
     checks = [c.__dict__ for c in doc.run_all()]
-    if oscompat.IS_WINDOWS:
-        from ..tui.journal import read as read_log
-
-        journal = "\n".join(line.message for line in read_log(2000))
-    else:
-        journal = inst.run(["journalctl", "--user", "-u", "pcbridge.service", "-n", "2000", "--no-pager"],
-                           timeout=30).stdout
+    journal = inst.run(["journalctl", "--user", "-u", "pcbridge.service", "-n", "2000", "--no-pager"],
+                       timeout=30).stdout
     files = {
         "versions.txt": "\n".join([
             f"pcbridge {__version__} ({inst.install_kind()})",
@@ -616,11 +567,6 @@ def _fresh_config(dest: Path, *, desktop: bool = False) -> None:
         text, n = re.subn(r'(?m)^(\[desktop\]\n(?:#.*\n)*)enabled = false$', r'\1enabled = true', text, count=1)
         assert n == 1, "config.example.toml: [desktop] enabled not found"
     text = re.sub(r'(?m)^public_url = .*$', 'public_url = "http://localhost:8765"', text, count=1)
-    if oscompat.IS_WINDOWS:
-        # The template spells out the Linux path; left out, the key falls
-        # back to %LOCALAPPDATA%\pcbridge\state, where setup and uninstall work.
-        text, n = re.subn(r'(?m)^state_dir = ', '# state_dir = ', text, count=1)
-        assert n == 1, "config.example.toml: [paths] state_dir not found"
     # No password and no static token: local clients use neither, and remote
     # access stays off until the user creates a password for it
     # (`pcbridge remote start`, the Remote tab, or the end of setup).
@@ -784,11 +730,6 @@ def uninstall(argv: list[str]) -> int:
     inst.remove_cinnamon_applet(backup)
     inst.remove_aliases(backup)
     inst.remove_skill_link(backup)
-    if oscompat.IS_WINDOWS:
-        from . import winsetup
-
-        if winsetup.remove_from_user_path():
-            inst.ok(f"{winsetup.scripts_dir()} taken off your user PATH")
     for client in connectlib.ALL_CLIENTS:
         if not connectlib.current(client).present:
             continue
@@ -815,7 +756,7 @@ def setup_desktop(native, backup, *, no_extension: bool = False, kind: str | Non
     """
     if no_extension:
         return
-    from ..desktop.session import CINNAMON, GNOME, KDE, HYPRLAND, WINDOWS, XFCE, desktop_kind
+    from ..desktop.session import CINNAMON, GNOME, KDE, HYPRLAND, XFCE, desktop_kind
 
     kind = kind or desktop_kind()
     if kind == CINNAMON:
@@ -841,10 +782,6 @@ def setup_desktop(native, backup, *, no_extension: bool = False, kind: str | Non
 
         inst.step("desktop", "Hyprland", 5)
         setup_notes()
-    elif kind == WINDOWS:
-        inst.step("desktop", "Windows", 5)
-        inst.ok("grant frame, tray icon with Lock now and the activity guard: drawn and kept by "
-                "the native helper; nothing to install")
     else:
         inst.step("desktop", "Desktop integration", 5)
         inst.ok("none for this desktop; the terminal, file, tmux and agent tools need none")

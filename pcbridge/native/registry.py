@@ -14,12 +14,9 @@ from typing import Any
 
 from .. import oscompat
 
-
 _MAX_ENTRY_BYTES = 16 * 1024
 
-
-# Linux start ticks or the Windows creation time; kept under this name for
-# the callers and tests that import it from here.
+# Kept under this name for the callers and tests that import it from here.
 process_start_identity = oscompat.process_start_identity
 
 
@@ -89,7 +86,7 @@ class NativeRegistry:
     @staticmethod
     def _read(path: Path) -> NativeProcessEntry | None:
         flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
-        flags |= oscompat.O_NOFOLLOW
+        flags |= os.O_NOFOLLOW
         try:
             descriptor = os.open(path, flags)
         except OSError:
