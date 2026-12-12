@@ -290,3 +290,66 @@ fn a_stream_whose_session_stops_says_so() {
     source.stop();
     assert!(failed.is_some(), "a stopped share must end the history");
 }
+
+/// The grant's breathing glow changes every frame; the index must not call
+/// that a change. Needs `PCBRIDGE_TEST_GLOW=1` as well, and a desktop grant
+/// that is already open (the GNOME extension draws the glow only then): this
+/// test opens no grant. Keep the screen still while it runs (20 s).
+#[test]
+fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
+    if !enabled() || std::env::var("PCBRIDGE_TEST_GLOW").as_deref() != Ok("1") {
+        eprintln!("skipped: needs PCBRIDGE_TEST_CAPTURE=1, PCBRIDGE_TEST_GLOW=1 and an open grant");
+        return;
+    }
+    let request = request();
+    let buffer = ScreenBuffer::new(
+        SessionHandle::new(CaptureSession::new(
+            MutterScreenCast::connect().expect("Mutter ScreenCast"),
+        )),
+        PipeWireContinuous::new().expect("PipeWire"),
+    );
+    buffer.open(&request, &guard()).expect("open");
+    let (cpu_before, window) = (cpu_seconds(), Duration::from_secs(20));
+    thread::sleep(window);
+    let cpu = (cpu_seconds() - cpu_before) / window.as_secs_f64() * 100.0;
+    let status = buffer.status().expect("status");
+    let mut changed_share = 0.0_f64;
+    for (track, monitor) in request.monitors.iter().enumerate() {
+        let entries: Vec<_> = status
+            .entries
+            .iter()
+            .filter(|entry| entry.track == track && !entry.first)
+            .collect();
+        let changed: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.change.pixels > 0)
+            .collect();
+        let share = changed.len() as f64 / entries.len().max(1) as f64;
+        changed_share = changed_share.max(share);
+        eprintln!(
+            "{} (glow {} px): {} frames ({:.1} fps), {} with a change, largest {:?}",
+            monitor.connector,
+            monitor.glow_depth,
+            entries.len(),
+            entries.len() as f64 / window.as_secs_f64(),
+            changed.len(),
+            changed
+                .iter()
+                .max_by_key(|entry| entry.change.pixels)
+                .map(|entry| (entry.change.pixels, entry.change.step, &entry.change.boxes)),
+        );
+    }
+    eprintln!(
+        "delivered {} lost {} bytes {} in {window:?} | CPU {cpu:.1} % of a core, RSS {} KB",
+        status.counts.delivered,
+        status.counts.lost,
+        status.counts.bytes,
+        rss_kb()
+    );
+    assert!(
+        changed_share < 0.25,
+        "the glow is counted as a change in {:.0} % of the frames",
+        changed_share * 100.0
+    );
+    buffer.close();
+}

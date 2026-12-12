@@ -54,6 +54,7 @@ Real devices are opt-in, one flag per risk:
 | `PCBRIDGE_TEST_INPUT=1` | real uinput keyboard and pointer |
 | `PCBRIDGE_TEST_ATSPI=1` | real accessibility reads (and, with INPUT, actions on the test's own windows) |
 | `PCBRIDGE_TEST_BATCH=1` | a real batch; needs INPUT too |
+| `PCBRIDGE_TEST_GLOW=1` | with CAPTURE, the screen history's glow check in `capture_buffer_live.rs`; it opens no grant and needs one that is already open |
 
 ```bash
 PCBRIDGE_TEST_CAPTURE=1 PCBRIDGE_TEST_INPUT=1 PCBRIDGE_TEST_ATSPI=1 PCBRIDGE_TEST_BATCH=1 \
