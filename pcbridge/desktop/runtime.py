@@ -330,6 +330,22 @@ class DesktopRuntime:
         self.refresh_capture_deadline()
         return result
 
+    def keep_screen_buffer(self, *, force: bool = False) -> None:
+        """Keep the native screen history open while the grant is (stage V1).
+
+        Asked at `desktop_unlock` (`force`) and after every admitted desktop
+        call, at most every few seconds: the helper drops the history on a
+        screen lock and never reopens it by itself. Only the daemon's tools
+        ask; `pcb-shot` does not. Never raises.
+        """
+        keep = getattr(self.capture_provider, "keep_buffer", None)
+        if not callable(keep):
+            return
+        try:
+            keep(force=force)
+        except Exception as exc:  # noqa: BLE001 - the history is a convenience
+            logger.info("screen history not kept: %s", exc)
+
     def refresh_capture_deadline(self) -> None:
         """Rearm capture cleanup after the sliding grant deadline changes."""
         with self._lock:

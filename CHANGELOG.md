@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- **A screen history while the grant is open (GNOME).** The native helper
+  keeps the last 60 seconds of every monitor in memory, at 15 frames a
+  second, with an index of what changed in each frame and where: the first
+  stage of screen recording. It opens with `desktop_unlock` under a Mutter
+  screen share of its own, and a revoke, an expiry or a screen lock frees it
+  at once; it never touches the disk. Storage is pcbridge's own lossless
+  format (the 64x64 tiles that changed, compressed with zstd), so a frame
+  comes back exactly as it was on the screen, and the grant's breathing
+  frame is not counted as a change. Settings: `[desktop]
+  screen_buffer_seconds` (0 turns it off), `screen_buffer_fps` and
+  `screen_buffer_max_mb`. No tool reads it yet: `screen_record` and
+  `screen_frames` come next. Other desktops keep it off for now.
+
 ### Fixed
 
 - **GNOME's "Desktop control granted" notification closes with the grant.**

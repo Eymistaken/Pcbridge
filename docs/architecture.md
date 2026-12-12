@@ -159,6 +159,15 @@ were removed after 2.8, so without the helper the desktop tools refuse and
 say how to get it. It revalidates the grant file before every protected
 operation, so a revoke from any process stops it.
 
+On GNOME the helper also keeps the screen history while the grant is open
+(stage V1 of [the recording plan](dev/screen-recording-plan.md)): a second
+Mutter session with one PipeWire stream per monitor on a thread of its own,
+a worker thread that compresses the changed tiles, and the last 60 seconds
+in memory with an index of what changed. The daemon asks for it at
+`desktop_unlock` and on admitted desktop calls; the helper drops it at once
+on a revoke, an expiry or a screen lock
+([native/capture.md](native/capture.md#the-screen-history)).
+
 ## Where things live
 
 | What | Where |

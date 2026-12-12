@@ -54,8 +54,9 @@ here, not by moving sections.
 9. **Screen recording.** So that an agent can see motion and not only
    still screenshots. ~~R: remove Windows~~ (done 2026-12-12), ~~V0:
    measure~~ (done 2026-12-12). V1, continuous capture and the buffer, is
-   next: it was started and then paused before any code was written. The
-   goal, the state, what was learned and the open decisions are in
+   written and tested against fakes; its live runs wait for the
+   maintainer. The goal, the state, what was learned and the open
+   decisions are in
    *Optional: screen recording*; the stages and their rules are in
    [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md).
 10. **Website.** Last, once the feature set has settled, so the site is
@@ -362,8 +363,12 @@ at the machine* checks, batched for a session at the machine.
   - ~~R: remove Windows~~: done, with 2.12.0 as the last Windows release.
   - ~~V0: measure~~: done.
   - V1, continuous capture and the rolling buffer in the native helper
-    (GNOME), is next. The maintainer paused it after it had read the code
-    and before it wrote any; it starts again in a fresh session.
+    (GNOME): the code, the `capture.buffer_*` methods, the settings, the
+    opening with the grant and the GNOME notification fix are committed,
+    with every suite green and nothing captured. The live runs (a real
+    history against an on-demand capture, a share stopped from outside,
+    the cost, the glow at 165 Hz) wait for the maintainer's yes; then the
+    managing session reviews it.
   - Open after that: V2, `screen_record`; V3, `screen_frames`; V4, the MP4
     export and video for clients; V5, KDE, Hyprland and X11.
 

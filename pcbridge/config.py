@@ -168,6 +168,16 @@ class DesktopSpec:
     # Imlec goruntuye dahil edilsin mi. Varsayilan true: fareyi bir yere
     # gonderip "gercekten oraya gitti mi" diye bakmanin tek yolu bu.
     include_pointer: bool = True
+    # The screen history (stage V1 of the recording plan): the last seconds of
+    # every monitor, kept by the native helper in memory while the grant is
+    # open, never written to disk. 0 seconds = off. GNOME only so far.
+    screen_buffer_seconds: int = 60
+    # Frames a second it keeps; Mutter is asked for a little more, because it
+    # delivers less (V0: asked for 16, it gave 15).
+    screen_buffer_fps: int = 15
+    # Byte ceiling of the history. Ordinary work for 60 s takes about 40 MB;
+    # only full-screen video reaches 256 MB, and then the history is shorter.
+    screen_buffer_max_mb: int = 256
     # `find_text` / `wait_for_text` (Adim 8.6) icin tesseract dilleri, `+` ile.
     # Her dilin verisi ayri paket: `tesseract-ocr-tur`, `tesseract-ocr-eng`.
     ocr_languages: str = "eng"
@@ -1056,6 +1066,9 @@ def _load_config(explicit: str | None = None, *, check_state: bool = True) -> Co
         shot_ttl_seconds=int(desktop_raw.get("shot_ttl_seconds", 300)),
         shot_keep_hours=int(desktop_raw.get("shot_keep_hours", 24)),
         include_pointer=bool(desktop_raw.get("include_pointer", True)),
+        screen_buffer_seconds=int(desktop_raw.get("screen_buffer_seconds", 60)),
+        screen_buffer_fps=int(desktop_raw.get("screen_buffer_fps", 15)),
+        screen_buffer_max_mb=int(desktop_raw.get("screen_buffer_max_mb", 256)),
         # Bu uc satir E bolumunde ATLANMISTI: alanlar DesktopSpec'te vardi ve
         # config.example.toml'da belgeliydi ama buradan okunmuyordu, yani
         # config.toml'a yazilan deger hicbir sey yapmiyordu. F0 sirasinda
@@ -1082,6 +1095,23 @@ def _load_config(explicit: str | None = None, *, check_state: bool = True) -> Co
             f"[desktop] ({path}): `repeat_click_limit` "
             f"({desktop.repeat_click_limit}) must be 0 (off) or at least 2; "
             "with 1 not even the first click would be sent."
+        )
+    # Narrower than the native helper accepts (600 s, 60 fps, 4 GB): these
+    # keep the history a history and not a recording (`screen_record`, V2).
+    if desktop.screen_buffer_seconds and not 5 <= desktop.screen_buffer_seconds <= 300:
+        raise SystemExit(
+            f"[desktop] ({path}): `screen_buffer_seconds` "
+            f"({desktop.screen_buffer_seconds}) must be 0 (off) or between 5 and 300."
+        )
+    if not 1 <= desktop.screen_buffer_fps <= 30:
+        raise SystemExit(
+            f"[desktop] ({path}): `screen_buffer_fps` ({desktop.screen_buffer_fps}) "
+            "must be between 1 and 30."
+        )
+    if not 16 <= desktop.screen_buffer_max_mb <= 2048:
+        raise SystemExit(
+            f"[desktop] ({path}): `screen_buffer_max_mb` ({desktop.screen_buffer_max_mb}) "
+            "must be between 16 and 2048."
         )
     if desktop.unlock_default_minutes > desktop.unlock_max_minutes:
         raise SystemExit(

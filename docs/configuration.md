@@ -69,7 +69,7 @@ screenshots) are filled in with their 1.x values.
 | `[files]` | the one-time file links: `link_ttl_seconds` (300; the time to start a transfer), `upload_max_mb` (512), `download_max_mb` (2048) |
 | `[power]` | `keep_awake` (**false** by default): hold a sleep inhibitor while a job runs; the running daemon re-reads it, no restart |
 | `[native]` | `capture` / `input` / `accessibility`: `auto` (default) or `rust`, both the native helper, the only desktop backend since the Python paths were removed after 2.8 (an old `"python"` is read as `auto` with a warning); `binary_path` |
-| `[desktop]` | `enabled` (**false** by default), grant length and sliding window, the idle guard, rate limit, pointer speed, hold limit, screenshot scaling (`screenshot_scale_long_edge = 1536`, `screenshot_max_pixels`), shot lifetimes, batch budget and focus checks, OCR languages, `computer_task` agent |
+| `[desktop]` | `enabled` (**false** by default), grant length and sliding window, the idle guard, rate limit, pointer speed, hold limit, screenshot scaling (`screenshot_scale_long_edge = 1536`, `screenshot_max_pixels`), shot lifetimes, the screen history (`screen_buffer_seconds = 60`, 0 = off; `screen_buffer_fps = 15`; `screen_buffer_max_mb = 256`; GNOME only so far), batch budget and focus checks, OCR languages, `computer_task` agent |
 | `[agents.<name>]` | a coding agent: command, resume syntax, output parser, `pty`, models, efforts, aliases |
 | `[tools]` | `profile`: `full` (default), `core`, `desktop`, `readonly`; `remote_profile`: the set for HTTP (remote) clients, `same` (default) follows `profile` |
 

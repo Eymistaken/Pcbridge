@@ -1522,6 +1522,7 @@ def register(
             runtime.start_capture(cursor=cfg.desktop.include_pointer)
         except (DesktopError, monitorslib.MonitorError) as exc:
             return f"⚠️ Screen capture is not ready: {exc}"
+        runtime.keep_screen_buffer(force=True)
         if compositorlib.current().kind == "hyprland":
             return "📷 Screen capture is ready."
         if compositorlib.is_x11():
@@ -1640,6 +1641,9 @@ def register(
             )
         # `check()` kirayi kaydirdi; gosterge de onunla birlikte kaysin.
         runtime.refresh_capture_deadline()
+        # The screen history ends with a screen lock and does not come back
+        # by itself; an admitted call asks again (at most every few seconds).
+        runtime.keep_screen_buffer()
         if needs_input:
             ok, why = backend.available()
             if not ok:

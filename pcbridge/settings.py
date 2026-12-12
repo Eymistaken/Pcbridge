@@ -159,6 +159,9 @@ BOUNDS: dict[str, tuple[int, int | None, bool, str]] = {
     "desktop.shot_ttl_seconds": (10, None, False, "s"),
     "desktop.repeat_click_limit": (2, None, True, ""),
     "desktop.screenshot_scale_long_edge": (320, None, True, "px"),
+    "desktop.screen_buffer_seconds": (5, 300, True, "s"),
+    "desktop.screen_buffer_fps": (1, 30, False, "fps"),
+    "desktop.screen_buffer_max_mb": (16, 2048, False, "MB"),
 }
 
 # Units of int settings without a checked range, for the number input.

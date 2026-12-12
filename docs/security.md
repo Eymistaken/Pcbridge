@@ -156,6 +156,19 @@ commands does:
   (no flash, no sound), and for exactly that reason GNOME's sharing indicator
   stays on while the grant is open. The indicator disappears when the grant
   closes; sharing lives in a helper process, so it ends if pcbridge dies.
+- **On GNOME the grant keeps a screen history.** While the grant is open the
+  native helper keeps the last `screen_buffer_seconds` (60 s) of every
+  monitor, everything a screenshot would show, in its own memory: never on
+  disk, never in a log, capped at `screen_buffer_max_mb` (256 MB). It holds
+  up to 10 s more than that and drops it as it goes. A revoke, an expiry or
+  a screen lock frees it at once, before its own streams and session close,
+  and so does the end of the helper. It reopens on the next desktop call
+  after a lock. It is a second Mutter screen share, opened with the grant
+  and closed with it.
+  The audit log records that it opened, with its settings, never what it
+  holds. `screen_buffer_seconds = 0` turns it off. No tool reads it yet
+  (V3 adds `screen_frames`); the helper gives it only to requests that carry
+  the open grant.
 - **On KDE Plasma capture shows no sharing indicator.** KWin's screenshot
   interface (`org.kde.KWin.ScreenShot2`) is silent and leaves nothing on
   screen, so pcbridge shows the grant itself: a critical notification that
