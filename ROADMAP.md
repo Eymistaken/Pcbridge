@@ -49,16 +49,20 @@ here, not by moving sections.
    with the maintainer (2026-11-12): X11 support also covers systems below
    glibc 2.39 (Linux Mint 21, Pardus 23), so the helper had to run there
    before X11 could. Left: the checks under each item below.
-8. **Windows.** Full parity on Windows 11 (the maintainer's decision,
-   2026-11-15). ~~W0: the test VM, the measurements and the scope~~ (done,
-   [docs/dev/windows-scope.md](docs/dev/windows-scope.md)); ~~W1 to W10~~
-   (done 2026-11-16, step by step in
-   [docs/dev/windows-port-plan.md](docs/dev/windows-port-plan.md)); ~~the
-   first release with the Windows wheel~~ (2.11.0, 2026-11-16). See
-   *Optional: Windows*.
-9. **Website.** Last, once the feature set has settled, so the site is not
-   chasing every new feature; see *Optional: website*. Until then the
-   install script is served from a GitHub release URL.
+8. ~~**Windows.**~~ Shipped in 2.11.0 to 2.12.0. The maintainer canceled
+   it on 2026-12-12; stage R of
+   [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md)
+   removes it.
+9. **Screen recording.** A rolling buffer of the last minute, recordings
+   the agent starts (a fixed duration or until stopped, at most 30
+   minutes and 2 GB), and frames with millisecond timestamps for every
+   model (crop, the frames where something changed, a contact sheet), plus
+   an MP4 export for clients that pass video to a model. Decided with the
+   maintainer on 2026-12-12; the stages, decisions and rules are in
+   [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md).
+10. **Website.** Last, once the feature set has settled, so the site is
+    not chasing every new feature; see *Optional: website*. Until then
+    the install script is served from a GitHub release URL.
 
 Alongside, when there is time: *Review the skill and every text an agent reads*, the
 remaining engineering items, and the *needs a person
