@@ -52,8 +52,17 @@ use crate::platform::linux::input::{
     RelativeDevice, RelativeEvent,
 };
 use crate::platform::linux::readiness;
-use crate::platform::linux::session::{OpenOutcome, SessionFailure};
+use crate::platform::linux::session::{
+    CaptureSession, CursorMode, OpenOutcome, SessionFailure, SessionHandle,
+};
 use crate::platform::linux::x11::{WindowInfo, X11};
+use crate::recorder::requests::{
+    BufferFrameParams, BufferGrantParams, BufferIndexParams, BufferOpenParams, frame_gone,
+    frame_reply, index_reply, monitors_json, not_open, status_json,
+};
+use crate::recorder::{
+    BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, ScreenBuffer, ask_for,
+};
 
 #[derive(Debug)]
 pub enum BackendMode {
@@ -100,6 +109,7 @@ impl BackendMode {
                 "display.snapshot",
                 "capture.on_demand",
                 "capture.session_open",
+                "capture.buffer",
                 "input.keyboard",
                 "input.pointer",
                 "input.pointer_relative",
@@ -114,6 +124,7 @@ impl BackendMode {
             Self::DeterministicTest => vec![
                 "test.fixture",
                 "test.lease",
+                "capture.buffer",
                 "input.keyboard",
                 "input.pointer",
                 "input.pointer_relative",
@@ -330,6 +341,10 @@ pub struct Dispatcher {
     display: Option<DisplayReader>,
     /// Session and PipeWire loop, both created only by the first real capture.
     capture: Option<NativeCapture>,
+    /// The screen history: a Mutter session and PipeWire loop of its own,
+    /// created by the first `capture.buffer_open` and registered with the
+    /// lifecycle, which ends it fail-closed.
+    buffer: Option<Arc<dyn BufferService>>,
     /// Created only by the first explicit native keyboard request. Capability
     /// probes never open `/dev/uinput`.
     keyboard: Option<(u64, Arc<dyn KeyboardService>)>,
@@ -360,6 +375,7 @@ impl Dispatcher {
             lifecycle: None,
             display: None,
             capture: None,
+            buffer: None,
             keyboard: None,
             pointer: None,
             relative: None,
@@ -439,6 +455,11 @@ impl Dispatcher {
             "display.snapshot" => self.display_snapshot(request.id),
             "capture.frame" => self.capture_frame(request.id, request.params),
             "capture.session_open" => self.capture_session_open(request.id, request.params),
+            "capture.buffer_open" => self.buffer_open(request.id, request.params),
+            "capture.buffer_status" => self.buffer_status(request.id, request.params),
+            "capture.buffer_index" => self.buffer_index(request.id, request.params),
+            "capture.buffer_frame" => self.buffer_frame(request.id, request.params),
+            "capture.buffer_close" => self.buffer_close(request.id),
             "input.keyboard.ensure" => self.keyboard_ensure(request.id, request.params),
             "input.keyboard.key" => {
                 self.keyboard_action(request.id, request.params, KeyAction::Key)
@@ -499,6 +520,7 @@ impl Dispatcher {
                 Err(message) => self.error(request.id, "INVALID_PARAMS", message, None),
             },
             "shutdown" => {
+                self.close_buffer();
                 self.close_keyboard();
                 self.close_pointer();
                 self.close_relative();
@@ -1048,6 +1070,273 @@ impl Dispatcher {
                 )
             }
             Err(error) => self.native_capture_error(id, error),
+        }
+    }
+
+    // ---------------------------------------------------- screen history
+
+    fn parse<T: DeserializeOwned>(params: Value) -> Result<T, String> {
+        serde_json::from_value::<T>(params)
+            .map_err(|error| format!("invalid screen history parameters: {error}"))
+    }
+
+    /// The grant named, still valid, the screen unlocked: asked before a
+    /// history is touched and again before what it holds leaves the helper.
+    fn buffer_grant(&self, grant: &BufferGrantParams) -> Result<(), ErrorBody> {
+        self.validate_grant(&grant.grant_id, grant.revoke_epoch)
+            .map_err(|failure| ErrorBody {
+                code: failure.code().to_owned(),
+                message: "the desktop grant or session is not usable".to_owned(),
+                retryable: failure != LifecycleFailure::Revoked,
+                category: "safety".to_owned(),
+            })
+    }
+
+    /// The monitors of the layout the host named. GNOME only until V5.
+    fn buffer_monitors(&mut self, topology_id: &str) -> Result<Vec<BufferMonitor>, ErrorBody> {
+        match &self.mode {
+            #[cfg(feature = "test-harness")]
+            BackendMode::DeterministicTest => {
+                use crate::recorder::fixture::{CONNECTOR, HEIGHT, WIDTH};
+                Ok(vec![BufferMonitor {
+                    index: 1,
+                    connector: CONNECTOR.to_owned(),
+                    x: 0,
+                    y: 0,
+                    width: WIDTH,
+                    height: HEIGHT,
+                    glow_depth: 0,
+                }])
+            }
+            BackendMode::Production { .. } => {
+                if DesktopKind::detect() != DesktopKind::Gnome {
+                    return Err(ErrorBody {
+                        code: "UNSUPPORTED".to_owned(),
+                        message: "the screen history is only available on GNOME so far".to_owned(),
+                        retryable: false,
+                        category: "capability".to_owned(),
+                    });
+                }
+                let snapshot = self
+                    .current_display_snapshot()
+                    .map_err(|message| ErrorBody {
+                        code: "DISPLAY_MAPPING_UNKNOWN".to_owned(),
+                        message,
+                        retryable: true,
+                        category: "capture".to_owned(),
+                    })?;
+                if snapshot.topology_id != topology_id {
+                    return Err(ErrorBody {
+                        code: "DISPLAY_CHANGED".to_owned(),
+                        message: "the display layout changed before the screen history opened"
+                            .to_owned(),
+                        retryable: true,
+                        category: "capture".to_owned(),
+                    });
+                }
+                Ok(snapshot.monitors.iter().map(BufferMonitor::new).collect())
+            }
+        }
+    }
+
+    /// The history, created on first use.
+    fn screen_buffer(&mut self) -> Result<Arc<dyn BufferService>, ErrorBody> {
+        if let Some(buffer) = &self.buffer {
+            return Ok(Arc::clone(buffer));
+        }
+        let unavailable = |message: String| ErrorBody {
+            code: "BACKEND_UNAVAILABLE".to_owned(),
+            message,
+            retryable: true,
+            category: "capability".to_owned(),
+        };
+        let lifecycle = self
+            .lifecycle
+            .as_ref()
+            .expect("initialized dispatcher has a lifecycle");
+        let buffer: Arc<dyn BufferService> = match &self.mode {
+            #[cfg(feature = "test-harness")]
+            BackendMode::DeterministicTest => {
+                use crate::recorder::fixture::{FixtureBus, FixtureSource};
+                let buffer = Arc::new(ScreenBuffer::new(
+                    SessionHandle::new(CaptureSession::new(FixtureBus::default())),
+                    FixtureSource::default(),
+                ));
+                lifecycle.register_fail_closed(Arc::clone(&buffer) as Arc<dyn FailClosed>);
+                buffer
+            }
+            BackendMode::Production { .. } => {
+                use crate::platform::linux::continuous::PipeWireContinuous;
+                use crate::platform::linux::session::MutterScreenCast;
+                let bus = MutterScreenCast::connect().map_err(|error| {
+                    unavailable(format!("Mutter ScreenCast unavailable: {error}"))
+                })?;
+                let source =
+                    PipeWireContinuous::new().map_err(|error| unavailable(error.to_string()))?;
+                let buffer = Arc::new(ScreenBuffer::new(
+                    SessionHandle::new(CaptureSession::new(bus)),
+                    source,
+                ));
+                lifecycle.register_fail_closed(Arc::clone(&buffer) as Arc<dyn FailClosed>);
+                buffer
+            }
+        };
+        self.buffer = Some(Arc::clone(&buffer));
+        Ok(buffer)
+    }
+
+    fn buffer_open(&mut self, id: String, params: Value) -> DispatchOutcome {
+        let params = match Self::parse::<BufferOpenParams>(params) {
+            Ok(params) => params,
+            Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
+        };
+        if let Err(message) = params.validate() {
+            return self.error(id, "INVALID_PARAMS", message, None);
+        }
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        let monitors = match self.buffer_monitors(&params.topology_id) {
+            Ok(monitors) => monitors,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let buffer = match self.screen_buffer() {
+            Ok(buffer) => buffer,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let request = BufferRequest {
+            monitors,
+            topology_id: params.topology_id.clone(),
+            cursor: CursorMode::embedded(params.include_pointer),
+            fps: params.fps,
+            limits: pcbridge_core::recording::HistoryLimits {
+                seconds: params.seconds,
+                bytes: usize::try_from(params.max_bytes).unwrap_or(usize::MAX),
+            },
+        };
+        let lifecycle = self
+            .lifecycle
+            .as_ref()
+            .expect("initialized dispatcher has a lifecycle");
+        match buffer.open(&request, lifecycle) {
+            Ok(outcome) => self.success(
+                id,
+                json!({
+                    "outcome": match outcome {
+                        OpenOutcome::Opened => "opened",
+                        OpenOutcome::Reused => "reused",
+                        OpenOutcome::Recreated => "recreated",
+                        OpenOutcome::NotNeeded => "not_needed",
+                    },
+                    "seconds": params.seconds,
+                    "fps": params.fps,
+                    "asked_fps": ask_for(params.fps),
+                    "max_bytes": params.max_bytes,
+                    "include_pointer": params.include_pointer,
+                    "monitors": monitors_json(&request.monitors),
+                    "backend": match &self.mode {
+                        BackendMode::Production { .. } => MUTTER_BACKEND,
+                        #[cfg(feature = "test-harness")]
+                        BackendMode::DeterministicTest => "test.fake",
+                    },
+                }),
+                None,
+            ),
+            Err(BufferError::Session(error)) => {
+                self.native_capture_error(id, NativeCaptureError::Session(error))
+            }
+            Err(BufferError::Capture(error)) => {
+                self.native_capture_error(id, NativeCaptureError::Capture(error))
+            }
+        }
+    }
+
+    fn buffer_status(&mut self, id: String, params: Value) -> DispatchOutcome {
+        let grant = match Self::parse::<BufferGrantParams>(params) {
+            Ok(grant) => grant,
+            Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
+        };
+        if let Err(message) = grant.validate() {
+            return self.error(id, "INVALID_PARAMS", message, None);
+        }
+        if let Err(error) = self.buffer_grant(&grant) {
+            return self.typed_error(id, error);
+        }
+        let status = self.buffer.as_ref().and_then(|buffer| buffer.status());
+        self.success(id, status_json(status.as_ref()), None)
+    }
+
+    /// A running history, or the reason there is none.
+    fn running_buffer(&self) -> Result<(Arc<dyn BufferService>, BufferStatus), ErrorBody> {
+        let status = self.buffer.as_ref().and_then(|buffer| buffer.status());
+        match (&self.buffer, status) {
+            (Some(buffer), Some(status)) if status.end.is_none() => {
+                Ok((Arc::clone(buffer), status))
+            }
+            (_, status) => Err(not_open(status.as_ref())),
+        }
+    }
+
+    fn buffer_index(&mut self, id: String, params: Value) -> DispatchOutcome {
+        let params = match Self::parse::<BufferIndexParams>(params) {
+            Ok(params) => params,
+            Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
+        };
+        if let Err(message) = params.grant.validate() {
+            return self.error(id, "INVALID_PARAMS", message, None);
+        }
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        let (_, status) = match self.running_buffer() {
+            Ok(running) => running,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let (result, lines) = index_reply(&status, params.after);
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        self.success_binary(id, result, lines)
+    }
+
+    fn buffer_frame(&mut self, id: String, params: Value) -> DispatchOutcome {
+        let params = match Self::parse::<BufferFrameParams>(params) {
+            Ok(params) => params,
+            Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
+        };
+        if let Err(message) = params.grant.validate() {
+            return self.error(id, "INVALID_PARAMS", message, None);
+        }
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        let (buffer, status) = match self.running_buffer() {
+            Ok(running) => running,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let Some(picture) = buffer.picture(params.number) else {
+            return self.typed_error(id, frame_gone(params.number));
+        };
+        let (result, png) = match frame_reply(&status, &picture) {
+            Ok(reply) => reply,
+            Err(error) => return self.typed_error(id, error),
+        };
+        // Decoding takes time; a revoke in between keeps the pixels here.
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        self.success_binary(id, result, png)
+    }
+
+    /// Needs no grant: letting go is always allowed.
+    fn buffer_close(&mut self, id: String) -> DispatchOutcome {
+        let closed = self.buffer.as_ref().is_some_and(|buffer| buffer.close());
+        self.success(id, json!({"closed": closed}), None)
+    }
+
+    fn close_buffer(&mut self) {
+        if let Some(buffer) = &self.buffer {
+            buffer.close();
         }
     }
 
@@ -2546,6 +2835,7 @@ impl Dispatcher {
 
 impl Drop for Dispatcher {
     fn drop(&mut self) {
+        self.close_buffer();
         self.close_keyboard();
         self.close_pointer();
     }
@@ -2794,6 +3084,7 @@ mod tests {
                 "display.snapshot",
                 "capture.on_demand",
                 "capture.session_open",
+                "capture.buffer",
                 "input.keyboard",
                 "input.pointer",
                 "input.pointer_relative",

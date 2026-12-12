@@ -74,7 +74,7 @@ The answer names the chosen version and the process:
     "native_version": "0.1.0",
     "build_id": "2294156a1b2c",
     "platform": "linux",
-    "features": ["display.snapshot", "capture.on_demand", "capture.session_open", "input.keyboard", "input.pointer", "clipboard", "accessibility.read", "accessibility.action"],
+    "features": ["display.snapshot", "capture.on_demand", "capture.session_open", "capture.buffer", "input.keyboard", "input.pointer", "clipboard", "accessibility.read", "accessibility.action"],
     "lease_bound": true
   },
   "binary_len": 0
@@ -123,6 +123,10 @@ connection. After the handshake, a request with a different minor returns
   `include_pointer`, `backend`. `desktop_unlock` calls it so the sharing indicator appears with
   the grant; a helper that does not know it answers `UNKNOWN_METHOD` and the
   client leaves the session to the first frame.
+- `capture.buffer_open`, `capture.buffer_status`, `capture.buffer_index`,
+  `capture.buffer_frame`, `capture.buffer_close` (feature `capture.buffer`):
+  the screen history of the last seconds, kept in the helper while the grant
+  is open ([below](#the-screen-history-capturebuffer_)).
 - `input.keyboard.ensure`: opens the keyboard device lazily. Takes
   `grant_id`, `revoke_epoch`, `hold_max_seconds`; returns the settle time and
   held keys.
@@ -458,6 +462,72 @@ display reader are created on the first real capture; `initialize`,
 session/node mapping is dropped, so a retry never uses an old node id. State
 machine, closing triggers and measurements: [capture.md](capture.md).
 
+## The screen history (`capture.buffer_*`)
+
+Stage V1 of [the recording plan](../dev/screen-recording-plan.md). The
+helper keeps the last seconds of every monitor in memory: a Mutter session
+of its own (not the one of `capture.frame`, whose screenshots would time out
+on a node that already streams), one PipeWire stream per monitor with
+`SPA_META_Header` and 4 buffers, and the lossless changed-tile format with
+its change index ([capture.md](capture.md#the-screen-history)). GNOME only
+for now: on other desktops `capture.buffer_open` answers `UNSUPPORTED`.
+
+Every method but `capture.buffer_close` takes `grant_id` and `revoke_epoch`
+and checks them, and the screen lock, the way `capture.frame` does: a wrong
+grant is `REVOKED`, a locked screen `SCREEN_LOCKED`. The reading methods
+check again before they answer, so a revoke while a frame is decoded returns
+no pixels.
+
+- **`capture.buffer_open`**: also `topology_id` (the current layout, or
+  `DISPLAY_CHANGED`), `include_pointer` (default `true`), `seconds`
+  (1-600), `fps` (1-60) and `max_bytes` (1 MiB-4 GiB). It opens the
+  history for every monitor of the layout, keeps one that matches
+  (`reused`, nothing touched), or rebuilds one that does not (`recreated`;
+  the history starts over). The answer: `outcome`, `seconds`, `fps`,
+  `asked_fps` (what Mutter is asked for: it delivers less, 16 gives 15),
+  `max_bytes`, `include_pointer`, `monitors` (`index`, `connector`,
+  `desktop_rect` on the global canvas) and `backend`.
+- **`capture.buffer_status`**: `{"open": false, "end": null}` before the
+  first open; otherwise `open`, `end` (`null` while it runs, else `code` and
+  `message`), the settings above, `started_wall_ms`, `bytes`, `delivered`
+  (frames Mutter sent, identical ones included), `lost` (frames skipped
+  because compression fell behind; their change is in the next frame),
+  `frames`, `first` and `last` (frame numbers), `oldest_ms`, `newest_ms` and
+  `monitors`.
+- **`capture.buffer_index`**: also `after` (default 0). The frames numbered
+  above it, as JSON lines in the **payload** (a busy minute does not fit a
+  64 KiB header); the header has `frames`, `after`, `last`,
+  `started_wall_ms`, `monitors` and `mime_type: "application/x-ndjson"`.
+  One line per frame:
+
+  ```json
+  {"n": 412, "ms": 15321.4, "wall_ms": 1765550000123, "monitor": 2, "key": false, "first": false, "lost": 0, "pixels": 5120, "step": 87, "boxes": [[2304, 640, 120, 48]], "bytes": 9211}
+  ```
+
+  `n` counts every frame kept, over all monitors, from 1, and is never
+  reused. `ms` is the presentation time Mutter gives, in milliseconds since
+  the history started; the first frame of a monitor can be negative (it was
+  on the screen already). `boxes` are the changed regions on the **global
+  canvas** (stored in frame pixels, converted on the way out, rounded
+  outwards), at most 16, largest first; `pixels` how many changed and
+  `step` the largest change of a channel. The breathing grant glow is not a
+  change: steps of up to 2 levels inside its strips are ignored there and
+  only there. `first` marks a frame with nothing to compare against (empty
+  `boxes`); `key` a full picture.
+- **`capture.buffer_frame`**: also `number`. That frame as a PNG in the
+  payload, with `number`, `ms`, `wall_ms`, `monitor`, `desktop_rect`,
+  `pixel_size`, `key` and `mime_type`. A number the history no longer holds
+  is `FRAME_GONE`. These pictures show the past: the host never turns them
+  into click targets.
+- **`capture.buffer_close`**: no parameters, no grant: letting go is always
+  allowed. `{"closed": true}` when a history was running.
+
+A history that is not running answers `capture.buffer_index` and
+`capture.buffer_frame` with `BUFFER_NOT_OPEN`. It stops, and frees what it
+held at once, on a revoke, an expiry, a screen lock, a stream that breaks,
+`capture.buffer_close`, `shutdown` and the end of the process. It never
+reopens by itself: the host asks again with `capture.buffer_open`.
+
 ## Matching and the error envelope
 
 Every response carries its request's string `id`. A client may send several
@@ -496,8 +566,10 @@ reads only the `PCBRIDGE_TEST_A11Y_DESKTOP` desktop of the
 `test.accessibility_desktop` (`{"desktop": ...}`) switches later reads to
 another fixture desktop, to imitate a tree changing between dump and action,
 without clearing the dump records, and `test.accessibility_performed` returns
-the actions (`[path, action]`) and texts that took effect. This mode exists
-only for byte-level contract tests.
+the actions (`[path, action]`) and texts that took effect. The screen
+history (`capture.buffer_*`) covers one made-up 128x64 monitor, `TEST-1`:
+each open delivers three frames, each different from the last, and nothing
+is shared or captured. This mode exists only for byte-level contract tests.
 
 ## The Python supervisor
 

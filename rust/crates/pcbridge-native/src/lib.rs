@@ -8,6 +8,7 @@ pub mod glow;
 pub mod input;
 pub mod lifecycle;
 pub mod platform;
+pub mod recorder;
 
 use std::io::{Read, Write};
 

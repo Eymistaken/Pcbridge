@@ -338,16 +338,94 @@ window is enough).
   mapping, identity source, a complete `detach` on every error path.
 - `rust/crates/pcbridge-native/tests/ipc_protocol.rs` (test harness): the PNG
   travels without base64 with exact `binary_len`; exact decoded pixels.
+- `rust/crates/pcbridge-core/tests/recording.rs`: the tile comparison, the
+  change index and its glow rule, whole or difference per tile, the history's
+  time and byte limits, every frame decoded back to its exact bytes.
+- `rust/crates/pcbridge-native/tests/screen_buffer.rs` (fake bus, fake
+  source): open, reuse and rebuild; revoke, expiry and lock through a real
+  `Lifecycle`; a revoke while the streams start; a broken stream; a source
+  that refuses; `Drop`. The recorder's own tests stall its worker and check
+  that the skipped frames lose no change.
+- `rust/crates/pcbridge-native/tests/buffer_ipc.rs` (test harness):
+  `capture.buffer_*` over the pipe: the index lines, a frame's exact pixels,
+  another grant and an expired one reading nothing.
 - `capture_frame_live.rs`, `capture_session_live.rs` (skip without
   `PCBRIDGE_TEST_CAPTURE=1`): the real Mutter method names, signatures and
   signals, two frames through one session, the per-connector check. The
   sharing indicator appears while they run.
 
+## The screen history
+
+Stage V1 of [the recording plan](../dev/screen-recording-plan.md): the last
+seconds of every monitor, kept in the helper's memory while the grant is
+open, with an index of what changed in each frame. The protocol is
+`capture.buffer_*` ([protocol](protocol-v1.md#the-screen-history-capturebuffer_));
+GNOME only until V5. Code: `pcbridge-core::recording` (the format, the
+comparison, the history; no I/O, no threads), `pcbridge-native::recorder`
+(threads, the buffer and its requests) and
+`platform/linux/continuous.rs` (the PipeWire streams).
+
+```text
+PipeWire loop thread         worker thread          request thread
+FrameSink::frame  ─job─►  encode, zstd 1  ─►  History  ◄─  index, frame
+(compare, copy the        (no lock held)      (short lock)
+ changed tiles)
+```
+
+- **A session of its own.** A second consumer on a node that already
+  streams gets no frame while the screen is still (V0: 0 in 10 s), so
+  sharing the session of `capture.frame` would make screenshots time out.
+  The history opens a second Mutter session and one PipeWire stream per
+  monitor.
+- **What a stream asks for**: `SPA_META_Header` (the presentation time;
+  Mutter sends none to a consumer that does not name it), 4 buffers (16 by
+  default, 8.3 MB each on a full-HD monitor), and a maximum rate. Mutter
+  delivers less than it is asked for, so 15 fps is asked as 16
+  (`recorder::ask_for`).
+- **Time**: each frame carries Mutter's PTS (`CLOCK_MONOTONIC`, read
+  through `rustix`), or the arrival where there is none or it is more than
+  1 s away; the wall clock is moved back by the same distance. Within a
+  monitor, time never stands still or runs back.
+- **In the callback only the comparison runs**: 64x64 tiles against the
+  previous frame, straight from the mapped buffer, and a copy of the tiles
+  that differ (about 1 ms). Compression has a thread of its own: at full
+  rate one scrolling monitor needs most of a core (V0).
+- **Falling behind loses frames, not changes.** At most 8 updates wait for
+  the worker. When it is behind, a frame is skipped *before* the comparison,
+  so the next one still carries the change; the index says how many were
+  skipped (`lost`).
+- **Limits**: a time and a byte limit. A full picture starts a segment
+  every 10 s (or at an eighth of the byte limit), and segments leave whole,
+  so up to 10 s more than the time limit is held; the index does not show
+  it.
+- **The grant's glow is not a change**: steps of up to 2 levels inside its
+  strips (the depth the extension draws, in frame pixels) are left out of
+  the index there and only there. The frame keeps every pixel.
+
+**What ends it, fail-closed.** The buffer is registered with the lifecycle
+like the session of `capture.frame`:
+
+| Trigger | What happens |
+|---|---|
+| Revoke, expiry, screen lock, unknown lock state | the history is freed first, then the streams and the session go |
+| The share stopped from outside, a broken stream | the stream tells the recorder, which frees the history; the loop disconnects the stream afterwards |
+| A new layout, pointer mode or setting | `capture.buffer_open` rebuilds it; the history starts over |
+| `capture.buffer_close`, `shutdown`, host EOF, process death | the same as a revoke, or `Drop` |
+
+Freeing the history never waits for the worker: a frame that is being
+compressed at that moment finds no history to go into. **A stream is never
+disconnected inside its own callback** (that crashed libpipewire 1.6.9 for
+the on-demand source): a stream that fails only tells the recorder and posts
+a stop for its own start to the loop, which disconnects it after the
+callback has returned. Like the session of `capture.frame`, the history
+does not reopen by itself after a lock: the host asks again.
+
 ## Deliberately not done
 
 - A RemoteDesktop pointer grant: `cursor-mode` 0 (hidden) and 1 (embedded) are
   used; mode 2 (pointer as metadata) needs a door this helper does not open.
-- Portal persistence; buffered (continuous) capture.
+- Portal persistence. Continuous capture exists only for the screen history
+  above; `capture.frame` still attaches for one frame.
 
 ## No rolling back
 

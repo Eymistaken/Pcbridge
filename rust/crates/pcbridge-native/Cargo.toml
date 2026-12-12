@@ -14,6 +14,7 @@ evdev.workspace = true
 futures-lite.workspace = true
 pcbridge-core = { path = "../pcbridge-core" }
 pipewire.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
