@@ -410,7 +410,9 @@ FrameSink::frame  ─job─►  encode, zstd 1  ─►  History  ◄─  index, 
   converted to the global canvas with the monitors the history opened with.
   A read under another layout is refused, and a history whose layout is no
   longer the live one ends (`DISPLAY_CHANGED`) instead of answering with
-  boxes at the old places.
+  boxes at the old places. A layout that changes and changes back between
+  two reads (GNOME's "Keep changes?" revert) is not noticed: the frames
+  from the layout in between keep the original monitors' boxes.
 - **The grant's glow is not a change**: steps of up to 2 levels inside its
   strips (the depth the extension draws, in frame pixels) are left out of
   the index there and only there. The frame keeps every pixel.

@@ -423,10 +423,13 @@ fn keep(
         carried[job.track] = lost;
         return Ok(true);
     };
-    carried[job.track] = 0;
     match shared.state().history.as_mut() {
         Some(history) => {
-            if history.push(job.track, encoded, job.at, lost).is_none() {
+            // Only a frame the index shows can carry the count.
+            if history.push(job.track, encoded, job.at, lost).is_some() {
+                carried[job.track] = 0;
+            } else {
+                carried[job.track] = lost;
                 shared.unkept.fetch_add(1, Ordering::Relaxed);
             }
             Ok(true)
@@ -584,6 +587,69 @@ mod tests {
         deliver(&mut sink, &screen);
         settle(&recorder, 2 + QUEUE);
         assert_eq!(recorder.entries().last().expect("kept").lost, 12);
+    }
+
+    #[test]
+    fn frames_lost_before_a_picture_too_large_to_keep_count_on_the_next_one() {
+        let small = HistoryLimits {
+            seconds: 60,
+            bytes: 16 * 1024,
+        };
+        // `keep` straight, with the recorder's history and an idle worker.
+        let (recorder, _sink) = Recorder::start(small, &[0]).expect("start");
+        let mut comparer = pcbridge_core::recording::FrameComparer::new();
+        let mut encoder = Encoder::new(&[0]).expect("zstd");
+        let mut carried = vec![0_u32];
+        let spec = FrameSpec {
+            format: pcbridge_core::frame::PixelFormat::Bgrx,
+            width: WIDTH,
+            height: HEIGHT,
+            stride: WIDTH * 4,
+            offset: 0,
+            size: WIDTH * HEIGHT * 4,
+        };
+        let mut job = |data: &[u8], lost: u32| Job {
+            track: 0,
+            update: comparer
+                .compare(&spec, data)
+                .expect("valid")
+                .expect("a change"),
+            at: FrameTime {
+                monotonic_ns: monotonic_ns(),
+                wall_ms: wall_ms(),
+            },
+            lost,
+        };
+        // Noise does not compress: 160 KB, ten times the limit.
+        let mut seed = 0x2545_f491_u32;
+        let noise: Vec<u8> = (0..WIDTH * HEIGHT * 4)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed.to_le_bytes()[0]
+            })
+            .collect();
+        assert!(keep(&recorder.shared, &mut encoder, job(&noise, 5), &mut carried).expect("kept"));
+        assert_eq!(recorder.counts().unkept, 1);
+        assert!(recorder.entries().is_empty());
+
+        // A plain picture fits, and it carries the 5 frames lost before.
+        let mut screen = blank();
+        paint(&mut screen, 2, 9);
+        assert!(
+            keep(
+                &recorder.shared,
+                &mut encoder,
+                job(&screen, 0),
+                &mut carried
+            )
+            .expect("kept")
+        );
+        let entries = recorder.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].lost, 5);
+        assert_eq!(carried[0], 0);
     }
 
     #[test]

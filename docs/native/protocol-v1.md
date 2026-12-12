@@ -537,9 +537,10 @@ canvas. The host opens a new one for the new layout.
 A history that is not running answers `capture.buffer_index` and
 `capture.buffer_frame` with `BUFFER_NOT_OPEN`. It stops, and frees what it
 held at once, on a revoke, an expiry, a screen lock, a stream that breaks,
-a layout change, `capture.buffer_close`, `shutdown` and the end of the
-process. It never
-reopens by itself: the host asks again with `capture.buffer_open`.
+`capture.buffer_close`, `shutdown` and the end of the process. A layout
+change ends it at the next read, or when a `capture.buffer_open` for the
+new layout rebuilds it; until then it keeps running. It never reopens by
+itself: the host asks again with `capture.buffer_open`.
 
 ## Matching and the error envelope
 

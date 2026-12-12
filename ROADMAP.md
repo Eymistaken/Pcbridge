@@ -373,6 +373,11 @@ at the machine* checks, batched for a session at the machine.
     next.
   - Open after that: V2, `screen_record`; V3, `screen_frames`; V4, the MP4
     export and video for clients; V5, KDE, Hyprland and X11.
+  - Open in V1's history: a layout that changes and changes back between
+    two reads (GNOME's "Keep changes?" revert) is not noticed, so the
+    frames from the layout in between keep the original monitors' boxes.
+    End the history on any `MonitorsChanged`, or add Mutter's config
+    serial to the topology. To settle before V3 crops by those boxes.
 
   Done when each stage meets its item in the plan, with every suite green
   and the managing session's review.
