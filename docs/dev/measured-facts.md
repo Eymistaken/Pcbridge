@@ -1022,6 +1022,32 @@ its slowest frame (a whole new picture) took 24 ms.
 Not measured: GNOME with the real grant glow at 165 Hz, a fractional scale,
 a 60 Hz monitor, DMA-BUF buffers, and any other desktop (V5).
 
+### The screen history against the real desktop (V1)
+
+The helper's own history (`capture_buffer_live.rs`, `PCBRIDGE_TEST_CAPTURE=1`,
+run on 2026-12-12 with the maintainer's yes): the same machine, two
+1920x1080 monitors at 165 Hz, no grant open (so no glow), a **debug** build
+of the test.
+
+- **What it stores is what was on the screen.** The newest stored frame of
+  DP-4, decoded, matched an on-demand `capture.frame` of DP-4 taken right
+  after it in **100.00 %** of the pixels (1920x1080). The format is lossless
+  end to end, not only on the clips of V0.
+- **A share stopped from outside ends the history.** With the Mutter
+  session stopped under a running stream, the stream went to its error state
+  ("no more input formats") after **145 ms**, and the history ended as
+  `STREAM_ENDED`. No paused state has to be watched for.
+- **A revoke frees the history in 2.8 ms**, and the streams and the session
+  go after that.
+- **Rates.** Asked for 16 fps, the busy monitor (DP-4) gave 73 frames in
+  5 s; the still one (DP-3) gave 1. Opening the second session and its two
+  streams took 5.4 ms.
+- **Cost: not measured yet.** The debug build used 14.4 % of a core, RSS
+  went from 15 to 123 MB (the 4 mapped buffers of each stream count in it),
+  and its slow worker skipped 2 of 76 frames (their changes were kept, see
+  `lost`). None of that says what a release helper costs: the cost, and
+  the glow at 165 Hz under a real grant, are still open.
+
 ## Accessibility (AT-SPI)
 
 - **Password fields have role `password text` and nothing else** (no state
