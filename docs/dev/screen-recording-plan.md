@@ -59,6 +59,15 @@ maintainer changes one, update it here.
   **every frame the compositor paints**, with an optional lower limit:
   asked for 60, Mutter gives 45 on a 165 Hz monitor, and a limited rate
   beats against the animation and hides its changes.
+- **Long recordings default to 30 fps** (the maintainer, 2026-12-12). With
+  no limit, 2 GB fill in about 18 minutes of ordinary work, 2 of constant
+  scrolling and 12 seconds of full-screen video, so the 30-minute ceiling
+  could not be reached. A recording longer than 2 minutes, and one that
+  runs until stopped, therefore asks for about 30 fps from its start.
+  Mutter delivers less than it is asked for (V0: 30 gives 26.8), so the
+  request is set to whatever delivers 30. The shorter ones keep every
+  frame, because they are the ones meant for frame-by-frame animation work.
+  An explicit `fps` from the agent wins in both cases.
 - **GNOME first.** KDE, Hyprland and X11 report "not supported yet" until
   V5.
 - **No audio in the first version, and never the microphone.** System
@@ -136,8 +145,9 @@ maintainer changes one, update it here.
 
 - **`screen_record`** has these actions:
   - `start`: takes `duration_s` up to 1800, or no duration for "until
-    stopped" (with the 30-minute ceiling); a monitor or a region; fps;
-    `wait`.
+    stopped" (with the 30-minute ceiling); a monitor or a region; `fps`
+    (default: every frame up to 2 minutes, 30 fps beyond that and until
+    stopped); `wait`.
   - `stop`, `status` and `list`.
   - `clip`: freezes the last N seconds of the buffer into a recording.
 
@@ -187,7 +197,8 @@ maintainer changes one, update it here.
 - **New settings** go into `config.example.toml` with their comments, and
   `config.py` actually reads them:
   - the buffer's length and fps;
-  - the fps limit for recordings;
+  - the fps limit for recordings, and the 30 fps default for recordings
+    longer than 2 minutes or until stopped;
   - the buffer's byte limit (256 MB);
   - the cap per recording (2 GB);
   - the duration ceiling (30 minutes);
@@ -277,8 +288,18 @@ and for how long), [capture.md](../native/capture.md), and
     which you neither have nor may ask for. If a suite cannot run, say so
     and give the reason; "it raised no error" is not evidence.
 - **Subagents:** use them as you see fit, but never more than two at once.
-- **The desktop grant:** you may open it (`desktop_unlock`) without asking
-  whenever a test or a measurement needs it, and close it afterwards. Never
+- **The desktop grant: ask the maintainer first** (changed on 2026-12-12,
+  after stage R: a test with a grant open pressed a real Escape in whatever
+  window had the focus). This applies to:
+  - opening the grant (`desktop_unlock`);
+  - any live run that captures the real screen or sends real input (the
+    `PCBRIDGE_TEST_CAPTURE`, `INPUT`, `ATSPI` and `BATCH` flags, and the
+    live tests and checks that open a grant).
+
+  Ask in your own session and wait for a clear yes. Say what will run,
+  with which flags, for about how long, and what it will touch. One yes
+  covers the run it was given for, not later ones. Work that does not need
+  the desktop goes on while you wait. Close the grant afterwards. Never
   change `[desktop] enabled`. Follow CLAUDE.md, *Testing on this desktop is
   dangerous*, in full:
   - input goes only into an empty `gnome-text-editor`;
