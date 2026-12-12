@@ -40,15 +40,59 @@ class GrantNoticeTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.state = Path(self.tmp.name) / "pcbridge" / grantnotice.STATE_FILE
 
-    def test_gnome_shows_a_plain_notification_and_waits_for_nothing(self) -> None:
+    def _show_on_gnome(self, printed: str, *, print_id: bool = True):
+        answer = subprocess.CompletedProcess([], 0, printed, "")
         with mock.patch.object(compositor, "is_kde", return_value=False), \
-                mock.patch.object(grantnotice.subprocess, "run") as run, \
+                mock.patch.object(grantnotice, "lasting", return_value=False), \
+                mock.patch.object(grantnotice, "_notify_send_has_actions",
+                                  return_value=print_id), \
+                mock.patch.object(grantnotice.subprocess, "run", return_value=answer) as run, \
                 mock.patch.object(grantnotice.subprocess, "Popen") as popen:
             grantnotice.show("Desktop control granted", "10 min")
         popen.assert_not_called()
-        argv = run.call_args.args[0]
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_gnome_shows_a_plain_notification_and_keeps_its_id(self) -> None:
+        """Critical, so GNOME keeps it until it is closed (measured 2026-12-12:
+        it stayed after the grant ended, and in captures). The id is kept,
+        without a pid: nothing waits for a button."""
+        calls = self._show_on_gnome("12\n")
+        self.assertEqual(len(calls), 1)
+        argv = calls[0]
+        self.assertEqual(argv[0], "notify-send")
+        self.assertIn("-p", argv)
         self.assertNotIn("-w", argv)
         self.assertNotIn("-A", argv)
+        self.assertEqual(json.loads(self.state.read_text()), {"id": 12})
+
+    def test_the_end_of_a_gnome_grant_closes_its_notification(self) -> None:
+        self._show_on_gnome("12\n")
+        with mock.patch.object(grantnotice.subprocess, "run") as run, \
+                mock.patch.object(grantnotice.os, "kill") as kill:
+            self.assertTrue(grantnotice.close())
+        self.assertEqual(run.call_args.args[0][-3:], ["CloseNotification", "u", "12"])
+        kill.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_a_second_gnome_grant_does_not_leave_the_first_notification(self) -> None:
+        self._show_on_gnome("12\n")
+        calls = self._show_on_gnome("13\n")
+        self.assertEqual(calls[0][-3:], ["CloseNotification", "u", "12"])
+        self.assertEqual(calls[1][0], "notify-send")
+        self.assertEqual(json.loads(self.state.read_text()), {"id": 13})
+
+    def test_gnome_without_print_id_asks_the_notification_server(self) -> None:
+        """libnotify 0.7.9 has no `-p`; the server's Notify answers the id."""
+        calls = self._show_on_gnome("u 14\n", print_id=False)
+        argv = calls[0]
+        self.assertEqual(argv[:2], ["busctl", "--user"])
+        self.assertIn("Notify", argv)
+        self.assertNotIn("Lock now", argv)
+        self.assertEqual(json.loads(self.state.read_text()), {"id": 14})
+
+    def test_a_gnome_notification_without_an_id_saves_nothing(self) -> None:
+        self._show_on_gnome("")
+        self.assertFalse(self.state.exists())
 
     def test_plasma_keeps_it_open_with_a_lock_button_that_runs_the_kill_switch(self) -> None:
         locked = []

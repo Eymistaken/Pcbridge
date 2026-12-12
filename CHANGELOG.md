@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **GNOME's "Desktop control granted" notification closes with the grant.**
+  It is critical, so GNOME kept it on screen after the grant had ended, and
+  in captures. pcbridge now keeps its id and closes it at `desktop_lock`, at
+  the expiry and at `pcbridge lock`, and a second `desktop_unlock` replaces
+  the first one instead of stacking another.
+
 ### Removed
 
 - **Windows support.** 2.12.0 was the last release with Windows support:

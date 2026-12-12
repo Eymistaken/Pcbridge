@@ -2,7 +2,10 @@
 
 GNOME: pcbridge's shell extension draws a frame and a panel indicator for as
 long as the grant lasts; the notification is a one-off courtesy
-(`[desktop] unlock_notification`).
+(`[desktop] unlock_notification`). It is critical, and GNOME keeps a
+critical notification until it is closed, so it used to stay on screen after
+the grant ended, and in every capture. Its id is kept now, without a pid,
+and every end of the grant closes it like the lasting ones.
 
 KDE Plasma has neither, and KWin's screenshots show no sharing indicator,
 so the notification carries the signal (measured on Plasma 6.7.5): a
@@ -64,14 +67,11 @@ def lasting() -> bool:
 
 def show(title: str, body: str) -> None:
     """Show the grant. A plain notification, or on Plasma, Xfce and Cinnamon a lasting one."""
-    if not lasting():
-        try:
-            subprocess.run(["notify-send", "-a", "pcbridge", "-u", "critical", title, body],
-                           capture_output=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            pass
-        return
+    # A second desktop_unlock must not leave the first notification behind.
     close()
+    if not lasting():
+        _show_plain(title, body)
+        return
     if not _notify_send_has_actions():
         _show_through_bus(title, body)
         return
@@ -109,6 +109,47 @@ def show(title: str, body: str) -> None:
         proc.wait()
 
     threading.Thread(target=watch, name="grant-notice", daemon=True).start()
+
+
+def _save(notice_id: int, pid: int | None = None) -> None:
+    path = _state_path()
+    if path is None:
+        return
+    state: dict[str, int] = {"id": notice_id}
+    if pid is not None:
+        state["pid"] = pid
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _show_plain(title: str, body: str) -> None:
+    """GNOME's notification, its id kept so the end of the grant can close it.
+
+    `notify-send -p` prints the id and returns at once. libnotify 0.7.9 has no
+    `-p` (it came with the buttons, measured), so there the notification server
+    is asked directly, which answers with the id too.
+    """
+    try:
+        if _notify_send_has_actions():
+            done = subprocess.run(
+                ["notify-send", "-a", "pcbridge", "-u", "critical", "-p", title, body],
+                capture_output=True, text=True, timeout=10)
+            first = (done.stdout or "").strip().split("\n")[0].strip()
+        else:
+            done = subprocess.run(
+                ["busctl", "--user", "call", *_NOTIFICATIONS, "Notify", "susssasa{sv}i",
+                 "pcbridge", "0", "", title, body, "0", "1", "urgency", "y", "2", "0"],
+                capture_output=True, text=True, timeout=5)
+            parts = (done.stdout or "").split()
+            first = parts[1] if len(parts) == 2 else ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("grant notification not shown: %s", exc)
+        return
+    if done.returncode == 0 and first.isdigit():
+        _save(int(first))
 
 
 _ACTIONS_SUPPORT: bool | None = None
