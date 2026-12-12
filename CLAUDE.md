@@ -21,8 +21,12 @@ Unix socket: no network, no OAuth. Remote clients use HTTPS + OAuth 2.1
 through Tailscale Funnel (optional). Architecture:
 [docs/architecture.md](docs/architecture.md).
 
-Open work: [ROADMAP.md](ROADMAP.md). Measured facts, with the numbers and the
-reasons: [docs/dev/measured-facts.md](docs/dev/measured-facts.md). **Read the
+Open work: [ROADMAP.md](ROADMAP.md). The current work is screen recording.
+Its stages, decisions and rules are in
+[docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md), and
+where it stands is in ROADMAP, *Optional: screen recording*. Measured facts,
+with the numbers and the reasons:
+[docs/dev/measured-facts.md](docs/dev/measured-facts.md). **Read the
 relevant part of it before changing input, capture, accessibility, monitors,
 the extension or the daemon.** Do not copy status summaries into other files:
 a copy drifted within two days once.
@@ -66,7 +70,10 @@ listens on 127.0.0.1; the tunnel is what exposes the machine).
 A client started before a code change keeps its old process until it
 restarts: do not verify your own changes through your own MCP tools, use a
 fresh process (`tests/readiness/check.py`, or HTTP with the static token like
-`tests/test_e2e.py`).
+`tests/test_e2e.py`). Both default to port 8765, the maintainer's own
+daemon, whose secrets you do not have. Start a throwaway daemon with a
+temporary config and state directory, and point them at it
+(`PCBRIDGE_TEST_BASE`, `--http-url`).
 
 Tests, live-test flags and the rules for testing on this desktop:
 [docs/dev/contributing.md](docs/dev/contributing.md). The short version:
@@ -158,10 +165,20 @@ focus is: a `type` test can type into your terminal and press Enter.
 7. Never lock the screen, log out or restart GNOME Shell; test in a nested
    or headless shell under its own `dbus-run-session`, and collect what it
    leaves (`gnome-extension/nested.sh --clean`).
+8. **Ask the maintainer before you open the desktop grant or start a live
+   run that captures the real screen or sends real input**
+   (`PCBRIDGE_TEST_CAPTURE`, `INPUT`, `ATSPI`, `BATCH`). Say what will run,
+   with which flags, for how long and what it touches. One yes covers that
+   run only. This is the maintainer's rule since 2026-12-12. The product is
+   a different matter: its `desktop_unlock` still asks no one (*Security*
+   above).
 
-Both real accidents came from acting on an unverified assumption: 23 desktop
-items went to the trash (2026-08-02), and a click from a 69-second-old
-screenshot landed in another app (2026-08-03). Each now has a guard in the
+All three real accidents came from acting on an unverified assumption:
+- 23 desktop items went to the trash (2026-08-02);
+- a click from a 69-second-old screenshot landed in another app
+  (2026-08-03);
+- a test with a grant open pressed a real Escape in the focused window
+  (2026-12-12). Each now has a guard in the
 code; guards limit damage, they do not make mistakes impossible.
 
 ## Working style
@@ -176,6 +193,16 @@ code; guards limit damage, they do not make mistakes impossible.
   authored as Eymistaken with the GitHub noreply address; the maintainer's
   personal name does not appear in the repository. A contributor commits
   under their own name.
+- **Large staged work runs as two kinds of session.** The screen
+  recording plan is the current example.
+  - An implementing session per stage commits. It does not push, tag,
+    bump the version or publish, and it uses at most two subagents at
+    once.
+  - A managing session reviews each stage's diff and reruns every suite
+    itself; a report is not proof. It then scans for secrets, pushes, and
+    asks the maintainer before the next stage starts.
+  - A message to a busy session waits until its turn ends, so stop the
+    turn when the work has to stop.
 - Suggest `edit` (gnome-text-editor) instead of `nano` for file edits;
   `edit admin:///path` for root files.
 

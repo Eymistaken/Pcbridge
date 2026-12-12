@@ -51,12 +51,12 @@ here, not by moving sections.
    before X11 could. Left: the checks under each item below.
 8. ~~**Windows.**~~ Shipped in 2.11.0 to 2.12.0, then removed; see
    *Decided against*.
-9. **Screen recording.** A rolling buffer of the last minute, recordings
-   the agent starts (a fixed duration or until stopped, at most 30
-   minutes and 2 GB), and frames with millisecond timestamps for every
-   model (crop, the frames where something changed, a contact sheet), plus
-   an MP4 export for clients that pass video to a model. Decided with the
-   maintainer on 2026-12-12; the stages, decisions and rules are in
+9. **Screen recording.** So that an agent can see motion and not only
+   still screenshots. ~~R: remove Windows~~ (done 2026-12-12), ~~V0:
+   measure~~ (done 2026-12-12). V1, continuous capture and the buffer, is
+   next: it was started and then paused before any code was written. The
+   goal, the state, what was learned and the open decisions are in
+   *Optional: screen recording*; the stages and their rules are in
    [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md).
 10. **Website.** Last, once the feature set has settled, so the site is
     not chasing every new feature; see *Optional: website*. Until then
@@ -336,6 +336,100 @@ at the machine* checks, batched for a session at the machine.
   repository, the maintainer's decision); Mint 21 Xfce, MATE and other X11
   desktops (unmeasured; MATE would need its locker and a detection entry);
   more than one monitor on X11 (every VM had one); and physical hardware.
+
+## Optional: screen recording
+
+- **The goal.** Today an agent sees the screen one still picture at a time,
+  so it cannot see an animation stutter, a transition that flashes for
+  80 ms, or a hover state that comes and goes. Finding animation bugs is
+  the use that started this. The plan adds:
+  - a rolling buffer of the last 60 seconds, kept while the desktop grant
+    is open;
+  - recordings that the agent starts, for a fixed `duration_s` or until it
+    stops them, at most 30 minutes and 2 GB each, deleted with the
+    screenshots after `shot_keep_hours`;
+  - frames with millisecond timestamps that every model can read: crop,
+    the frames where something changed, a contact sheet, a text motion
+    timeline, and a wait-for-change mode;
+  - an MP4 export for clients that pass video on to a model.
+
+  The decisions, the design, the stages and the rules for the sessions
+  that implement them are in
+  [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md).
+  The numbers are in measured facts, *Continuous capture and the recording
+  format (2026-12-12)*.
+- **Where it stands (2026-12-12).**
+  - ~~R: remove Windows~~: done, with 2.12.0 as the last Windows release.
+  - ~~V0: measure~~: done.
+  - V1, continuous capture and the rolling buffer in the native helper
+    (GNOME), is next. The maintainer paused it after it had read the code
+    and before it wrote any; it starts again in a fresh session.
+  - Open after that: V2, `screen_record`; V3, `screen_frames`; V4, the MP4
+    export and video for clients; V5, KDE, Hyprland and X11.
+
+  Done when each stage meets its item in the plan, with every suite green
+  and the managing session's review.
+- **What was learned.**
+  - **MCP has no video.** The pinned protocol (2025-11-25) carries text,
+    images, audio and resources. A video reaches a model only if the client
+    passes on an embedded `video/mp4` resource or a link to one. So frames
+    with timestamps are the path every model can use, and the video path
+    waits for the clients.
+  - **No live streaming to a model.** Streaming to Gemini Live and the like
+    is impossible through MCP, which is pull-based. pcbridge would have to
+    stream the screen to a third-party API itself: an API key, the screen
+    leaving the machine, a cost, and about one frame a second, too slow for
+    animation. It was decided against; the local answer is
+    wait-for-change.
+  - **The storage format is pcbridge's own** (V0). Changed 64x64 tiles with
+    zstd, lossless, beat every video codec tried for ordinary desktop work:
+    an eighth of x264's CPU, smaller, no encoder on the user's machine, and
+    no one-pixel move lost to 4:2:0 color. The price is that full-screen
+    video fills 2 GB in about 12 seconds at 60 fps, and scrolling text
+    takes 2-3 times a codec's space.
+  - **A frame-rate cap hides motion** (V0). Asked for 60, Mutter gives 45,
+    and only 82 of 358 changes of a 60 Hz animation were seen. So:
+    - recordings of up to 2 minutes take every painted frame;
+    - longer recordings, and those that run until stopped, default to
+      about 30 fps, so that 30 minutes fit in 2 GB;
+    - the buffer runs at 15 fps (Mutter is asked for 16).
+
+    An `fps` the agent gives wins in every case.
+  - **What Mutter does** (V0):
+    - it sends a frame only when something is painted;
+    - its damage report is the whole monitor, so it is useless on GNOME 46;
+    - it does give a PTS in `SPA_META_Header` once the consumer asks for
+      it, right to about one refresh (the helper had never asked);
+    - a second consumer on a node that already streams gets no frame while
+      the screen is still, so the recorder needs a ScreenCast session of
+      its own;
+    - the grant's breathing glow changes every frame along the edges, and
+      must not count as a change.
+  - **The buffer costs CPU** (V0). On two monitors at 15 fps the helper
+    takes about 5 % of a core, and GNOME Shell goes from 6.7 % to 15.9 %
+    during ordinary work.
+  - **Testing on this desktop** (stage R):
+    - with the live flags set and a grant open, the CLI checks of
+      `tests/test_desktop.py` pressed a real Escape in the focused window.
+      This is fixed, and `tests/test_test_safety.py` guards it;
+    - `tests/test_e2e.py` and `tests/readiness/check.py` default to port
+      8765, the maintainer's own daemon, so always point them at a daemon
+      of your own;
+    - on GNOME the critical "Desktop control granted" notification stays
+      on screen after the grant closes and shows in captures. V1 fixes it.
+  - **How the work runs.** Each stage gets an implementing session. It
+    commits but does not push, tag, bump the version or publish; it uses
+    at most two subagents at once; and it asks the maintainer before it
+    opens the desktop grant or starts any live run on the real screen or
+    input. A managing session reviews each stage's diff, reruns every
+    suite, pushes, and asks the maintainer before the next stage starts.
+    A message to a session that is busy waits until its turn ends: V0 was
+    finished before "do not start V0" arrived. Stop the turn first.
+- **Open decisions for the maintainer.** The 2.11.0 to 2.12.0 release
+  notes give the Windows install command with
+  `releases/latest/download/install.ps1`. That link breaks as soon as a
+  newer release is Latest; pinning it to `v2.12.0` keeps those versions
+  installable and needs the maintainer's yes.
 
 ## Optional: website
 
