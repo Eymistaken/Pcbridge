@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pcbridge_core::recording::HistoryLimits;
+use pcbridge_core::recording::{FrameEntry, HistoryLimits};
 use pcbridge_native::lifecycle::{FailClosed, LifecycleFailure};
 use pcbridge_native::platform::linux::capture::{CancelFlag, CaptureWorker};
 use pcbridge_native::platform::linux::continuous::PipeWireContinuous;
@@ -294,7 +294,13 @@ fn a_stream_whose_session_stops_says_so() {
 /// The grant's breathing glow changes every frame; the index must not call
 /// that a change. Needs `PCBRIDGE_TEST_GLOW=1` as well, and a desktop grant
 /// that is already open (the GNOME extension draws the glow only then): this
-/// test opens no grant. Keep the screen still while it runs (20 s).
+/// test opens no grant. Runs 20 s.
+///
+/// Only a change that lies wholly in the glow's strips counts against it:
+/// something that moves elsewhere on the screen meanwhile (a clock, a
+/// spinner) is a real change. The first run counted every change and failed
+/// on exactly that: 77 frames of real activity mid-screen on one monitor, 0
+/// of 234 changed on the other.
 #[test]
 fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
     if !enabled() || std::env::var("PCBRIDGE_TEST_GLOW").as_deref() != Ok("1") {
@@ -313,7 +319,7 @@ fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
     thread::sleep(window);
     let cpu = (cpu_seconds() - cpu_before) / window.as_secs_f64() * 100.0;
     let status = buffer.status().expect("status");
-    let mut changed_share = 0.0_f64;
+    let mut glow_share = 0.0_f64;
     for (track, monitor) in request.monitors.iter().enumerate() {
         let entries: Vec<_> = status
             .entries
@@ -324,16 +330,33 @@ fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
             .iter()
             .filter(|entry| entry.change.pixels > 0)
             .collect();
-        let share = changed.len() as f64 / entries.len().max(1) as f64;
-        changed_share = changed_share.max(share);
+        // In the strips: the box misses the rectangle inside them.
+        let depth = monitor.glow_depth;
+        let in_strips = |entry: &FrameEntry| {
+            entry.change.boxes.iter().all(|pixels| {
+                pixels.x + pixels.width <= depth
+                    || pixels.y + pixels.height <= depth
+                    || pixels.x >= entry.width.saturating_sub(depth)
+                    || pixels.y >= entry.height.saturating_sub(depth)
+            })
+        };
+        let glow_only: Vec<_> = changed.iter().filter(|entry| in_strips(entry)).collect();
+        let share = glow_only.len() as f64 / entries.len().max(1) as f64;
+        glow_share = glow_share.max(share);
         eprintln!(
-            "{} (glow {} px): {} frames ({:.1} fps), {} with a change, largest {:?}",
+            "{} (glow {} px): {} frames ({:.1} fps), {} with a change, {} only in the strips, \
+             largest {:?}, largest in the strips {:?}",
             monitor.connector,
-            monitor.glow_depth,
+            depth,
             entries.len(),
             entries.len() as f64 / window.as_secs_f64(),
             changed.len(),
+            glow_only.len(),
             changed
+                .iter()
+                .max_by_key(|entry| entry.change.pixels)
+                .map(|entry| (entry.change.pixels, entry.change.step, &entry.change.boxes)),
+            glow_only
                 .iter()
                 .max_by_key(|entry| entry.change.pixels)
                 .map(|entry| (entry.change.pixels, entry.change.step, &entry.change.boxes)),
@@ -347,9 +370,9 @@ fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
         rss_kb()
     );
     assert!(
-        changed_share < 0.25,
-        "the glow is counted as a change in {:.0} % of the frames",
-        changed_share * 100.0
+        glow_share < 0.05,
+        "a change only in the glow strips in {:.0} % of the frames",
+        glow_share * 100.0
     );
     buffer.close();
 }

@@ -1024,29 +1024,51 @@ a 60 Hz monitor, DMA-BUF buffers, and any other desktop (V5).
 
 ### The screen history against the real desktop (V1)
 
-The helper's own history (`capture_buffer_live.rs`, `PCBRIDGE_TEST_CAPTURE=1`,
-run on 2026-12-12 with the maintainer's yes): the same machine, two
-1920x1080 monitors at 165 Hz, no grant open (so no glow), a **debug** build
-of the test.
+The helper's own history (`capture_buffer_live.rs`, `PCBRIDGE_TEST_CAPTURE=1`),
+run twice on 2026-12-12, each time with the maintainer's yes: the same
+machine, two 1920x1080 monitors at 165 Hz. The first run was a **debug**
+build with no grant; the second a release build under a real 2-minute
+grant, so with the extension's breathing glow (92 px strips), and with
+`PCBRIDGE_TEST_GLOW=1`.
 
 - **What it stores is what was on the screen.** The newest stored frame of
   DP-4, decoded, matched an on-demand `capture.frame` of DP-4 taken right
   after it in **100.00 %** of the pixels (1920x1080). The format is lossless
-  end to end, not only on the clips of V0.
+  end to end, not only on the clips of V0. Under the grant it was 99.21 %,
+  most likely because the two frames are moments apart while the glow
+  breathes (not looked into further).
 - **A share stopped from outside ends the history.** With the Mutter
   session stopped under a running stream, the stream went to its error state
-  ("no more input formats") after **145 ms**, and the history ended as
-  `STREAM_ENDED`. No paused state has to be watched for.
-- **A revoke frees the history in 2.8 ms**, and the streams and the session
-  go after that.
-- **Rates.** Asked for 16 fps, the busy monitor (DP-4) gave 73 frames in
+  ("no more input formats") after **145 ms** (144 ms the second time), and
+  the history ended as `STREAM_ENDED`. No paused state has to be watched
+  for.
+- **A revoke frees the history in 2.8 ms** (2.7 ms the second time), and
+  the streams and the session go after that.
+- **Rates, first run.** Asked for 16 fps, the busy monitor (DP-4) gave 73 frames in
   5 s; the still one (DP-3) gave 1. Opening the second session and its two
   streams took 5.4 ms.
-- **Cost: not measured yet.** The debug build used 14.4 % of a core, RSS
-  went from 15 to 123 MB (the 4 mapped buffers of each stream count in it),
-  and its slow worker skipped 2 of 76 frames (their changes were kept, see
-  `lost`). None of that says what a release helper costs: the cost, and
-  the glow at 165 Hz under a real grant, are still open.
+- **The glow is not a change.** Under the grant, the still monitor (DP-3)
+  gave 234 frames in 20 s and **none** of them had a change in the index.
+  Identical frames are not kept, so each of the 234 differed from the one
+  before: without the glow rule all of them would have been changes. The
+  other monitor (DP-4) had 77 frames with a change out of 241, the largest
+  ones in the middle of the screen (220 pixels in two small boxes, step
+  131): real activity, most likely the agent session's own interface on
+  that monitor. That run counted every change and so failed its
+  own check; the test now counts only changes that lie wholly in the strips.
+  Whether any of DP-4's 77 did was not looked at.
+- **The glow sets the rate while the grant is open.** Asked for 16 fps,
+  the glow alone gave 11.7 and 12.1 frames a second (V0's busy monitor gave
+  15.0), on both monitors all the time.
+- **Cost, release build, both monitors changing every frame through the
+  glow**: 13.0 % of one core for capture, comparison and compression, no
+  frame lost (599 delivered in 20 s), 8.0 MB kept in 20 s (about 24 MB a
+  minute, so a 60 s history with its 10 s surplus takes about 28 MB). RSS was
+  150 MB, the 4 mapped buffers of each stream and the run before it in the
+  same process included; the helper's own share was not separated.
+- The debug run used 14.4 % of a core and skipped 2 of 76 frames to a slow
+  worker (their changes were kept, see `lost`): a debug build says nothing
+  about the cost.
 
 ## Accessibility (AT-SPI)
 

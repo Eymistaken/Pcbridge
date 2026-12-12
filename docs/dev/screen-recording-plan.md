@@ -232,11 +232,19 @@ Then the implementing session reports and waits (see the rules below).
 - ~~**V0. Measure (GNOME, this desktop).**~~ Done: the numbers, the storage
   format and the frame rates are in
   [measured facts](measured-facts.md#continuous-capture-and-the-recording-format-2026-12-12).
-- **V1. Continuous capture and the rolling buffer** in the helper (GNOME),
+- ~~**V1. Continuous capture and the rolling buffer** in the helper (GNOME),
   with the change index: a session of its own, 4 buffers a stream, the
   header metadata requested, and compression off the PipeWire thread. Grant,
   lock and revoke stop it fail-closed, the way they stop the session today.
-  Tests use a fake source; live tests run behind `PCBRIDGE_TEST_CAPTURE=1`.
+  Tests use a fake source; live tests run behind `PCBRIDGE_TEST_CAPTURE=1`.~~
+  Done: the protocol is `capture.buffer_*`
+  ([protocol](../native/protocol-v1.md#the-screen-history-capturebuffer_)),
+  the design is in [capture.md](../native/capture.md#the-screen-history),
+  the settings are `[desktop] screen_buffer_*`, and the live numbers are in
+  [measured facts](measured-facts.md#the-screen-history-against-the-real-desktop-v1).
+  The daemon asks for it at `desktop_unlock` and on admitted desktop calls
+  (at most every 5 s); `capture.buffer_close` needs no grant. GNOME's grant
+  notification now closes with the grant.
 - **V2. Explicit recordings and `screen_record`:**
   - start, stop, status, list and clip, plus the wait mode;
   - the caps and the stop reasons;
