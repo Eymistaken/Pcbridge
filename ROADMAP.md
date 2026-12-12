@@ -431,6 +431,14 @@ at the machine* checks, batched for a session at the machine.
   after the re-read can still be overwritten. Close this when an atomic owner
   check is available and measured on supported desktops, or document and
   accept the remaining race as product behavior.
+- **A live accessibility test that fails now and then.**
+  `test_the_reader_lists_the_window_the_same_way_every_time`
+  (`tests/live/test_accessibility_parity.py`) failed 4 of 6 runs on
+  2026-12-12, the same before and after the Windows removal. The reader is
+  not at fault: the test takes its reference dump as soon as AT-SPI shows
+  the window, and GNOME gives the window the focus a moment later, so a
+  later dump has one node with the extra state `focused`. Wait for the focus
+  before the first dump.
 - **`is_open()` does not see the screen lock.** When the screen locks,
   Mutter closes the screen share but the Python side still reports it open.
   Access is not affected (the gate answers `SCREEN_LOCKED`, and expiry
