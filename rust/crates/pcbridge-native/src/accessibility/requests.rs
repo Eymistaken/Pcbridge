@@ -1,6 +1,6 @@
 //! The parameters of the `accessibility.*` requests, the dumps a helper
-//! keeps for the actions that name them, and the error envelope: shared by
-//! the Linux and Windows dispatchers (docs/native/protocol-v1.md).
+//! keeps for the actions that name them, and the error envelope
+//! (docs/native/protocol-v1.md).
 
 use std::collections::VecDeque;
 use std::collections::hash_map::RandomState;

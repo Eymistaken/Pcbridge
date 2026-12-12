@@ -1,10 +1,9 @@
-//! Keyboard, pointer and relative-pointer behavior shared by every system.
+//! Keyboard, pointer and relative-pointer behavior above the devices.
 //!
 //! What is here never touches a device: combos and their 30 ms pause, held
 //! keys and buttons with the 120 s auto-release, fail-closed recovery, smooth
-//! paths and the 60 ms click hold. Each system supplies the devices that
-//! write the events (`platform::linux::input` through uinput,
-//! `platform::windows::input` through `SendInput`).
+//! paths and the 60 ms click hold. `platform::linux::input` supplies the
+//! uinput devices that write the events.
 
 mod keyboard;
 mod keys;

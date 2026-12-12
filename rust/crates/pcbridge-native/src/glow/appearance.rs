@@ -1,6 +1,6 @@
 //! The grant frame's look: constants, easing, and premultiplied strip
-//! pixels, shared by every system that draws it (GNOME's extension has the
-//! same numbers; the native frame on Hyprland, X11 and Windows uses these).
+//! pixels (GNOME's extension has the same numbers; the native frame on
+//! Hyprland and X11 uses these).
 
 pub const EDGE_ALPHA: f64 = 0.42;
 pub const FADE_IN_MS: f64 = 700.0;

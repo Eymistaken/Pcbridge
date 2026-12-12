@@ -1,12 +1,8 @@
 //! The keys pcbridge can press, by name, independent of any device.
 //!
 //! `Key` numbers each key with its Linux input-event code (`KEY_A` is 30).
-//! That numbering is not a Linux dependency: it descends from the PC/AT
-//! scan code set 1, so for the main block it is the same number Windows
-//! takes as a scan code, and it gives held keys the order they were always
-//! released in (`BTreeSet` order, highest first). The uinput device passes
-//! the number through; the Windows device maps it to a scan code and the
-//! extended-key flag.
+//! The uinput device passes the number through, and it gives held keys the
+//! order they were always released in (`BTreeSet` order, highest first).
 
 use super::keyboard::KeyboardError;
 

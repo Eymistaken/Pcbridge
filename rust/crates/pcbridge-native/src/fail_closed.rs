@@ -1,6 +1,5 @@
 //! The failures that end a grant, and the resources that must let go when
-//! one does. Shared by every system: the input services implement
-//! `FailClosed` the same way on Linux and Windows.
+//! one does: the input services implement `FailClosed`.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LifecycleFailure {

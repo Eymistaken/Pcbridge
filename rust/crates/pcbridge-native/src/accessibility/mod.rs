@@ -1,9 +1,9 @@
-//! The accessibility walk, shared by every system (Task 6.2).
+//! The accessibility walk, without GI (Task 6.2).
 //!
-//! It reads a [`Tree`]: AT-SPI's bus on Linux
-//! (`platform::linux::accessibility::bus`), a fixture in the tests. The
+//! It reads a [`Tree`]: AT-SPI's bus
+//! (`platform::linux::accessibility::bus`), or a fixture in the tests. The
 //! names, roles and states are AT-SPI's, which the Python side and the
-//! fixtures speak; a system with another accessibility API maps onto them.
+//! fixtures speak.
 //!
 //! The Python helper (`pcbridge/desktop/atspi_helper.py`, removed after 2.8)
 //! read the tree through libatspi. This module reads the same tree straight

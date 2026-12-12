@@ -1,5 +1,5 @@
-//! The parameters of the `input.*` requests and their checks, shared by
-//! the Linux and Windows dispatchers (docs/native/protocol-v1.md).
+//! The parameters of the `input.*` requests and their checks
+//! (docs/native/protocol-v1.md).
 
 use std::time::Duration;
 
