@@ -57,11 +57,12 @@ use crate::platform::linux::session::{
 };
 use crate::platform::linux::x11::{WindowInfo, X11};
 use crate::recorder::requests::{
-    BufferFrameParams, BufferGrantParams, BufferIndexParams, BufferOpenParams, frame_gone,
-    frame_reply, index_reply, monitors_json, not_open, status_json,
+    BufferFrameParams, BufferGrantParams, BufferIndexParams, BufferOpenParams, BufferReadParams,
+    frame_gone, frame_reply, index_reply, monitors_json, not_open, status_json,
 };
 use crate::recorder::{
-    BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, ScreenBuffer, ask_for,
+    BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, EndReason,
+    ScreenBuffer, ask_for,
 };
 
 #[derive(Debug)]
@@ -105,21 +106,28 @@ impl BackendMode {
 
     fn features(&self) -> Vec<&'static str> {
         match self {
-            Self::Production { .. } => vec![
-                "display.snapshot",
-                "capture.on_demand",
-                "capture.session_open",
-                "capture.buffer",
-                "input.keyboard",
-                "input.pointer",
-                "input.pointer_relative",
-                "clipboard",
-                "accessibility.read",
-                "accessibility.action",
-                "accessibility.focus_hint",
-                "window.focused",
-                "window.activate",
-            ],
+            Self::Production { .. } => {
+                let mut features = vec![
+                    "display.snapshot",
+                    "capture.on_demand",
+                    "capture.session_open",
+                    "input.keyboard",
+                    "input.pointer",
+                    "input.pointer_relative",
+                    "clipboard",
+                    "accessibility.read",
+                    "accessibility.action",
+                    "accessibility.focus_hint",
+                    "window.focused",
+                    "window.activate",
+                ];
+                // The screen history is GNOME's only, until V5: the host
+                // asks only a helper that offers it.
+                if DesktopKind::detect() == DesktopKind::Gnome {
+                    features.insert(3, "capture.buffer");
+                }
+                features
+            }
             #[cfg(feature = "test-harness")]
             Self::DeterministicTest => vec![
                 "test.fixture",
@@ -363,6 +371,9 @@ pub struct Dispatcher {
     /// opened by the first of them (Cinnamon and XFCE only).
     x11: Option<X11>,
     state_dir: Option<PathBuf>,
+    /// The layout test mode reports as live, for the screen history.
+    #[cfg(feature = "test-harness")]
+    test_topology: String,
 }
 
 impl Dispatcher {
@@ -383,6 +394,8 @@ impl Dispatcher {
             accessibility_dumps: DumpRegistry::default(),
             x11: None,
             state_dir: None,
+            #[cfg(feature = "test-harness")]
+            test_topology: crate::recorder::fixture::TOPOLOGY.to_owned(),
         }
     }
 
@@ -511,6 +524,20 @@ impl Dispatcher {
             }
             #[cfg(feature = "test-harness")]
             "test.accessibility_performed" => self.test_accessibility_performed(request.id),
+            #[cfg(feature = "test-harness")]
+            "test.buffer_layout" => match request.params.get("topology_id").and_then(Value::as_str)
+            {
+                Some(topology) if !topology.is_empty() => {
+                    self.test_topology = topology.to_owned();
+                    self.success(request.id, json!({"topology_id": topology}), None)
+                }
+                _ => self.error(
+                    request.id,
+                    "INVALID_PARAMS",
+                    "topology_id must be nonempty",
+                    None,
+                ),
+            },
             "cancel" => match parse_cancel(request.params) {
                 Ok(target_id) => self.success(
                     request.id,
@@ -1098,6 +1125,15 @@ impl Dispatcher {
             #[cfg(feature = "test-harness")]
             BackendMode::DeterministicTest => {
                 use crate::recorder::fixture::{CONNECTOR, HEIGHT, WIDTH};
+                if topology_id != self.test_topology {
+                    return Err(ErrorBody {
+                        code: "DISPLAY_CHANGED".to_owned(),
+                        message: "the display layout changed before the screen history opened"
+                            .to_owned(),
+                        retryable: true,
+                        category: "capture".to_owned(),
+                    });
+                }
                 Ok(vec![BufferMonitor {
                     index: 1,
                     connector: CONNECTOR.to_owned(),
@@ -1251,15 +1287,65 @@ impl Dispatcher {
         }
     }
 
+    /// The layout the helper sees now. Test mode: the one
+    /// `test.buffer_layout` set, `v1|test` until then.
+    fn live_topology(&mut self) -> Result<String, ErrorBody> {
+        match &self.mode {
+            #[cfg(feature = "test-harness")]
+            BackendMode::DeterministicTest => Ok(self.test_topology.clone()),
+            BackendMode::Production { .. } => self
+                .current_display_snapshot()
+                .map(|snapshot| snapshot.topology_id)
+                .map_err(|message| ErrorBody {
+                    code: "DISPLAY_MAPPING_UNKNOWN".to_owned(),
+                    message,
+                    retryable: true,
+                    category: "capture".to_owned(),
+                }),
+        }
+    }
+
+    /// Every read converts to global coordinates with the monitors the
+    /// history opened with. When the live layout is another one, those are
+    /// wrong: the history ends (`DISPLAY_CHANGED`), the host opens a new one.
+    /// A reader that names another layout than the live one is refused.
+    fn buffer_layout(&mut self, requested: &str) -> Result<(), ErrorBody> {
+        let live = self.live_topology()?;
+        if let Some(buffer) = &self.buffer {
+            let stale = buffer
+                .status()
+                .is_some_and(|status| status.end.is_none() && status.request.topology_id != live);
+            if stale {
+                buffer.close_because(EndReason::Layout);
+            }
+        }
+        if requested != live {
+            return Err(ErrorBody {
+                code: "DISPLAY_CHANGED".to_owned(),
+                message: "the display layout is not the one the request names".to_owned(),
+                retryable: true,
+                category: "capture".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// The checks every read starts with, in order: parameters, grant,
+    /// layout.
+    fn buffer_read(&mut self, read: &BufferReadParams) -> Result<(), ErrorBody> {
+        self.buffer_grant(&read.grant)?;
+        self.buffer_layout(&read.topology_id)
+    }
+
     fn buffer_status(&mut self, id: String, params: Value) -> DispatchOutcome {
-        let grant = match Self::parse::<BufferGrantParams>(params) {
-            Ok(grant) => grant,
+        let read = match Self::parse::<BufferReadParams>(params) {
+            Ok(read) => read,
             Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
         };
-        if let Err(message) = grant.validate() {
+        if let Err(message) = read.validate() {
             return self.error(id, "INVALID_PARAMS", message, None);
         }
-        if let Err(error) = self.buffer_grant(&grant) {
+        if let Err(error) = self.buffer_read(&read) {
             return self.typed_error(id, error);
         }
         let status = self.buffer.as_ref().and_then(|buffer| buffer.status());
@@ -1282,18 +1368,18 @@ impl Dispatcher {
             Ok(params) => params,
             Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
         };
-        if let Err(message) = params.grant.validate() {
+        if let Err(message) = params.validate() {
             return self.error(id, "INVALID_PARAMS", message, None);
         }
-        if let Err(error) = self.buffer_grant(&params.grant) {
+        if let Err(error) = self.buffer_read(&params.read) {
             return self.typed_error(id, error);
         }
         let (_, status) = match self.running_buffer() {
             Ok(running) => running,
             Err(error) => return self.typed_error(id, error),
         };
-        let (result, lines) = index_reply(&status, params.after);
-        if let Err(error) = self.buffer_grant(&params.grant) {
+        let (result, lines) = index_reply(&status, params.after, params.limit);
+        if let Err(error) = self.buffer_grant(&params.read.grant) {
             return self.typed_error(id, error);
         }
         self.success_binary(id, result, lines)
@@ -1304,10 +1390,10 @@ impl Dispatcher {
             Ok(params) => params,
             Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
         };
-        if let Err(message) = params.grant.validate() {
+        if let Err(message) = params.read.validate() {
             return self.error(id, "INVALID_PARAMS", message, None);
         }
-        if let Err(error) = self.buffer_grant(&params.grant) {
+        if let Err(error) = self.buffer_read(&params.read) {
             return self.typed_error(id, error);
         }
         let (buffer, status) = match self.running_buffer() {
@@ -1322,7 +1408,7 @@ impl Dispatcher {
             Err(error) => return self.typed_error(id, error),
         };
         // Decoding takes time; a revoke in between keeps the pixels here.
-        if let Err(error) = self.buffer_grant(&params.grant) {
+        if let Err(error) = self.buffer_grant(&params.read.grant) {
             return self.typed_error(id, error);
         }
         self.success_binary(id, result, png)
@@ -3078,24 +3164,24 @@ mod tests {
         };
         assert_eq!(capabilities["backend"], expected);
         assert_ne!(capabilities["backend"], "test.fake");
-        assert_eq!(
-            mode.features(),
-            vec![
-                "display.snapshot",
-                "capture.on_demand",
-                "capture.session_open",
-                "capture.buffer",
-                "input.keyboard",
-                "input.pointer",
-                "input.pointer_relative",
-                "clipboard",
-                "accessibility.read",
-                "accessibility.action",
-                "accessibility.focus_hint",
-                "window.focused",
-                "window.activate"
-            ]
-        );
+        let mut expected = vec![
+            "display.snapshot",
+            "capture.on_demand",
+            "capture.session_open",
+            "input.keyboard",
+            "input.pointer",
+            "input.pointer_relative",
+            "clipboard",
+            "accessibility.read",
+            "accessibility.action",
+            "accessibility.focus_hint",
+            "window.focused",
+            "window.activate",
+        ];
+        if DesktopKind::detect() == DesktopKind::Gnome {
+            expected.insert(3, "capture.buffer");
+        }
+        assert_eq!(mode.features(), expected);
         let monitor = &capabilities["capabilities"][0];
         assert_eq!(monitor["name"], "capture.monitor");
         // A runtime probe now: `supported` needs Mutter and PipeWire on this

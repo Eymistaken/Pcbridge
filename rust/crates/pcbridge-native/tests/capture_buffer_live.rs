@@ -262,7 +262,7 @@ fn a_stream_whose_session_stops_says_so() {
     let node = session.node_for(&first.connector).expect("node");
     let source = PipeWireContinuous::new().expect("PipeWire");
     let watch = Watch::default();
-    source
+    let generation = source
         .start(&[node], ask_for(15), Box::new(watch.clone()))
         .expect("streams");
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -287,7 +287,7 @@ fn a_stream_whose_session_stops_says_so() {
         ),
         None => eprintln!("session stopped -> the stream reported nothing within 5 s"),
     }
-    source.stop();
+    source.stop(generation);
     assert!(failed.is_some(), "a stopped share must end the history");
 }
 
@@ -319,6 +319,8 @@ fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
     thread::sleep(window);
     let cpu = (cpu_seconds() - cpu_before) / window.as_secs_f64() * 100.0;
     let status = buffer.status().expect("status");
+    // A history that ended or never ran would pass the check below empty.
+    assert!(status.end.is_none(), "ended: {:?}", status.end);
     let mut glow_share = 0.0_f64;
     for (track, monitor) in request.monitors.iter().enumerate() {
         let entries: Vec<_> = status
@@ -326,6 +328,12 @@ fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
             .iter()
             .filter(|entry| entry.track == track && !entry.first)
             .collect();
+        // The glow breathes: every monitor gets frames all the time.
+        assert!(
+            !entries.is_empty(),
+            "{}: no frame in {window:?} under the glow",
+            monitor.connector
+        );
         let changed: Vec<_> = entries
             .iter()
             .filter(|entry| entry.change.pixels > 0)
@@ -341,7 +349,7 @@ fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
             })
         };
         let glow_only: Vec<_> = changed.iter().filter(|entry| in_strips(entry)).collect();
-        let share = glow_only.len() as f64 / entries.len().max(1) as f64;
+        let share = glow_only.len() as f64 / entries.len() as f64;
         glow_share = glow_share.max(share);
         eprintln!(
             "{} (glow {} px): {} frames ({:.1} fps), {} with a change, {} only in the strips, \

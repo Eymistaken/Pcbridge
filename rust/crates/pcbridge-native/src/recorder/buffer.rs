@@ -18,6 +18,7 @@
 //! screen lock ends when the user comes back, and the next `open` (the host
 //! asks on the next admitted desktop call) starts a new one.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pcbridge_core::display::Monitor;
@@ -111,19 +112,28 @@ pub trait BufferService: Send + Sync + std::fmt::Debug {
         guard: &dyn SessionGuard,
     ) -> Result<OpenOutcome, BufferError>;
 
-    /// `None` before the first `open`.
+    /// `None` before the first `open`. After an `open` that failed, the
+    /// request it was given and why it failed.
     fn status(&self) -> Option<BufferStatus>;
 
     fn picture(&self, number: u64) -> Option<StoredPicture>;
 
+    /// End it for `reason`, free what it held and stop its share. True when
+    /// one was running.
+    fn close_because(&self, reason: EndReason) -> bool;
+
     /// True when one was running.
-    fn close(&self) -> bool;
+    fn close(&self) -> bool {
+        self.close_because(EndReason::Requested)
+    }
 }
 
 struct Current {
     recorder: Recorder,
     request: BufferRequest,
     started: FrameTime,
+    /// The source's start this recorder is fed by; 0 until it is known.
+    generation: AtomicU64,
 }
 
 pub struct ScreenBuffer<B: ScreenCastBus, S: ContinuousSource> {
@@ -132,6 +142,9 @@ pub struct ScreenBuffer<B: ScreenCastBus, S: ContinuousSource> {
     /// Held only to look or to swap, never across a bus call or the guard:
     /// the guard can close this very object from this very thread.
     current: Mutex<Option<Arc<Current>>>,
+    /// The last `open` failed: what it was asked for and why. Newer than
+    /// `current`, which every `open` ends first.
+    failure: Mutex<Option<BufferStatus>>,
 }
 
 impl<B: ScreenCastBus, S: ContinuousSource> std::fmt::Debug for ScreenBuffer<B, S> {
@@ -143,6 +156,13 @@ impl<B: ScreenCastBus, S: ContinuousSource> std::fmt::Debug for ScreenBuffer<B, 
     }
 }
 
+fn now() -> FrameTime {
+    FrameTime {
+        monotonic_ns: monotonic_ns(),
+        wall_ms: wall_ms(),
+    }
+}
+
 impl<B: ScreenCastBus, S: ContinuousSource> ScreenBuffer<B, S> {
     #[must_use]
     pub fn new(session: SessionHandle<B>, source: S) -> Self {
@@ -150,6 +170,7 @@ impl<B: ScreenCastBus, S: ContinuousSource> ScreenBuffer<B, S> {
             session,
             source,
             current: Mutex::new(None),
+            failure: Mutex::new(None),
         }
     }
 
@@ -157,18 +178,27 @@ impl<B: ScreenCastBus, S: ContinuousSource> ScreenBuffer<B, S> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn failure(&self) -> MutexGuard<'_, Option<BufferStatus>> {
+        self.failure.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn current(&self) -> Option<Arc<Current>> {
         self.slot().clone()
     }
 
-    /// Free the history and stop delivering. True when it was running.
+    /// Free the history and stop the streams that fed it, and only those: a
+    /// stop that arrives late must not end a history opened since. True when
+    /// it was running.
     fn end(&self, reason: EndReason) -> bool {
-        let running = self.current().is_some_and(|current| {
-            let running = current.recorder.end_reason().is_none();
-            current.recorder.end(reason);
-            running
-        });
-        self.source.stop();
+        let Some(current) = self.current() else {
+            return false;
+        };
+        let running = current.recorder.end_reason().is_none();
+        current.recorder.end(reason);
+        let generation = current.generation.load(Ordering::SeqCst);
+        if generation != 0 {
+            self.source.stop(generation);
+        }
         running
     }
 
@@ -200,15 +230,22 @@ impl<B: ScreenCastBus, S: ContinuousSource> ScreenBuffer<B, S> {
             .map(|monitor| monitor.glow_depth)
             .collect();
         let (recorder, sink) = Recorder::start(request.limits, &depths)?;
-        *self.slot() = Some(Arc::new(Current {
+        let current = Arc::new(Current {
             recorder,
             request: request.clone(),
-            started: FrameTime {
-                monotonic_ns: monotonic_ns(),
-                wall_ms: wall_ms(),
-            },
-        }));
-        self.source.start(&nodes, ask_for(request.fps), sink)?;
+            started: now(),
+            generation: AtomicU64::new(0),
+        });
+        *self.slot() = Some(Arc::clone(&current));
+        let generation = self.source.start(&nodes, ask_for(request.fps), sink)?;
+        // `end` sets the reason before it reads the generation; this stores
+        // the generation before it reads the reason. Whichever runs second
+        // sees the other, so an end during the start still stops these
+        // streams.
+        current.generation.store(generation, Ordering::SeqCst);
+        if current.recorder.end_reason().is_some() {
+            self.source.stop(generation);
+        }
         // A revoke or a lock that came during the start closed what existed
         // then: the session, perhaps not the streams started after it. The
         // flag remembers it even if the screen is unlocked again by now.
@@ -239,22 +276,37 @@ impl<B: ScreenCastBus + Send, S: ContinuousSource> BufferService for ScreenBuffe
         // Also after a failure: the streams are gone but the session a broken
         // stream came from may still be open.
         self.close();
+        let started = now();
         match self.start(request, guard) {
-            Ok(()) => Ok(outcome),
+            Ok(()) => {
+                *self.failure() = None;
+                Ok(outcome)
+            }
             Err(error) => {
-                self.end(match &error {
+                let reason = match &error {
                     BufferError::Session(SessionFailure::Guard(failure)) => {
                         EndReason::Grant(*failure)
                     }
                     other => EndReason::Stream(other.to_string()),
-                });
+                };
+                self.end(reason.clone());
                 let _ = self.session.stop();
+                *self.failure() = Some(BufferStatus {
+                    request: request.clone(),
+                    started,
+                    end: Some(reason),
+                    counts: RecorderCounts::default(),
+                    entries: Vec::new(),
+                });
                 Err(error)
             }
         }
     }
 
     fn status(&self) -> Option<BufferStatus> {
+        if let Some(failure) = self.failure().clone() {
+            return Some(failure);
+        }
         let current = self.current()?;
         Some(BufferStatus {
             request: current.request.clone(),
@@ -269,8 +321,8 @@ impl<B: ScreenCastBus + Send, S: ContinuousSource> BufferService for ScreenBuffe
         self.current()?.recorder.picture(number)
     }
 
-    fn close(&self) -> bool {
-        let running = self.end(EndReason::Requested);
+    fn close_because(&self, reason: EndReason) -> bool {
+        let running = self.end(reason);
         let _ = self.session.stop();
         running
     }

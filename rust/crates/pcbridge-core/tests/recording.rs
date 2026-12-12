@@ -123,6 +123,8 @@ struct Pipeline {
     comparer: FrameComparer,
     encoder: Encoder,
     history: History,
+    /// The time of the last frame pushed: "now" for reading.
+    now_ns: i64,
 }
 
 impl Pipeline {
@@ -131,6 +133,7 @@ impl Pipeline {
             comparer: FrameComparer::new(),
             encoder: Encoder::new(&[glow_depth]).expect("zstd"),
             history: History::new(limits, 1),
+            now_ns: 0,
         }
     }
 
@@ -145,12 +148,13 @@ impl Pipeline {
 
     fn push(&mut self, screen: &Screen, at_ns: i64) -> Option<u64> {
         let encoded = self.encode(screen, at_ns)?;
+        self.now_ns = at_ns;
         self.history.push(0, encoded, time(at_ns), 0)
     }
 
     fn pixels(&self, number: u64) -> Vec<u8> {
         self.history
-            .picture(number)
+            .picture(number, self.now_ns)
             .expect("the frame is kept")
             .decode()
             .expect("the frame decodes")
@@ -362,7 +366,11 @@ fn a_damaged_block_is_an_error_not_a_picture() {
         .push(0, encoded, time(0), 0)
         .expect("kept as given");
     assert!(matches!(
-        pipeline.history.picture(number).expect("kept").decode(),
+        pipeline
+            .history
+            .picture(number, pipeline.now_ns)
+            .expect("kept")
+            .decode(),
         Err(RecordingError::Zstd(_))
     ));
 }
@@ -491,9 +499,17 @@ fn the_time_limit_keeps_the_whole_window_and_what_was_on_screen_before_it() {
     assert_eq!(pipeline.pixels(last), screen.rgba());
     // Every frame shown can be rebuilt, and the oldest are really gone.
     for entry in &entries {
-        assert!(pipeline.history.picture(entry.number).is_some());
+        assert!(pipeline.history.picture(entry.number, now).is_some());
     }
-    assert!(pipeline.history.picture(1).is_none());
+    assert!(pipeline.history.picture(1, now).is_none());
+    // Held, but older than the frame before the window: hidden like in the
+    // index.
+    assert!(
+        pipeline
+            .history
+            .picture(entries[0].number - 1, now)
+            .is_none()
+    );
 }
 
 #[test]
@@ -517,7 +533,12 @@ fn a_still_screen_keeps_its_picture_however_old_it_is() {
     let entries = pipeline.history.entries(an_hour_later);
     assert!(entries.last().expect("entries").key);
     pipeline.history.trim(an_hour_later + 61 * SECOND);
-    assert!(pipeline.history.picture(number).is_none());
+    assert!(
+        pipeline
+            .history
+            .picture(number, an_hour_later + 61 * SECOND)
+            .is_none()
+    );
     assert_eq!(pipeline.pixels(next), screen.rgba());
 }
 
@@ -547,10 +568,14 @@ fn the_byte_limit_holds_and_takes_the_oldest_first() {
         assert!(history.bytes() <= 16 * MB, "{} bytes", history.bytes());
     }
     let last = *numbers.last().expect("frames");
-    assert!(history.picture(last).is_some());
-    assert!(history.picture(numbers[0]).is_none(), "the oldest left");
+    let now = 199 * SECOND / 15;
+    assert!(history.picture(last, now).is_some());
     assert!(
-        history.picture(still).is_some(),
+        history.picture(numbers[0], now).is_none(),
+        "the oldest left"
+    );
+    assert!(
+        history.picture(still, now).is_some(),
         "the still monitor's only picture stays"
     );
     // More than half the limit is in use: one segment leaves, not everything.

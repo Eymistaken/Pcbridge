@@ -25,6 +25,14 @@ pub const MAX_FPS: u32 = 60;
 pub const MIN_BYTES: u64 = 1024 * 1024;
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
+/// Lines of one `capture.buffer_index` answer by default, and at most. A
+/// reader that gets `truncated` asks again with `after`.
+pub const INDEX_LINES: usize = 5000;
+pub const MAX_INDEX_LINES: usize = 50_000;
+/// Bytes of one index answer, far below the pipe's 128 MiB payload limit: a
+/// payload over that limit would end the helper.
+pub const MAX_INDEX_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct BufferGrantParams {
     pub(crate) grant_id: String,
@@ -71,21 +79,56 @@ impl BufferOpenParams {
     }
 }
 
+/// What every read carries: the grant, and the layout the reader converts
+/// the answer's global coordinates with.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BufferReadParams {
+    #[serde(flatten)]
+    pub(crate) grant: BufferGrantParams,
+    pub(crate) topology_id: String,
+}
+
+impl BufferReadParams {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        self.grant.validate()?;
+        if self.topology_id.is_empty() || self.topology_id.len() > MAX_TOPOLOGY_BYTES {
+            return Err("topology_id must be nonempty and bounded");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct BufferIndexParams {
     #[serde(flatten)]
-    pub(crate) grant: BufferGrantParams,
+    pub(crate) read: BufferReadParams,
     /// Only the frames numbered above this one: a reader that keeps up asks
     /// for what is new since its last call.
     #[serde(default)]
     pub(crate) after: u64,
+    #[serde(default = "default_index_lines")]
+    pub(crate) limit: usize,
+}
+
+impl BufferIndexParams {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        self.read.validate()?;
+        if !(1..=MAX_INDEX_LINES).contains(&self.limit) {
+            return Err("limit must be between 1 and 50000");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct BufferFrameParams {
     #[serde(flatten)]
-    pub(crate) grant: BufferGrantParams,
+    pub(crate) read: BufferReadParams,
     pub(crate) number: u64,
+}
+
+const fn default_index_lines() -> usize {
+    INDEX_LINES
 }
 
 const fn default_true() -> bool {
@@ -144,17 +187,48 @@ pub fn index_line(entry: &FrameEntry, status: &BufferStatus) -> Value {
     })
 }
 
-/// The index as JSON lines, the frames numbered above `after` only. It goes
-/// in the payload: a busy minute does not fit a 64 KiB header.
+/// A part of the index as JSON lines.
+#[derive(Debug, Default)]
+pub struct IndexPart {
+    pub text: Vec<u8>,
+    pub lines: usize,
+    /// More frames follow: ask again with `after` = `last_listed`.
+    pub truncated: bool,
+    pub last_listed: Option<u64>,
+}
+
+/// The frames numbered above `after`, in number order (the order they
+/// arrived, so `after` pages through them without a gap), at most `limit`
+/// lines and [`MAX_INDEX_BYTES`]. It goes in the payload: a busy minute
+/// does not fit a 64 KiB header.
 #[must_use]
-pub fn index_lines(status: &BufferStatus, after: u64) -> (Vec<u8>, usize) {
+pub fn index_lines(status: &BufferStatus, after: u64, limit: usize) -> IndexPart {
+    let mut entries: Vec<&FrameEntry> = status
+        .entries
+        .iter()
+        .filter(|entry| entry.number > after)
+        .collect();
+    entries.sort_by_key(|entry| entry.number);
+    let mut part = IndexPart::default();
     let mut text = String::new();
-    let mut count = 0;
-    for entry in status.entries.iter().filter(|entry| entry.number > after) {
-        let _ = writeln!(text, "{}", index_line(entry, status));
-        count += 1;
+    for entry in &entries {
+        let line = index_line(entry, status).to_string();
+        if part.lines == limit || text.len() + line.len() + 1 > MAX_INDEX_BYTES {
+            part.truncated = true;
+            break;
+        }
+        let _ = writeln!(text, "{line}");
+        part.lines += 1;
+        part.last_listed = Some(entry.number);
     }
-    (text.into_bytes(), count)
+    part.text = text.into_bytes();
+    part
+}
+
+/// The lowest and the highest frame number the history shows.
+fn numbers(status: &BufferStatus) -> (Option<u64>, Option<u64>) {
+    let numbers = status.entries.iter().map(|entry| entry.number);
+    (numbers.clone().min(), numbers.max())
 }
 
 /// Why a history is over, for the host.
@@ -163,6 +237,9 @@ pub fn end_json(reason: &EndReason) -> Value {
     let message = match reason {
         EndReason::Grant(_) => "the desktop grant closed or the screen locked".to_owned(),
         EndReason::Stream(message) => message.clone(),
+        EndReason::Layout => {
+            "the display layout changed: open it again for the new layout".to_owned()
+        }
         EndReason::Requested => "it was closed".to_owned(),
     };
     json!({"code": reason.code(), "message": message})
@@ -176,8 +253,9 @@ pub fn status_json(status: Option<&BufferStatus>) -> Value {
     };
     let request = &status.request;
     let started = status.started.monotonic_ns;
-    let first = status.entries.first();
-    let last = status.entries.last();
+    let (first, last) = numbers(status);
+    let oldest = status.entries.first();
+    let newest = status.entries.last();
     json!({
         "open": status.end.is_none(),
         "end": status.end.as_ref().map(end_json),
@@ -190,11 +268,12 @@ pub fn status_json(status: Option<&BufferStatus>) -> Value {
         "bytes": status.counts.bytes,
         "delivered": status.counts.delivered,
         "lost": status.counts.lost,
+        "unkept": status.counts.unkept,
         "frames": status.entries.len(),
-        "first": first.map(|entry| entry.number),
-        "last": last.map(|entry| entry.number),
-        "oldest_ms": first.map(|entry| relative_ms(entry.at.monotonic_ns, started)),
-        "newest_ms": last.map(|entry| relative_ms(entry.at.monotonic_ns, started)),
+        "first": first,
+        "last": last,
+        "oldest_ms": oldest.map(|entry| relative_ms(entry.at.monotonic_ns, started)),
+        "newest_ms": newest.map(|entry| relative_ms(entry.at.monotonic_ns, started)),
         "monitors": monitors_json(&request.monitors),
     })
 }
@@ -220,18 +299,20 @@ pub fn not_open(status: Option<&BufferStatus>) -> ErrorBody {
 /// The answer of `capture.buffer_index`: a summary, and the lines in the
 /// payload.
 #[must_use]
-pub fn index_reply(status: &BufferStatus, after: u64) -> (Value, Vec<u8>) {
-    let (lines, count) = index_lines(status, after);
+pub fn index_reply(status: &BufferStatus, after: u64, limit: usize) -> (Value, Vec<u8>) {
+    let part = index_lines(status, after, limit);
     (
         json!({
-            "frames": count,
+            "frames": part.lines,
             "after": after,
-            "last": status.entries.last().map(|entry| entry.number),
+            "truncated": part.truncated,
+            "next_after": part.last_listed.unwrap_or(after),
+            "last": numbers(status).1,
             "started_wall_ms": status.started.wall_ms,
             "monitors": monitors_json(&status.request.monitors),
             "mime_type": "application/x-ndjson",
         }),
-        lines,
+        part.text,
     )
 }
 

@@ -69,10 +69,11 @@ enum Command {
         sink: Box<dyn FrameSink>,
         reply: mpsc::Sender<Result<(), CaptureError>>,
     },
-    /// From the owner (`None`: whatever runs), or posted by the loop itself
-    /// for a generation whose stream failed.
+    /// From the owner, or posted by the loop itself for a generation whose
+    /// stream failed. Only that generation stops: a stop that arrives after
+    /// a newer start leaves the newer one running.
     Stop {
-        generation: Option<u64>,
+        generation: u64,
     },
     Shutdown {
         reply: mpsc::Sender<()>,
@@ -156,7 +157,7 @@ impl ContinuousSource for PipeWireContinuous {
         nodes: &[u32],
         max_fps: u32,
         sink: Box<dyn FrameSink>,
-    ) -> Result<(), CaptureError> {
+    ) -> Result<u64, CaptureError> {
         let generation = self.inner.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let (reply, received) = mpsc::channel();
         self.inner
@@ -169,13 +170,20 @@ impl ContinuousSource for PipeWireContinuous {
                 reply,
             })
             .map_err(|_| CaptureError::Unavailable("PipeWire loop stopped".to_owned()))?;
-        received
-            .recv_timeout(CONTROL_TIMEOUT)
-            .map_err(|_| CaptureError::Unavailable("PipeWire start timed out".to_owned()))?
+        match received.recv_timeout(CONTROL_TIMEOUT) {
+            Ok(result) => result.map(|()| generation),
+            Err(_) => {
+                // The loop may still start it: stop it there, once it has.
+                let _ = self.inner.commands.send(Command::Stop { generation });
+                Err(CaptureError::Unavailable(
+                    "PipeWire start timed out".to_owned(),
+                ))
+            }
+        }
     }
 
-    fn stop(&self) {
-        let _ = self.inner.commands.send(Command::Stop { generation: None });
+    fn stop(&self, generation: u64) {
+        let _ = self.inner.commands.send(Command::Stop { generation });
     }
 }
 
@@ -199,7 +207,7 @@ impl Shared {
             sink.failed(reason);
         }
         let _ = self.commands.send(Command::Stop {
-            generation: Some(self.generation),
+            generation: self.generation,
         });
     }
 }
@@ -270,7 +278,7 @@ fn run_loop(
                     *command_running.borrow_mut() = Some(Running { shared, streams });
                 }));
             }
-            Command::Stop { generation } => stop_running(&command_running, generation),
+            Command::Stop { generation } => stop_running(&command_running, Some(generation)),
             Command::Shutdown { reply } => {
                 stop_running(&command_running, None);
                 let _ = reply.send(());
@@ -290,7 +298,7 @@ fn run_loop(
     }
 }
 
-/// Stop what runs, or only the generation named.
+/// Stop what runs (a new start, the shutdown), or only the generation named.
 fn stop_running(running: &RefCell<Option<Running>>, generation: Option<u64>) {
     let current = {
         let mut slot = running.borrow_mut();
@@ -343,6 +351,9 @@ fn connect_stream(
             *pw::keys::MEDIA_TYPE => "Video",
             *pw::keys::MEDIA_CATEGORY => "Capture",
             *pw::keys::MEDIA_ROLE => "Screen",
+            // A stream whose node went away (the share stopped) must end,
+            // not wait for another node to link to.
+            "node.dont-reconnect" => "true",
         },
     )
     .map_err(|error| CaptureError::Unavailable(error.to_string()))?;

@@ -134,7 +134,7 @@ impl Harness {
     }
 
     fn call(&mut self, method: &str, extra: Value) -> (Value, Vec<u8>) {
-        let mut params = json!({"grant_id": GRANT, "revoke_epoch": 0});
+        let mut params = json!({"grant_id": GRANT, "revoke_epoch": 0, "topology_id": "v1|test"});
         if let (Some(params), Some(extra)) = (params.as_object_mut(), extra.as_object()) {
             params.extend(extra.clone());
         }
@@ -282,7 +282,7 @@ fn another_grant_reads_nothing_but_may_close() {
             json!({"topology_id": "v1|test", "seconds": 60, "fps": 15, "max_bytes": 64 << 20}),
         ),
     ] {
-        let mut params = json!({"grant_id": GRANT, "revoke_epoch": 7});
+        let mut params = json!({"grant_id": GRANT, "revoke_epoch": 7, "topology_id": "v1|test"});
         if let (Some(params), Some(extra)) = (params.as_object_mut(), extra.as_object()) {
             params.extend(extra.clone());
         }
@@ -313,6 +313,9 @@ fn an_expired_grant_gives_nothing_away() {
         assert_eq!(code(&response), "REVOKED", "{method}: {response}");
         assert!(binary.is_empty());
     }
+    // The expiry already ended it: there is nothing left to close.
+    let (closed, _) = native.request("capture.buffer_close", json!({}));
+    assert_eq!(closed["result"]["closed"], false);
     native.shutdown();
     let _ = fs::remove_dir_all(root);
 }
@@ -327,13 +330,97 @@ fn nonsense_is_refused_before_anything_opens() {
         json!({"topology_id": "v1|test", "seconds": 60, "fps": 0, "max_bytes": 64 << 20}),
         json!({"topology_id": "v1|test", "seconds": 60, "fps": 15, "max_bytes": 10}),
         json!({"topology_id": "", "seconds": 60, "fps": 15, "max_bytes": 64 << 20}),
-        json!({"seconds": 60, "fps": 15, "max_bytes": 64 << 20}),
     ] {
         let (response, _) = native.call("capture.buffer_open", extra);
         assert_eq!(code(&response), "INVALID_PARAMS", "{response}");
     }
+    // Without a layout, neither an open nor a read is answered.
+    for (method, extra) in [
+        (
+            "capture.buffer_open",
+            json!({"seconds": 60, "fps": 15, "max_bytes": 64 << 20}),
+        ),
+        ("capture.buffer_status", json!({})),
+        ("capture.buffer_index", json!({})),
+        ("capture.buffer_frame", json!({"number": 1})),
+    ] {
+        let mut params = json!({"grant_id": GRANT, "revoke_epoch": 0});
+        if let (Some(params), Some(extra)) = (params.as_object_mut(), extra.as_object()) {
+            params.extend(extra.clone());
+        }
+        let (response, _) = native.request(method, params);
+        assert_eq!(code(&response), "INVALID_PARAMS", "{method}: {response}");
+    }
     let (status, _) = native.call("capture.buffer_status", json!({}));
     assert_eq!(status["result"]["open"], false);
+    native.shutdown();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_layout_change_ends_the_history_and_a_stale_reader_is_refused() {
+    let root = fixture_root();
+    write_grant(&root.join("state"), 0, 60.0);
+    let mut native = Harness::start(&root);
+    assert_eq!(native.open()["result"]["outcome"], "opened");
+    native.settle(3);
+
+    let (moved, _) = native.request("test.buffer_layout", json!({"topology_id": "v1|moved"}));
+    assert_eq!(moved["result"]["topology_id"], "v1|moved");
+
+    // A reader that still knows the old layout gets nothing.
+    for (method, extra) in [
+        ("capture.buffer_index", json!({})),
+        ("capture.buffer_frame", json!({"number": 2})),
+        ("capture.buffer_status", json!({})),
+    ] {
+        let (response, binary) = native.call(method, extra);
+        assert_eq!(code(&response), "DISPLAY_CHANGED", "{method}: {response}");
+        assert!(binary.is_empty());
+    }
+    // The history itself ended: its boxes would be at the old places.
+    let (status, _) = native.call("capture.buffer_status", json!({"topology_id": "v1|moved"}));
+    assert_eq!(status["result"]["open"], false, "{status}");
+    assert_eq!(status["result"]["end"]["code"], "DISPLAY_CHANGED");
+    assert_eq!(status["result"]["bytes"], 0);
+    let (index, _) = native.call("capture.buffer_index", json!({"topology_id": "v1|moved"}));
+    assert_eq!(code(&index), "BUFFER_NOT_OPEN");
+
+    // Opening under the old layout is refused, under the new one it works.
+    assert_eq!(code(&native.open()), "DISPLAY_CHANGED");
+    let (opened, _) = native.call(
+        "capture.buffer_open",
+        json!({"topology_id": "v1|moved", "seconds": 60, "fps": 15, "max_bytes": 64 << 20}),
+    );
+    assert_eq!(opened["result"]["outcome"], "opened", "{opened}");
+    native.shutdown();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_long_index_comes_in_parts() {
+    let root = fixture_root();
+    write_grant(&root.join("state"), 0, 60.0);
+    let mut native = Harness::start(&root);
+    assert_eq!(native.open()["result"]["outcome"], "opened");
+    native.settle(3);
+
+    let (first, lines) = native.call("capture.buffer_index", json!({"limit": 2}));
+    assert_eq!(first["result"]["frames"], 2, "{first}");
+    assert_eq!(first["result"]["truncated"], true);
+    assert_eq!(first["result"]["next_after"], 2);
+    assert_eq!(first["result"]["last"], 3);
+    assert_eq!(String::from_utf8(lines).expect("utf-8").lines().count(), 2);
+
+    let (rest, lines) = native.call("capture.buffer_index", json!({"after": 2, "limit": 2}));
+    assert_eq!(rest["result"]["frames"], 1);
+    assert_eq!(rest["result"]["truncated"], false);
+    assert_eq!(rest["result"]["next_after"], 3);
+    let line: Value = serde_json::from_slice(lines.trim_ascii()).expect("one line");
+    assert_eq!(line["n"], 3);
+
+    let (refused, _) = native.call("capture.buffer_index", json!({"limit": 0}));
+    assert_eq!(code(&refused), "INVALID_PARAMS");
     native.shutdown();
     let _ = fs::remove_dir_all(root);
 }

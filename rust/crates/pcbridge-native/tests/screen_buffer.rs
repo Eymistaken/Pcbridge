@@ -104,8 +104,11 @@ type Hook = Box<dyn Fn() + Send + Sync>;
 #[derive(Default)]
 struct SourceState {
     sink: Option<Box<dyn FrameSink>>,
+    /// The generation of the last start.
+    generation: u64,
     starts: Vec<(Vec<u32>, u32)>,
-    stops: usize,
+    /// The generations asked to stop, in order.
+    stops: Vec<u64>,
     refuse: bool,
 }
 
@@ -121,8 +124,8 @@ impl FakeSource {
         self.state.lock().expect("source").starts.clone()
     }
 
-    fn stops(&self) -> usize {
-        self.state.lock().expect("source").stops
+    fn stops(&self) -> Vec<u64> {
+        self.state.lock().expect("source").stops.clone()
     }
 
     fn delivering(&self) -> bool {
@@ -159,25 +162,30 @@ impl ContinuousSource for FakeSource {
         nodes: &[u32],
         max_fps: u32,
         sink: Box<dyn FrameSink>,
-    ) -> Result<(), CaptureError> {
-        {
+    ) -> Result<u64, CaptureError> {
+        let generation = {
             let mut state = self.state.lock().expect("source");
             state.starts.push((nodes.to_vec(), max_fps));
             if state.refuse {
                 return Err(CaptureError::Stream("scripted refusal".to_owned()));
             }
+            state.generation += 1;
             state.sink = Some(sink);
-        }
+            state.generation
+        };
         if let Some(hook) = self.on_start.get() {
             hook();
         }
-        Ok(())
+        Ok(generation)
     }
 
-    fn stop(&self) {
+    /// Like the PipeWire source: only the start named stops.
+    fn stop(&self, generation: u64) {
         let mut state = self.state.lock().expect("source");
-        state.stops += 1;
-        state.sink = None;
+        state.stops.push(generation);
+        if state.generation == generation {
+            state.sink = None;
+        }
     }
 }
 
@@ -376,13 +384,66 @@ fn the_same_request_reuses_and_another_one_rebuilds() {
         OpenOutcome::Recreated
     );
     assert_eq!(source.starts().len(), 2);
-    assert!(source.stops() >= 1);
+    assert_eq!(source.stops(), vec![1], "the first start, and only it");
     let ops = bus.ops();
     assert_eq!(&ops[operations..operations + 2], ["stop", "create"]);
     // The history starts over.
     assert_eq!(entries(&buffer), 0);
     source.deliver(1, 2);
     assert!(wait_for(|| entries(&buffer) == 1));
+}
+
+#[test]
+fn a_late_stop_for_an_earlier_start_leaves_the_new_one_running() {
+    // What a watchdog's stop for a history that has since been rebuilt
+    // looks like to the source: it names the old start.
+    let (buffer, _bus, source) = buffer();
+    buffer.open(&request(15), &StepGuard::open()).expect("open");
+    buffer
+        .open(&request(10), &StepGuard::open())
+        .expect("rebuild");
+    source.stop(1);
+    assert!(source.delivering(), "the new streams were stopped");
+    source.deliver(0, 7);
+    assert!(wait_for(|| entries(&buffer) == 1));
+
+    assert!(buffer.close());
+    assert_eq!(source.stops(), vec![1, 1, 2]);
+    assert!(!source.delivering());
+}
+
+#[test]
+fn a_failed_rebuild_reports_why_it_failed() {
+    let (buffer, _bus, source) = buffer();
+    buffer.open(&request(15), &StepGuard::open()).expect("open");
+    source.state.lock().expect("source").refuse = true;
+    assert!(buffer.open(&request(10), &StepGuard::open()).is_err());
+    let status = buffer.status().expect("status");
+    assert_eq!(
+        status.end,
+        Some(EndReason::Stream(
+            "the stream failed: scripted refusal".to_owned()
+        ))
+    );
+    assert_eq!(status.request.fps, 10, "the request that failed");
+
+    source.state.lock().expect("source").refuse = false;
+    buffer
+        .open(&request(10), &StepGuard::open())
+        .expect("again");
+    assert!(buffer.status().expect("status").end.is_none());
+}
+
+#[test]
+fn a_layout_change_closes_it_with_its_own_reason() {
+    let (buffer, bus, source) = buffer();
+    buffer.open(&request(15), &StepGuard::open()).expect("open");
+    source.deliver(0, 1);
+    assert!(wait_for(|| entries(&buffer) == 1));
+
+    assert!(buffer.close_because(EndReason::Layout));
+    assert_released(&buffer, &bus, &source, &EndReason::Layout);
+    assert_eq!(EndReason::Layout.code(), "DISPLAY_CHANGED");
 }
 
 #[test]

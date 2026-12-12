@@ -278,25 +278,34 @@ impl History {
     }
 
     /// What is needed to rebuild the picture of frame `number`, or `None`
-    /// when it is gone. The frames are shared, not copied, so decoding does
-    /// not have to hold on to the history.
+    /// when it is gone or [`Self::entries`] does not show it: the surplus of
+    /// up to [`SEGMENT_SECONDS`] that is held but outside the time limit
+    /// stays hidden here too. The frames are shared, not copied, so decoding
+    /// does not have to hold on to the history.
     #[must_use]
-    pub fn picture(&self, number: u64) -> Option<StoredPicture> {
-        self.tracks
-            .iter()
-            .flat_map(|track| &track.segments)
-            .find_map(|segment| {
+    pub fn picture(&self, number: u64, now_ns: i64) -> Option<StoredPicture> {
+        let oldest = self.window_start(now_ns);
+        self.tracks.iter().find_map(|track| {
+            let frames = || track.segments.iter().flat_map(|segment| &segment.frames);
+            // The window, or the frame that was on the screen when it began.
+            let shown_from = frames()
+                .take_while(|frame| frame.entry.at.monotonic_ns < oldest)
+                .last()
+                .map_or(oldest, |frame| frame.entry.at.monotonic_ns);
+            track.segments.iter().find_map(|segment| {
                 let last = segment
                     .frames
                     .iter()
                     .position(|frame| frame.entry.number == number)?;
-                Some(StoredPicture {
-                    entry: segment.frames[last].entry.clone(),
+                let entry = &segment.frames[last].entry;
+                (entry.at.monotonic_ns >= shown_from).then(|| StoredPicture {
+                    entry: entry.clone(),
                     blocks: segment.frames[..=last]
                         .iter()
                         .map(|frame| Arc::clone(&frame.block))
                         .collect(),
                 })
             })
+        })
     }
 }

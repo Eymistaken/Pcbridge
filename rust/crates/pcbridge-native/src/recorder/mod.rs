@@ -77,16 +77,18 @@ pub trait FrameSink: Send {
 pub trait ContinuousSource: Send + Sync {
     /// Deliver every frame of every node to `sink`, at most `max_fps` a
     /// second each; 0 for every frame the compositor paints. Stream numbers
-    /// are the positions in `nodes`.
+    /// are the positions in `nodes`. Returns the start's generation, never
+    /// 0, which `stop` names.
     fn start(
         &self,
         nodes: &[u32],
         max_fps: u32,
         sink: Box<dyn FrameSink>,
-    ) -> Result<(), CaptureError>;
+    ) -> Result<u64, CaptureError>;
 
-    /// Stop delivering. Returns without waiting: a fail-closed path calls it.
-    fn stop(&self);
+    /// Stop delivering for the start `generation`, and nothing started
+    /// after it. Returns without waiting: a fail-closed path calls it.
+    fn stop(&self, generation: u64);
 }
 
 /// Why a recording is over.
@@ -97,6 +99,9 @@ pub enum EndReason {
     /// The capture broke: the share was stopped from outside, the compositor
     /// left, or a frame could not be stored.
     Stream(String),
+    /// The monitors moved, were added or removed, or changed their scale:
+    /// the boxes of the index would no longer be on the global canvas.
+    Layout,
     Requested,
 }
 
@@ -106,6 +111,7 @@ impl EndReason {
         match self {
             Self::Grant(failure) => failure.code(),
             Self::Stream(_) => "STREAM_ENDED",
+            Self::Layout => "DISPLAY_CHANGED",
             Self::Requested => "REQUESTED",
         }
     }
@@ -155,6 +161,7 @@ struct Shared {
     waiting: AtomicUsize,
     delivered: AtomicU64,
     lost: AtomicU64,
+    unkept: AtomicU64,
 }
 
 /// `history` is `None` exactly when `end` is set.
@@ -206,6 +213,10 @@ pub struct RecorderCounts {
     pub delivered: u64,
     /// Frames skipped because the worker was behind or the buffer was bad.
     pub lost: u64,
+    /// Frames compressed but not kept: a full picture larger than the byte
+    /// limit, and the frames that would have built on it. While it grows,
+    /// the history holds less than its time limit, or nothing.
+    pub unkept: u64,
 }
 
 impl Recorder {
@@ -219,6 +230,7 @@ impl Recorder {
     ) -> Result<(Self, Box<dyn FrameSink>), CaptureError> {
         let encoder = Encoder::new(glow_depths)
             .map_err(|error| CaptureError::Unavailable(error.to_string()))?;
+        let tracks = glow_depths.len();
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 history: Some(History::new(limits, glow_depths.len())),
@@ -228,12 +240,13 @@ impl Recorder {
             waiting: AtomicUsize::new(0),
             delivered: AtomicU64::new(0),
             lost: AtomicU64::new(0),
+            unkept: AtomicU64::new(0),
         });
         let (jobs, received) = mpsc::sync_channel(QUEUE);
         let worker = Arc::clone(&shared);
         thread::Builder::new()
             .name(format!("pcbridge-recorder-{}", std::process::id()))
-            .spawn(move || work(&worker, encoder, &received))
+            .spawn(move || work(&worker, encoder, &received, tracks))
             .map_err(|error| CaptureError::Unavailable(error.to_string()))?;
         let sink = Sink {
             shared: Arc::clone(&shared),
@@ -266,6 +279,7 @@ impl Recorder {
                 .map_or(0, History::bytes),
             delivered: self.shared.delivered.load(Ordering::Relaxed),
             lost: self.shared.lost.load(Ordering::Relaxed),
+            unkept: self.shared.unkept.load(Ordering::Relaxed),
         }
     }
 
@@ -289,7 +303,11 @@ impl Recorder {
     /// holding up the recording.
     #[must_use]
     pub fn picture(&self, number: u64) -> Option<StoredPicture> {
-        self.shared.state().history.as_ref()?.picture(number)
+        self.shared
+            .state()
+            .history
+            .as_ref()?
+            .picture(number, monotonic_ns())
     }
 }
 
@@ -357,7 +375,10 @@ impl FrameSink for Sink {
     }
 }
 
-fn work(shared: &Shared, mut encoder: Encoder, jobs: &Receiver<Job>) {
+fn work(shared: &Shared, mut encoder: Encoder, jobs: &Receiver<Job>, tracks: usize) {
+    // Frames lost before an update that turned out to change nothing on the
+    // screen (only the padding byte moved) belong to the next frame kept.
+    let mut carried = vec![0_u32; tracks];
     loop {
         let job = match jobs.recv_timeout(TRIM_INTERVAL) {
             Ok(job) => job,
@@ -370,7 +391,7 @@ fn work(shared: &Shared, mut encoder: Encoder, jobs: &Receiver<Job>) {
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let kept = keep(shared, &mut encoder, job);
+        let kept = keep(shared, &mut encoder, job, &mut carried);
         shared.waiting.fetch_sub(1, Ordering::AcqRel);
         match kept {
             Ok(true) => {}
@@ -385,19 +406,29 @@ fn work(shared: &Shared, mut encoder: Encoder, jobs: &Receiver<Job>) {
 
 /// Encode one update and put it into the history. False once the recording
 /// is over.
-fn keep(shared: &Shared, encoder: &mut Encoder, job: Job) -> Result<bool, RecordingError> {
+fn keep(
+    shared: &Shared,
+    encoder: &mut Encoder,
+    job: Job,
+    carried: &mut [u32],
+) -> Result<bool, RecordingError> {
     let key = match shared.state().history.as_ref() {
         Some(history) => history.wants_key(job.track, job.at.monotonic_ns),
         None => return Ok(false),
     };
     let encoded = encoder.encode(job.track, &job.update, key)?;
     drop(job.update);
+    let lost = job.lost.saturating_add(carried[job.track]);
     let Some(encoded) = encoded else {
+        carried[job.track] = lost;
         return Ok(true);
     };
+    carried[job.track] = 0;
     match shared.state().history.as_mut() {
         Some(history) => {
-            history.push(job.track, encoded, job.at, job.lost);
+            if history.push(job.track, encoded, job.at, lost).is_none() {
+                shared.unkept.fetch_add(1, Ordering::Relaxed);
+            }
             Ok(true)
         }
         None => Ok(false),
@@ -424,25 +455,40 @@ mod tests {
         }
     }
 
-    fn deliver(sink: &mut Box<dyn FrameSink>, value: u8) {
-        let (width, height) = (128_u32, 64_u32);
-        let data = vec![value; (width * height * 4) as usize];
+    /// 640x64 BGRx: ten 64x64 tiles side by side.
+    const WIDTH: u32 = 640;
+    const HEIGHT: u32 = 64;
+
+    fn blank() -> Vec<u8> {
+        vec![0; (WIDTH * HEIGHT * 4) as usize]
+    }
+
+    /// Every pixel of tile `tile` gets `value` in its three color bytes.
+    fn paint(data: &mut [u8], tile: u32, value: u8) {
+        for y in 0..HEIGHT {
+            for x in tile * 64..(tile + 1) * 64 {
+                let at = ((y * WIDTH + x) * 4) as usize;
+                data[at..at + 3].fill(value);
+            }
+        }
+    }
+
+    fn deliver(sink: &mut Box<dyn FrameSink>, data: &[u8]) {
         let spec = FrameSpec {
             format: pcbridge_core::frame::PixelFormat::Bgrx,
-            width,
-            height,
-            stride: width * 4,
+            width: WIDTH,
+            height: HEIGHT,
+            stride: WIDTH * 4,
             offset: 0,
-            size: width * height * 4,
+            size: WIDTH * HEIGHT * 4,
         };
-        let now = monotonic_ns();
         sink.frame(
             0,
             &FrameView {
                 spec,
-                data: &data,
+                data,
                 at: FrameTime {
-                    monotonic_ns: now,
+                    monotonic_ns: monotonic_ns(),
                     wall_ms: wall_ms(),
                 },
             },
@@ -459,42 +505,104 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_worker_that_falls_behind_loses_frames_but_not_their_change() {
-        let limits = HistoryLimits {
+    fn limits() -> HistoryLimits {
+        HistoryLimits {
             seconds: 60,
             bytes: 64 << 20,
-        };
-        let (recorder, mut sink) = Recorder::start(limits, &[0]).expect("start");
-        deliver(&mut sink, 1);
-        settle(&recorder, 1);
+        }
+    }
 
+    /// Frame 1, then, with the worker stalled, frames 2-9 (accepted, each
+    /// painting one more tile) and 12 more that are skipped. Returns the
+    /// picture of frame 9.
+    fn stall_and_skip(
+        recorder: &Recorder,
+        sink: &mut Box<dyn FrameSink>,
+        skipped: &[u8],
+    ) -> Vec<u8> {
+        let mut screen = blank();
+        deliver(sink, &screen);
+        settle(recorder, 1);
         // Holding the history stalls the worker at its next frame.
         let held = recorder.shared.state();
-        for value in 2..=21 {
-            deliver(&mut sink, value);
+        for value in 2..=9_u8 {
+            paint(&mut screen, u32::from(value) - 1, value);
+            deliver(sink, &screen);
+        }
+        let accepted = screen.clone();
+        for _ in 10..=21 {
+            deliver(sink, skipped);
         }
         drop(held);
-        settle(&recorder, 1 + QUEUE);
-        assert_eq!(recorder.counts().lost, 20 - QUEUE as u64);
+        settle(recorder, 1 + QUEUE);
+        assert_eq!(recorder.counts().lost, 12);
         assert_eq!(recorder.counts().delivered, 21);
+        accepted
+    }
 
-        deliver(&mut sink, 22);
+    #[test]
+    fn a_worker_that_falls_behind_loses_frames_but_not_their_change() {
+        let (recorder, mut sink) = Recorder::start(limits(), &[0]).expect("start");
+        // Only the skipped frames bring tile 0's change, and the next frame
+        // delivered is identical to them: if a skipped frame had been
+        // compared, that change would be lost for good.
+        let mut skipped = blank();
+        for value in 2..=9_u8 {
+            paint(&mut skipped, u32::from(value) - 1, value);
+        }
+        paint(&mut skipped, 0, 200);
+        let _ = stall_and_skip(&recorder, &mut sink, &skipped);
+
+        deliver(&mut sink, &skipped);
         settle(&recorder, 2 + QUEUE);
         let entries = recorder.entries();
         let last = entries.last().expect("the last frame");
-        assert_eq!(last.lost, 20 - QUEUE as u32);
+        assert_eq!(last.lost, 12);
+        assert_eq!(last.change.pixels, 64 * 64, "tile 0 alone changed");
         let picture = recorder
             .picture(last.number)
             .expect("kept")
             .decode()
             .expect("decodes");
-        assert!(
-            picture
-                .pixels
-                .chunks_exact(4)
-                .all(|pixel| pixel == [22, 22, 22, 0xFF])
-        );
+        assert_eq!(&picture.pixels[..4], &[200, 200, 200, 0xFF]);
+    }
+
+    #[test]
+    fn frames_lost_before_an_update_of_nothing_are_counted_on_the_next_frame() {
+        let (recorder, mut sink) = Recorder::start(limits(), &[0]).expect("start");
+        let mut screen = stall_and_skip(&recorder, &mut sink, &blank());
+        // Only the fourth byte moves: compared and sent, but nothing on the
+        // screen changed, so nothing is kept.
+        for pixel in screen.chunks_exact_mut(4) {
+            pixel[3] = 0x55;
+        }
+        deliver(&mut sink, &screen);
+        settle(&recorder, 1 + QUEUE);
+        assert_eq!(recorder.entries().len(), 1 + QUEUE);
+
+        paint(&mut screen, 9, 77);
+        deliver(&mut sink, &screen);
+        settle(&recorder, 2 + QUEUE);
+        assert_eq!(recorder.entries().last().expect("kept").lost, 12);
+    }
+
+    #[test]
+    fn a_picture_larger_than_the_byte_limit_is_counted() {
+        let tiny = HistoryLimits {
+            seconds: 60,
+            bytes: 64,
+        };
+        let (recorder, mut sink) = Recorder::start(tiny, &[0]).expect("start");
+        let mut screen = blank();
+        paint(&mut screen, 3, 9);
+        deliver(&mut sink, &screen);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while recorder.counts().unkept == 0 {
+            assert!(std::time::Instant::now() < deadline, "nothing counted");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(recorder.entries().is_empty());
+        assert!(recorder.end_reason().is_none());
     }
 
     #[test]
@@ -504,13 +612,15 @@ mod tests {
             bytes: 64 << 20,
         };
         let (recorder, mut sink) = Recorder::start(limits, &[0]).expect("start");
-        deliver(&mut sink, 1);
+        deliver(&mut sink, &blank());
         settle(&recorder, 1);
         assert!(recorder.counts().bytes > 0);
 
         recorder.end(EndReason::Grant(LifecycleFailure::Revoked));
         recorder.end(EndReason::Requested);
-        deliver(&mut sink, 2);
+        let mut screen = blank();
+        paint(&mut screen, 1, 2);
+        deliver(&mut sink, &screen);
         assert_eq!(
             recorder.end_reason(),
             Some(EndReason::Grant(LifecycleFailure::Revoked))
