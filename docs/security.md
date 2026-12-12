@@ -158,9 +158,17 @@ commands does:
   closes; sharing lives in a helper process, so it ends if pcbridge dies.
 - **On GNOME the grant keeps a screen history.** While the grant is open the
   native helper keeps the last `screen_buffer_seconds` (60 s) of every
-  monitor, everything a screenshot would show, in its own memory: never on
-  disk, never in a log, capped at `screen_buffer_max_mb` (256 MB). It holds
-  up to 10 s more than that and drops it as it goes. A revoke, an expiry or
+  monitor, everything a screenshot would show, in its own memory. pcbridge
+  writes it to no file and no log. The compressed frames are capped at
+  `screen_buffer_max_mb` (256 MB); capturing and comparing take more memory
+  on top (`config.example.toml` gives the figures). It holds up to 10 s more
+  than that and drops it as it goes, and no request reads past the window.
+  **A crash dump can hold it:** where the system keeps crash dumps
+  (systemd-coredump, apport), a crash of the helper during a grant can write
+  what it held to disk. The helper stays dumpable on purpose: the kill
+  switch finds a helper to stop by checking that `/proc/<pid>` belongs to
+  the user, and a process that is not dumpable has that directory owned by
+  root (KWin also identifies its screenshot client by `/proc/<pid>/exe`). A revoke, an expiry or
   a screen lock frees it at once, before its own streams and session close,
   and so does the end of the helper. It reopens on the next desktop call
   after a lock. It is a second Mutter screen share, opened with the grant

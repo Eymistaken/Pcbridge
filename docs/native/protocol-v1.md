@@ -470,13 +470,18 @@ of its own (not the one of `capture.frame`, whose screenshots would time out
 on a node that already streams), one PipeWire stream per monitor with
 `SPA_META_Header` and 4 buffers, and the lossless changed-tile format with
 its change index ([capture.md](capture.md#the-screen-history)). GNOME only
-for now: on other desktops `capture.buffer_open` answers `UNSUPPORTED`.
+for now: only there does the handshake name `capture.buffer`, and on other
+desktops `capture.buffer_open` answers `UNSUPPORTED`.
 
-Every method but `capture.buffer_close` takes `grant_id` and `revoke_epoch`
-and checks them, and the screen lock, the way `capture.frame` does: a wrong
-grant is `REVOKED`, a locked screen `SCREEN_LOCKED`. The reading methods
-check again before they answer, so a revoke while a frame is decoded returns
-no pixels.
+Every method but `capture.buffer_close` takes `grant_id`, `revoke_epoch`
+and `topology_id`, the layout the caller converts coordinates with, and
+checks them, and the screen lock, the way `capture.frame` does: a wrong
+grant is `REVOKED`, a locked screen `SCREEN_LOCKED`, a layout that is not
+the live one `DISPLAY_CHANGED`. The reading methods check the grant again
+before they answer, so a revoke while a frame is decoded returns no pixels.
+A history whose layout is no longer the live one ends at the next read
+(`end.code` `DISPLAY_CHANGED`): its boxes would be at the old places on the
+canvas. The host opens a new one for the new layout.
 
 - **`capture.buffer_open`**: also `topology_id` (the current layout, or
   `DISPLAY_CHANGED`), `include_pointer` (default `true`), `seconds`
@@ -492,11 +497,18 @@ no pixels.
   `message`), the settings above, `started_wall_ms`, `bytes`, `delivered`
   (frames Mutter sent, identical ones included), `lost` (frames skipped
   because compression fell behind; their change is in the next frame),
-  `frames`, `first` and `last` (frame numbers), `oldest_ms`, `newest_ms` and
-  `monitors`.
-- **`capture.buffer_index`**: also `after` (default 0). The frames numbered
-  above it, as JSON lines in the **payload** (a busy minute does not fit a
-  64 KiB header); the header has `frames`, `after`, `last`,
+  `unkept` (frames compressed but not kept: a full picture larger than
+  `max_bytes`, and what would have built on it; while it grows the history
+  holds less than `seconds`, or nothing), `frames`, `first` and `last` (the
+  lowest and highest frame number shown), `oldest_ms`, `newest_ms` and
+  `monitors`. After an open that failed, `open` is `false` and `end` says
+  why it failed.
+- **`capture.buffer_index`**: also `after` (default 0) and `limit` (lines,
+  1-50000, default 5000). The frames numbered above `after`, in number
+  order, as JSON lines in the **payload** (a busy minute does not fit a
+  64 KiB header), at most `limit` lines and 16 MiB. The header has
+  `frames`, `after`, `truncated` (more follow: ask again with `after` =
+  `next_after`), `next_after`, `last` (the highest number shown),
   `started_wall_ms`, `monitors` and `mime_type: "application/x-ndjson"`.
   One line per frame:
 
@@ -516,8 +528,8 @@ no pixels.
   `boxes`); `key` a full picture.
 - **`capture.buffer_frame`**: also `number`. That frame as a PNG in the
   payload, with `number`, `ms`, `wall_ms`, `monitor`, `desktop_rect`,
-  `pixel_size`, `key` and `mime_type`. A number the history no longer holds
-  is `FRAME_GONE`. These pictures show the past: the host never turns them
+  `pixel_size`, `key` and `mime_type`. A number the index does not show is
+  `FRAME_GONE`, also when it is still held in the surplus past `seconds`. These pictures show the past: the host never turns them
   into click targets.
 - **`capture.buffer_close`**: no parameters, no grant: letting go is always
   allowed. `{"closed": true}` when a history was running.
@@ -525,7 +537,8 @@ no pixels.
 A history that is not running answers `capture.buffer_index` and
 `capture.buffer_frame` with `BUFFER_NOT_OPEN`. It stops, and frees what it
 held at once, on a revoke, an expiry, a screen lock, a stream that breaks,
-`capture.buffer_close`, `shutdown` and the end of the process. It never
+a layout change, `capture.buffer_close`, `shutdown` and the end of the
+process. It never
 reopens by itself: the host asks again with `capture.buffer_open`.
 
 ## Matching and the error envelope
@@ -567,9 +580,11 @@ reads only the `PCBRIDGE_TEST_A11Y_DESKTOP` desktop of the
 another fixture desktop, to imitate a tree changing between dump and action,
 without clearing the dump records, and `test.accessibility_performed` returns
 the actions (`[path, action]`) and texts that took effect. The screen
-history (`capture.buffer_*`) covers one made-up 128x64 monitor, `TEST-1`:
-each open delivers three frames, each different from the last, and nothing
-is shared or captured. This mode exists only for byte-level contract tests.
+history (`capture.buffer_*`) covers one made-up 128x64 monitor, `TEST-1`,
+under the layout `v1|test`: each open delivers three frames, each different
+from the last, and nothing is shared or captured. `test.buffer_layout`
+(`{"topology_id": ...}`) changes the layout test mode reports as live, to
+imitate a monitor that moves. This mode exists only for byte-level contract tests.
 
 ## The Python supervisor
 

@@ -9,7 +9,10 @@
   second, with an index of what changed in each frame and where: the first
   stage of screen recording. It opens with `desktop_unlock` under a Mutter
   screen share of its own, and a revoke, an expiry or a screen lock frees it
-  at once; it never touches the disk. Storage is pcbridge's own lossless
+  at once; pcbridge writes it to no file (a crash dump of the helper could
+  hold it, where the system keeps them). A monitor that moves or rescales
+  ends it rather than leave its change boxes at the old places, and asking
+  for it never holds up a tool. Storage is pcbridge's own lossless
   format (the 64x64 tiles that changed, compressed with zstd), so a frame
   comes back exactly as it was on the screen, and the grant's breathing
   frame is not counted as a change. Settings: `[desktop]
@@ -22,7 +25,8 @@
 - **GNOME's "Desktop control granted" notification closes with the grant.**
   It is critical, so GNOME kept it on screen after the grant had ended, and
   in captures. pcbridge now keeps its id and closes it at `desktop_lock`, at
-  the expiry and at `pcbridge lock`, and a second `desktop_unlock` replaces
+  the expiry (also when the screen share failed to open) and at
+  `pcbridge lock`, and a second `desktop_unlock` replaces
   the first one instead of stacking another.
 
 ### Removed

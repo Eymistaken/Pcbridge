@@ -154,10 +154,14 @@ round trip. No Session object was left under `org.gnome.Mutter.ScreenCast`.
 owns; whatever happens before returning the buffer, the compositor waits for.
 Encoding 1920x1080 as PNG takes tens of milliseconds of CPU. So the split is
 structural: `FrameSource` returns an owned `RgbaFrame` (already converted,
-buffer already returned), and the stream is disconnected **inside the
-process callback** before the frame goes to the worker. The first version
-asked for the disconnect through the control channel; continuous callbacks
-kept the command waiting for 2001 ms. Released in the callback: under 1 ms.
+buffer already returned) from the process callback, and the worker detaches
+the stream as soon as it has the frame, from the loop and **never inside
+the callback**. An early version disconnected in the callback, because a
+disconnect asked for through the control channel waited 2001 ms behind
+continuous callbacks; that crashed libpipewire 1.6.9 right after the
+callback returned (SIGSEGV, measured in the Arch VM with GNOME 50.5). The
+screen history follows the same rule: a broken stream asks the loop to stop
+it.
 
 **Three traps that give a silently wrong answer:**
 
@@ -396,8 +400,17 @@ FrameSink::frame  ─job─►  encode, zstd 1  ─►  History  ◄─  index, 
   skipped (`lost`).
 - **Limits**: a time and a byte limit. A full picture starts a segment
   every 10 s (or at an eighth of the byte limit), and segments leave whole,
-  so up to 10 s more than the time limit is held; the index does not show
-  it.
+  so up to 10 s more than the time limit is held; neither the index nor
+  `capture.buffer_frame` shows it. A full picture larger than the byte
+  limit is not kept (`unkept` in the status). The byte limit counts the
+  compressed frames only: the comparer's copy of each monitor (4 bytes a
+  pixel), the encoder's picture (3), the PipeWire buffers and the queued
+  updates come on top.
+- **Every read names the layout.** The boxes are stored in frame pixels and
+  converted to the global canvas with the monitors the history opened with.
+  A read under another layout is refused, and a history whose layout is no
+  longer the live one ends (`DISPLAY_CHANGED`) instead of answering with
+  boxes at the old places.
 - **The grant's glow is not a change**: steps of up to 2 levels inside its
   strips (the depth the extension draws, in frame pixels) are left out of
   the index there and only there. The frame keeps every pixel.
@@ -409,7 +422,8 @@ like the session of `capture.frame`:
 |---|---|
 | Revoke, expiry, screen lock, unknown lock state | the history is freed first, then the streams and the session go |
 | The share stopped from outside, a broken stream | the stream tells the recorder, which frees the history; the loop disconnects the stream afterwards |
-| A new layout, pointer mode or setting | `capture.buffer_open` rebuilds it; the history starts over |
+| A new layout | the next read ends it (`DISPLAY_CHANGED`); `capture.buffer_open` opens a new one |
+| A new pointer mode or setting | `capture.buffer_open` rebuilds it; the history starts over |
 | `capture.buffer_close`, `shutdown`, host EOF, process death | the same as a revoke, or `Drop` |
 
 Freeing the history never waits for the worker: a frame that is being
@@ -417,7 +431,9 @@ compressed at that moment finds no history to go into. **A stream is never
 disconnected inside its own callback** (that crashed libpipewire 1.6.9 for
 the on-demand source): a stream that fails only tells the recorder and posts
 a stop for its own start to the loop, which disconnects it after the
-callback has returned. Like the session of `capture.frame`, the history
+callback has returned. Every stop names the start it ends, so a stop that
+arrives after a rebuild leaves the new streams running, and the streams do
+not reconnect to another node (`node.dont-reconnect`). Like the session of `capture.frame`, the history
 does not reopen by itself after a lock: the host asks again.
 
 ## Deliberately not done

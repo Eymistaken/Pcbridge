@@ -164,8 +164,9 @@ On GNOME the helper also keeps the screen history while the grant is open
 Mutter session with one PipeWire stream per monitor on a thread of its own,
 a worker thread that compresses the changed tiles, and the last 60 seconds
 in memory with an index of what changed. The daemon asks for it at
-`desktop_unlock` and on admitted desktop calls; the helper drops it at once
-on a revoke, an expiry or a screen lock
+`desktop_unlock` and on admitted desktop calls, on a thread of its own so
+that no tool waits for it; the helper drops it at once on a revoke, an
+expiry, a screen lock or a layout change
 ([native/capture.md](native/capture.md#the-screen-history)).
 
 ## Where things live

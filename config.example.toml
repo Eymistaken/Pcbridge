@@ -379,14 +379,20 @@ include_pointer = true
 
 # The screen history: while the grant is open, the native helper keeps the
 # last seconds of every monitor in memory, with an index of what changed in
-# each frame. It is never written to disk, and a revoke, an expiry or a screen
-# lock drops it at once. 0 seconds = off (5-300). GNOME only so far; on other
-# desktops it stays off.
+# each frame. pcbridge never writes it to disk (a crash dump of the helper
+# can hold it, where the system keeps crash dumps), and a revoke, an expiry
+# or a screen lock drops it at once. 0 seconds = off (5-300). GNOME only so
+# far; on other desktops it stays off.
 screen_buffer_seconds = 60
 # Frames a second it keeps (1-30).
 screen_buffer_fps = 15
-# Its memory ceiling in MB (16-2048). 60 s of ordinary work take about 40 MB;
-# only full-screen video reaches the ceiling, and then less time is kept.
+# The most the kept frames may take, compressed, in MB (16-2048). 60 s of
+# ordinary work take 25-40 MB; only full-screen video reaches the limit, and
+# then less time is kept. It is not the helper's whole memory: comparing and
+# encoding need about 7 bytes a pixel more (some 30 MB for two 1080p
+# monitors), plus the PipeWire buffers and up to 8 frames waiting to be
+# compressed. 150 MB resident was measured for two 1080p monitors with an
+# 8 MB history.
 screen_buffer_max_mb = 256
 
 # `find_text` / `wait_for_text` read on-screen text with tesseract. Languages
