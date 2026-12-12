@@ -474,8 +474,12 @@ class NativeInputOnTheDesktop(unittest.TestCase):
         # bound to it, which has to open its keyboard (1.2 s) inside 4 s.
         lifetime = 4.0
         moment = time.time()
-        gate._lease.grant(until=moment + lifetime, reason="live expiry", granted=moment,
-                          granted_by="desktop_unlock")
+        grant = gate._lease.grant(until=moment + lifetime, reason="live expiry", granted=moment,
+                                  granted_by="desktop_unlock")
+        # As `SafetyGate._grant` does. Requests carry the grant their call was
+        # admitted under, so without this they would name the old one and the
+        # helper would refuse them.
+        gate._call_token.set(grant.token(moment))
         expires = time.monotonic() + (moment + lifetime - time.time())
         self.require_focus()
         mark = self.window.mark()
