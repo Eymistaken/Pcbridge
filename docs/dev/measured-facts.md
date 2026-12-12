@@ -1025,25 +1025,30 @@ a 60 Hz monitor, DMA-BUF buffers, and any other desktop (V5).
 ### The screen history against the real desktop (V1)
 
 The helper's own history (`capture_buffer_live.rs`, `PCBRIDGE_TEST_CAPTURE=1`),
-run twice on 2026-12-12, each time with the maintainer's yes: the same
-machine, two 1920x1080 monitors at 165 Hz. The first run was a **debug**
-build with no grant; the second a release build under a real 2-minute
-grant, so with the extension's breathing glow (92 px strips), and with
-`PCBRIDGE_TEST_GLOW=1`.
+run on 2026-12-12, each time with the maintainer's yes: the same machine,
+two 1920x1080 monitors at 165 Hz. The first run was a **debug** build with
+no grant; the second a release build under a real 2-minute grant, so with
+the extension's breathing glow (92 px strips), and with
+`PCBRIDGE_TEST_GLOW=1`. Both were repeated on the reviewed code (4b5fbfa:
+reads checked against the layout, streams that do not reconnect), the
+debug run again without a grant and the release run under a grant.
 
 - **What it stores is what was on the screen.** The newest stored frame of
   DP-4, decoded, matched an on-demand `capture.frame` of DP-4 taken right
   after it in **100.00 %** of the pixels (1920x1080). The format is lossless
-  end to end, not only on the clips of V0. Under the grant it was 99.21 %,
-  most likely because the two frames are moments apart while the glow
-  breathes (not looked into further).
+  end to end, not only on the clips of V0. Under the grant it was 99.21 %
+  and 98.65 %, most likely because the two frames are moments apart while
+  the glow breathes (not looked into further); without a grant, 100.00 %
+  again on the reviewed code.
 - **A share stopped from outside ends the history.** With the Mutter
   session stopped under a running stream, the stream went to its error state
   ("no more input formats") after **145 ms** (144 ms the second time), and
   the history ended as `STREAM_ENDED`. No paused state has to be watched
-  for.
-- **A revoke frees the history in 2.8 ms** (2.7 ms the second time), and
-  the streams and the session go after that.
+  for. With `node.dont-reconnect` on the streams (the only change to them
+  between the runs), the stream fails at once instead, with "target not
+  found": **4.3 ms and 4.0 ms**.
+- **A revoke frees the history in 2.8 ms** (2.7, 3.9 and 2.9 ms in the
+  later runs), and the streams and the session go after that.
 - **Rates, first run.** Asked for 16 fps, the busy monitor (DP-4) gave 73 frames in
   5 s; the still one (DP-3) gave 1. Opening the second session and its two
   streams took 5.4 ms.
@@ -1056,19 +1061,25 @@ grant, so with the extension's breathing glow (92 px strips), and with
   131): real activity, most likely the agent session's own interface on
   that monitor. That run counted every change and so failed its
   own check; the test now counts only changes that lie wholly in the strips.
-  Whether any of DP-4's 77 did was not looked at.
+  Whether any of DP-4's 77 did was not looked at. The corrected test
+  passed on the reviewed code: DP-4 0 changed frames of 229, DP-3 2 of 232,
+  both a 16x13 box at the top right of the primary monitor with a step of
+  96, inside the strip by position only: most likely the top bar's status
+  area, not the glow (whose steps of up to 2 are left out).
 - **The glow sets the rate while the grant is open.** Asked for 16 fps,
   the glow alone gave 11.7 and 12.1 frames a second (V0's busy monitor gave
   15.0), on both monitors all the time.
 - **Cost, release build, both monitors changing every frame through the
   glow**: 13.0 % of one core for capture, comparison and compression, no
   frame lost (599 delivered in 20 s), 8.0 MB kept in 20 s (about 24 MB a
-  minute, so a 60 s history with its 10 s surplus takes about 28 MB). RSS was
+  minute, so a 60 s history with its 10 s surplus takes about 28 MB). The
+  run on the reviewed code: 12.6 %, none lost of 599, 10.8 MB in 20 s
+  (about 32 MB a minute), RSS 153 MB; opening took 3.1 ms. RSS was
   150 MB, the 4 mapped buffers of each stream and the run before it in the
   same process included; the helper's own share was not separated.
-- The debug run used 14.4 % of a core and skipped 2 of 76 frames to a slow
-  worker (their changes were kept, see `lost`): a debug build says nothing
-  about the cost.
+- The debug runs used 14.4 % and 35.2 % of a core and skipped 2 of 76 and
+  7 of 90 frames to a slow worker (their changes were kept, see `lost`): a
+  debug build says nothing about the cost.
 
 ## Accessibility (AT-SPI)
 

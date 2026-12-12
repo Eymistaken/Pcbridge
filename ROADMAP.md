@@ -365,12 +365,12 @@ at the machine* checks, batched for a session at the machine.
   - V1, continuous capture and the rolling buffer in the native helper
     (GNOME): the code, the `capture.buffer_*` methods, the settings, the
     opening with the grant and the GNOME notification fix are committed,
-    with every suite green, and both live runs done with the maintainer's
-    yes (measured facts, *The screen history against the real desktop*):
-    a stored frame equals an on-demand capture, a share stopped from
-    outside ends the history, the glow is not a change, and two monitors
-    under the grant cost 13 % of a core. The managing session reviews it
-    next.
+    with every suite green, reviewed twice by the managing session, and
+    its live runs done with the maintainer's yes, the last ones on the
+    reviewed code (measured facts, *The screen history against the real
+    desktop*): a stored frame equals an on-demand capture, a share stopped
+    from outside ends the history in 4 ms, the glow is not a change, and
+    two monitors under the grant cost 13 % of a core.
   - Open after that: V2, `screen_record`; V3, `screen_frames`; V4, the MP4
     export and video for clients; V5, KDE, Hyprland and X11.
   - Open in V1's history: a layout that changes and changes back between
