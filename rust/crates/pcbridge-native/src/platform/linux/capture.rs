@@ -20,8 +20,8 @@
 //!
 //! ## Why freshness is measured on our clock
 //!
-//! A frame carries an explicit identity and the source of that identity. Mutter
-//! supplies no `SPA_META_Header` on the measured machine, so that path uses a
+//! A frame carries an explicit identity and the source of that identity. The
+//! PipeWire source does not request `SPA_META_Header`, so that path uses a
 //! source-local sequence and monotonic clock; producers that do supply the
 //! header retain its sequence and PTS unchanged. Neither clock decides whether
 //! the frame answers *this* request. Instead the source stamps each frame with

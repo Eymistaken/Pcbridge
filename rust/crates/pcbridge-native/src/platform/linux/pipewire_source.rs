@@ -554,10 +554,11 @@ fn copy_frame(
 
 /// Select the strongest identity actually supplied by the stream.
 ///
-/// Mutter omits `SPA_META_Header` on the measured GNOME 46 system. The
-/// fallback is not presented as producer metadata: callers receive its
-/// explicit provenance alongside the source-local sequence and documented
-/// source-monotonic timestamp.
+/// This source does not request `SPA_META_Header`, so Mutter sends none. (It
+/// would: measured on GNOME 46, with a PTS but a sequence that is always 0,
+/// so the header alone is no identity.) The fallback is not presented as
+/// producer metadata: callers receive its explicit provenance alongside the
+/// source-local sequence and documented source-monotonic timestamp.
 #[must_use]
 pub const fn resolve_frame_identity(
     producer: Option<FrameId>,

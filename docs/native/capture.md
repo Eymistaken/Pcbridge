@@ -174,11 +174,16 @@ kept the command waiting for 2001 ms. Released in the callback: under 1 ms.
 are reported, but they do not answer "is this frame newer than my request":
 comparing the producer's PTS with our clock would be an unmeasured
 assumption. Each frame is stamped with a local monotonic `Instant` on arrival;
-older ones are dropped and counted (`stale_frames`). Mutter on GNOME 46
-provides no `SPA_META_Header` and `pw_stream_get_time_n().now` is 0 on this
+older ones are dropped and counted (`stale_frames`). The frames of this path
+carry no `SPA_META_Header`, and `pw_stream_get_time_n().now` is 0 on this
 node, so the identity is a local counter and nanoseconds since the source
 started (`source_monotonic_clock`); with the metadata it would be carried as
-is (`spa_meta_header`).
+is (`spa_meta_header`). Corrected on 2026-12-12: the header is missing
+because this path does not ask for it, not because Mutter has none. Asked
+for it in `SPA_PARAM_Meta`, Mutter on GNOME 46 sends a PTS with every frame,
+but a sequence number that is always 0, so the header alone must not become
+the identity
+([measured facts](../dev/measured-facts.md#continuous-capture-and-the-recording-format-2026-12-12)).
 
 | Limit | Value |
 |---|---|

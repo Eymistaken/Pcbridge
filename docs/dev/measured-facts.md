@@ -854,6 +854,174 @@ for optional physical-hardware and engineering follow-ups.
 - **Claude Code really reads images in tool results** (a hidden value in a
   known PNG came back exactly).
 
+## Continuous capture and the recording format (2026-12-12)
+
+Stage V0 of [the screen recording plan](screen-recording-plan.md): what a
+PipeWire stream that stays open delivers and costs, and how to store it.
+Measured on the reference machine (GNOME Shell 46.0, PipeWire 1.0.5, two
+1920x1080 monitors at **165 Hz**, governor `powersave`) with a throwaway Rust
+probe that used the helper's own session code, and GTK 4 test windows that
+need no input. CPU is in percent of **one** core.
+
+### What Mutter sends
+
+- **Frames come only when something is painted.** A still desktop gave 1 or
+  2 frames in 10 s per monitor. The helper used 0.4-0.8 %, GNOME Shell
+  0.3-0.6 % (0.2 % without a stream).
+- **Not every frame is a change.** While one monitor was busy, the still one
+  also got up to 68 frames a second, all identical. Only a comparison of the
+  pixels tells them apart.
+- **Mutter does give a timestamp and the damage, if asked.** The helper
+  never asked for `SPA_META_Header` (metadata is negotiated: the consumer
+  has to name it in `SPA_PARAM_Meta`), and its absence was recorded as
+  "Mutter provides none". Asked, every frame had one. `seq` is always 0, so
+  it is no identity.
+- **The damage is useless on GNOME 46**: one rectangle, the whole monitor,
+  on all 1012 frames of a small moving box and on every typed character.
+- **Comparing 64x64 tiles with the previous frame costs 0.8-1.3 ms** at full
+  resolution, straight from the shared buffer, so no downscaled copy is
+  needed and a change of one pixel is never missed.
+- **A cap (`maxFramerate`) is honored, but the rate is lower than asked**:
+  the next frame comes about 5 ms after the interval ends.
+
+  | asked | 10 | 15 | 16 | 20 | 30 | 45 | 60 | 90 | 120 | none |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | fps | 9.8 | 13.8 | 15.0 | 18.5 | 26.8 | 37 | 45-47 | 61-67 | 82 | 95 |
+
+- **A cap hides motion.** A box that changed color 60 times a second: with
+  no cap 589 of 599 changes were seen, asked for 90 only 146 of 596, asked
+  for 60 only 82 of 358, because the capture and the animation beat against
+  each other. Up to 30 changes a second, a cap of 60 or 90 lost at most 2 of
+  300. Without a cap the stream holds what Mutter painted and no more, so a
+  60 Hz animation gives 60 frames a second, not 165.
+- **Each stream holds 16 buffers of 8.3 MB (130 MB shared) unless asked for
+  fewer.** Asked for 4: 32 MB, no frame lost (2 and 3 worked too).
+- **A second consumer on a node that already streams gets nothing while the
+  screen is still**: 0 frames in 10 s, on both monitors. An on-demand
+  `screen_capture` on a recording's node would time out. A second Mutter
+  session on the same monitor got its frame at once, and the two can have
+  different caps.
+
+### What capturing costs
+
+A box moving over a full-screen page as fast as GTK draws it; the comparison
+is included. Without a capture GNOME Shell used 46.7 % and the GPU 15 %.
+
+| Monitors | Asked | fps | Helper | GNOME Shell | GPU |
+|---|---|---|---|---|---|
+| one | 15 | 13.8 | 2.2 % | 49.1 % | 18 % |
+| one | 60 | 46.9 | 6.1 % | 50.7 % | 22 % |
+| one | none | 94.9 | 9.6 % | 51.2 % | 24 % |
+| two | 15 | 13.4 + 13.4 | 4.1 % | 49.2 % | 19 % |
+| two | 60 | 45 + 45 | 10.8 % | 54.5 % | 24 % |
+| two | none | 95 + 68 | 13.8 % | 49.1 % | 29 % |
+
+### Timestamps
+
+A window that changed color at a fixed rate, against the presentation time
+GTK reports for each of its frames (about 1900 changes at 10, 30 and 60 a
+second; medians of eight runs):
+
+| | median | 5-95 % | standard deviation |
+|---|---|---|---|
+| Mutter's PTS - on the display | -3.7 to -2.9 ms | -6.3 to +1.2 ms | 1.7-2.3 ms |
+| arrival in the helper - on the display | +0.9 to +1.8 ms | -1.6 to +5.2 ms | 1.8-2.3 ms |
+| error of the time between two changes, by PTS | -0.4 to +0.8 ms | -5.8 to +7.2 ms | 1.9-3.3 ms |
+
+Both clocks are `CLOCK_MONOTONIC`. A refresh takes 6.1 ms here, so a
+timestamp is right to about one refresh, and a stutter of one dropped frame
+at 60 Hz (17 ms) stands out. Arrival is usually 1.5-5 ms after the PTS but
+was up to 11 ms late under load. The PTS does not depend on the helper's
+load: **use it, and the arrival time only where there is none**.
+
+### The grant's own glow never stands still
+
+The GNOME extension's frame breathes as long as the grant is open, which is
+exactly when the buffer runs. Measured in a nested shell (one 1920x1080
+monitor at 60 Hz, a fake state file): a still desktop with the glow gave 47
+frames a second (12.8 with a cap of 15), more than half of them really
+different, in 90-118 tiles along the edges, so the box around the changes
+was the whole monitor. Between two frames at a cap of 15 no pixel moved by
+more than **2 levels** of 255 (in 157 of 161 frames; the other 4 held one
+large change each that was not looked into), but over two seconds the glow
+added up to 6-8.
+Stored as differences this is 8 KB a frame. The glow itself cost that
+nested shell 17.6 % CPU and 32 % GPU with no capture at all.
+
+### Storage
+
+Clips recorded from the real desktop (45 s of scripted work: an editor
+opening, typing, scrolling in bursts, a build log in a terminal; a
+full-screen page scrolling all the time) and made ones (a page where things
+move by one pixel; a photo panned and zoomed over the whole screen, standing
+in for full-screen video). KB per stored frame and CPU per frame:
+
+| | CPU | 1 px page | work | scrolling | photo |
+|---|---|---|---|---|---|
+| **changed tiles, zstd 1** (lossless) | 0.6-1.5 ms, 5 scrolling, 16 photo | 0.5 | 55-58 | 155 | 2900 |
+| x264 RGB `-qp 0` ultrafast (lossless) | 11-13 ms, 41 photo | 20 | 101 | 68 | 2455 |
+| NVENC H.264 lossless RGB | 10-15 ms | 18 | 72 | 64 | 2010 |
+| x264 veryfast crf 18 4:4:4 | 28-44 ms | 2.9 | 8.6 | 7.2 | 32 |
+| NVENC H.264 cq 19 4:4:4 | 3.4-5.7 ms | 4.8 | 12 | 14 | 84 |
+| VAAPI H.264 qp 18 4:2:0 | 14 ms | 4.5 | 12 | 16 | - |
+| FFV1 / Ut Video (every frame whole) | 49 / 30 ms | 393 / 1078 | - | - | - |
+
+- **4:2:0 color loses a one-pixel move.** A red box on green of equal
+  brightness that moved by one pixel was placed right in 52 % of the frames
+  with x264 veryfast, NVENC and VAAPI in 4:2:0, which is guessing (x264
+  ultrafast, which spends more bits, kept it). In 4:4:4 at crf 18 or cq 19
+  every target was placed right in every frame, a line only 6 levels off
+  its ground included. VAAPI was measured in 4:2:0 only.
+- **The changed-tile format**: the 64x64 tiles that differ from the
+  previous frame, three bytes a pixel, whole or as the difference from the
+  previous frame, whichever suits the tile; one zstd level 1 block a frame.
+  Decoding gave every byte back on all seven clips, at 0.1-0.6 ms a frame
+  for work and 3-8 ms for the full-screen clips. zstd's faster levels save
+  almost no time and grow the data; deflate takes 1.2-2.2 times as long and
+  half as much space again for work, 2.4 times for scrolling.
+- **Where a codec wins**: scrolling. It follows the moving text and the
+  tiles do not, so they are 2-3 times as large as a lossless codec there.
+- **Choosing whole or difference per tile matters**: the glow takes 8 KB a
+  frame as differences and 54 KB when the rule picks wrongly; scrolling
+  text 155 KB whole and 200 KB as differences.
+- **No lossless format holds full-screen video**: 2-3 MB a frame with
+  every one tried.
+
+The whole path in real time (capture, comparison, compression), on both
+monitors for the work and on one for the scrolling:
+
+| | fps | Helper | GNOME Shell | Stored |
+|---|---|---|---|---|
+| work, asked for 16 | 10 + 7 | 5.0 % | 15.9 % (6.7 % without) | 37 MB/min |
+| work, no cap | 32 + 5 | 10.1 % | 17.8 % | 112 MB/min |
+| scrolling, asked for 16 | 14.8 | 11.7 % | 14.7 % | 144 MB/min |
+| scrolling, no cap | 95 | 72 % | 27.0 % | 909 MB/min |
+
+The helper held 33 MB of its own for two monitors plus the shared buffers;
+its slowest frame (a whole new picture) took 24 ms.
+
+### What this decides
+
+- **Format: changed tiles with zstd, lossless, in memory for the buffer and
+  in a file for recordings.** It is the cheapest for ordinary desktop
+  content, needs no encoder on any machine, and what an agent measures in a
+  frame is what was on the screen. A video encoder is needed only to export
+  an MP4. The price is full-screen video and photo animations: at 60 frames
+  a second 2 GB are full after about 12 s (about 45 s at 15). The recording
+  says so, and a region or a lower rate stretches it.
+- **Buffer: 15 fps, by asking Mutter for 16.** 60 s of the work above take
+  about 40 MB, 60 s of constant full-screen scrolling 144 MB a monitor. A
+  byte limit of 256 MB decides only for full-screen video, where the buffer
+  then reaches back about 6 s.
+- **Recordings: no cap by default**, every frame Mutter paints. "Up to 60
+  fps" would have been 45 here, and would have hidden the very stutter it is
+  meant to show. A rate can still be given to save space.
+- **Compression on a thread of its own**, not in the PipeWire callback: at
+  full rate one scrolling monitor needs most of a core.
+
+Not measured: GNOME with the real grant glow at 165 Hz, a fractional scale,
+a 60 Hz monitor, DMA-BUF buffers, and any other desktop (V5).
+
 ## Accessibility (AT-SPI)
 
 - **Password fields have role `password text` and nothing else** (no state

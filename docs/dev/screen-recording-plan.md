@@ -54,8 +54,11 @@ maintainer changes one, update it here.
   the screen all day.
 - **An explicit recording stops when the grant closes.** What it already
   recorded is kept.
-- **Frame rates:** about 15 fps for the buffer, and up to 60 fps for
-  explicit recordings. V0 confirms both or replaces them.
+- **Frame rates:** 15 fps for the buffer, confirmed by V0 (Mutter has to be
+  asked for 16). For explicit recordings V0 replaced "up to 60 fps" with
+  **every frame the compositor paints**, with an optional lower limit:
+  asked for 60, Mutter gives 45 on a 165 Hz monitor, and a limited rate
+  beats against the animation and hides its changes.
 - **GNOME first.** KDE, Hyprland and X11 report "not supported yet" until
   V5.
 - **No audio in the first version, and never the microphone.** System
@@ -74,9 +77,9 @@ maintainer changes one, update it here.
   - Hyprland uses `ext_image_copy_capture_v1` with a fresh session per
     request. That session could stay open, and it reports damage.
   - X11 captures through `x11.rs`.
-- **Timestamps.** Mutter gives no `SPA_META_Header` PTS, so the helper
-  stamps each frame with a local monotonic clock when it arrives. That
-  gives millisecond resolution; V0 measures how accurate it is.
+- **Timestamps.** Corrected by V0: Mutter does give a PTS in
+  `SPA_META_Header`, once the consumer asks for that metadata, which the
+  helper never did. It is right to about one refresh of the display.
 - **MCP.** The pinned `mcp` 1.29.0 speaks protocol 2025-11-25. Its tool
   results carry text, images, audio and resources, but have no video type.
   So a video reaches a model only if the client passes on an embedded
@@ -98,17 +101,32 @@ maintainer changes one, update it here.
 - **The rolling buffer is kept in memory**, capped in bytes as well as in
   seconds.
 - **Change detection runs on every frame before it is encoded.** It compares
-  blocks of a downscaled copy with the previous frame and records which
-  boxes changed and by how much.
+  64x64 tiles with the previous frame at full resolution (about 1 ms, V0)
+  and records which boxes changed and by how much.
 - **Each recording has an index stored next to it.** Per frame it holds the
   frame number, the time in ms since the recording started, the wall-clock
   time, the changed boxes and the amount of change.
-- **V0 measurements decide the storage format.** The leaning is a video
-  codec at high quality: a hardware encoder where one exists, x264
-  otherwise. The index keeps each frame's real timestamp, so the frame rate
-  can vary. Frames on disk would reach 2 GB within minutes, which is why a
-  codec is preferred. The risk is that lossy compression can hide a jitter
-  of one pixel, so V0 measures the quality settings on a test pattern.
+- **The storage format is pcbridge's own, and lossless** (decided by V0,
+  with the numbers in
+  [measured facts](measured-facts.md#continuous-capture-and-the-recording-format-2026-12-12)):
+  the tiles that changed since the previous frame, compressed with zstd, and
+  a full picture now and then so a frame in the middle can be found quickly.
+  The buffer keeps it in memory, a recording in a file. This plan leaned
+  towards a video codec; the measurement went against it. For ordinary work
+  the tiles are smaller than every lossless codec tried, at an eighth of the
+  CPU of x264. They need no encoder on the user's machine, and a jitter of
+  one pixel cannot be lost in them (4:2:0 video does lose it). Scrolling
+  text is the exception, 2-3 times a lossless codec's size. The index keeps
+  each frame's real timestamp, so the frame rate varies. A codec is needed
+  only for the MP4 of V4. The price: full-screen video at 60 fps fills 2 GB
+  in about 12 s.
+- **The recorder has a Mutter session of its own.** A second consumer on a
+  node that already streams gets no frame while the screen is still, so
+  sharing the session with `screen_capture` would make screenshots time out.
+- **The grant's glow is not a change.** The extension's frame breathes as
+  long as the grant is open, so every frame differs along the edges. The
+  index must not report that: ignore steps of up to 2 levels within the
+  glow's strips, and only there. Elsewhere a slow fade moves by as little.
 - **Recordings go into `state_dir/recordings/` (mode 700).** They are swept
   with the shots, but a recording in progress is never swept. Two settings,
   a total cap and a free-space floor, make pcbridge refuse a new recording
@@ -170,6 +188,7 @@ maintainer changes one, update it here.
   `config.py` actually reads them:
   - the buffer's length and fps;
   - the fps limit for recordings;
+  - the buffer's byte limit (256 MB);
   - the cap per recording (2 GB);
   - the duration ceiling (30 minutes);
   - the total cap and the free-space floor.
@@ -199,23 +218,14 @@ Then the implementing session reports and waits (see the rules below).
   Names that contain "window" in the sense of a desktop window are **not**
   Windows: `hyprland_windows.py`, `test_window_*`, `windowcontrol.js`,
   `window_focus` and the rest.
-- **V0. Measure (GNOME, this desktop).** Measure a continuous PipeWire
-  stream from the existing session:
-  - frames per second on a static screen and on a busy one (does Mutter
-    send frames only on damage?);
-  - CPU and memory use, with one and with two monitors;
-  - the cost and quality of each encoder (NVENC, VAAPI, x264, lossless
-    against high quality), on a test pattern that moves by one pixel;
-  - timestamp jitter, against a test window that changes color at a fixed
-    interval;
-  - bytes per minute during ordinary desktop work.
-
-  Done when the numbers are in measured facts and the storage format and
-  default frame rates are chosen there, with the reason.
+- ~~**V0. Measure (GNOME, this desktop).**~~ Done: the numbers, the storage
+  format and the frame rates are in
+  [measured facts](measured-facts.md#continuous-capture-and-the-recording-format-2026-12-12).
 - **V1. Continuous capture and the rolling buffer** in the helper (GNOME),
-  with the change index. Grant, lock and revoke stop it fail-closed, the
-  way they stop the session today. Tests use a fake source; live tests run
-  behind `PCBRIDGE_TEST_CAPTURE=1`.
+  with the change index: a session of its own, 4 buffers a stream, the
+  header metadata requested, and compression off the PipeWire thread. Grant,
+  lock and revoke stop it fail-closed, the way they stop the session today.
+  Tests use a fake source; live tests run behind `PCBRIDGE_TEST_CAPTURE=1`.
 - **V2. Explicit recordings and `screen_record`:**
   - start, stop, status, list and clip, plus the wait mode;
   - the caps and the stop reasons;
