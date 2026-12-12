@@ -165,6 +165,30 @@ impl FrameSpec {
         // exist, and demanding it would reject frames that are entirely valid.
         Ok((height - 1) * stride + row_bytes)
     }
+
+    /// The bytes the frame occupies inside `data`, the whole mapped region,
+    /// starting at its first row. Rows are `stride` apart; the last one may
+    /// have no padding after it.
+    pub(crate) fn rows<'a>(&self, data: &'a [u8]) -> Result<&'a [u8], FrameError> {
+        let span = self.span()?;
+        let available = data.len() as u64;
+        if u64::from(self.size) < span {
+            return Err(FrameError::ChunkTooSmall {
+                needed: span,
+                available: u64::from(self.size),
+            });
+        }
+        // Cannot overflow: a height within the pixel limit times a 32-bit
+        // stride is far below 64 bits, and the offset adds 32 bits to it.
+        let end = u64::from(self.offset) + span;
+        if end > available {
+            return Err(FrameError::BufferTooSmall {
+                needed: end,
+                available,
+            });
+        }
+        Ok(&data[self.offset as usize..end as usize])
+    }
 }
 
 impl RgbaFrame {
@@ -172,36 +196,15 @@ impl RgbaFrame {
     ///
     /// `data` is the whole mapped region; the frame starts at `spec.offset`.
     pub fn from_buffer(spec: &FrameSpec, data: &[u8], id: FrameId) -> Result<Self, FrameError> {
-        let span = spec.span()?;
-        let offset = u64::from(spec.offset);
-        let available = data.len() as u64;
-
-        if u64::from(spec.size) < span {
-            return Err(FrameError::ChunkTooSmall {
-                needed: span,
-                available: u64::from(spec.size),
-            });
-        }
-        let end = offset.checked_add(span).ok_or(FrameError::BufferTooSmall {
-            needed: u64::MAX,
-            available,
-        })?;
-        if end > available {
-            return Err(FrameError::BufferTooSmall {
-                needed: end,
-                available,
-            });
-        }
-
+        let data = spec.rows(data)?;
         let width = spec.width as usize;
         let height = spec.height as usize;
         let stride = spec.stride as usize;
-        let offset = spec.offset as usize;
         let row_bytes = width * 4;
         let mut pixels = Vec::with_capacity(row_bytes * height);
 
         for row in 0..height {
-            let start = offset + row * stride;
+            let start = row * stride;
             let source = &data[start..start + row_bytes];
             match spec.format {
                 // Already what we want, padding and all: copy the row whole.

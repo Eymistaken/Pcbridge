@@ -6,6 +6,7 @@ pub mod frame;
 pub mod input;
 pub mod lease;
 pub mod protocol;
+pub mod recording;
 
 pub use display::{DisplayError, DisplayState, Monitor, TOPOLOGY_VERSION};
 pub use error::ProtocolError;

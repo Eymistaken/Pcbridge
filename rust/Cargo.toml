@@ -25,3 +25,5 @@ wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 # Pure Rust X11 client (RustConnection): no libxcb or libX11 link.
 x11rb = { version = "0.13.2", default-features = false, features = ["randr", "screensaver", "shape", "xfixes"] }
 zbus = "5.13"
+# Builds its own copy of the C library: needs a C compiler, links nothing.
+zstd = { version = "0.14.2", default-features = false }
