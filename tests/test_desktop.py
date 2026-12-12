@@ -76,6 +76,21 @@ TWO_SCREENS = [
 # The live sections (PCBRIDGE_TEST_*=1) keep the real probes.
 LIVE_FLAGS = ("PCBRIDGE_TEST_CAPTURE", "PCBRIDGE_TEST_INPUT", "PCBRIDGE_TEST_ATSPI",
               "PCBRIDGE_TEST_BATCH")
+# The CLI tests run the real `pcb-do` and `pcb-shot` in their own processes,
+# where nothing here is patched, and they send keys and clicks that only a
+# missing grant stops. So they ALWAYS get this throwaway config, whose state
+# directory holds no grant, the live flags included: with the flags and a
+# grant open they once pressed a real Escape in the focused window
+# (2026-12-12). tests/test_test_safety.py guards it.
+_HERMETIC = Path(tempfile.mkdtemp(prefix="pcb-desktop-tests-"))
+CLI_CONFIG = _HERMETIC / "config.toml"
+CLI_CONFIG.write_text(
+    'config_version = 2\npublic_url = "http://localhost:1"\n'
+    'default_agent = "claude"\n[auth]\npassword = "desktop-test-password"\n'
+    f"[paths]\nstate_dir = '{_HERMETIC / 'state'}'\n"
+    '[desktop]\nenabled = true\n[agents.claude]\ncommand = ["true"]\n'
+)
+CLI_CONFIG.chmod(0o600)
 if not any(os.environ.get(flag) == "1" for flag in LIVE_FLAGS):
     # These fixtures describe GNOME, including in headless package CI.
     # Do not inherit another compositor's routing from the host session.
@@ -85,19 +100,7 @@ if not any(os.environ.get(flag) == "1" for flag in LIVE_FLAGS):
     S.idle_ms = lambda: 600_000               # the user away for ten minutes
     _FIXED_SCREENS = M._ordered(list(TWO_SCREENS))
     M.list_monitors = lambda use_cache=True: _FIXED_SCREENS
-    # The CLI tests (pcb-do, pcb-shot) run real subprocesses. Give them a
-    # throwaway config with a fresh state directory and NO grant: before,
-    # they read this machine's config, so a grant opened at the desk while
-    # the suite ran would have let pcb-do act for real.
-    _HERMETIC = Path(tempfile.mkdtemp(prefix="pcb-desktop-tests-"))
-    (_HERMETIC / "config.toml").write_text(
-        'config_version = 2\npublic_url = "http://localhost:8765"\n'
-        'default_agent = "claude"\n[auth]\npassword = "desktop-test-password"\n'
-        f"[paths]\nstate_dir = '{_HERMETIC / 'state'}'\n"
-        '[desktop]\nenabled = true\n[agents.claude]\ncommand = ["true"]\n'
-    )
-    (_HERMETIC / "config.toml").chmod(0o600)
-    os.environ["PCBRIDGE_CONFIG"] = str(_HERMETIC / "config.toml")
+    os.environ["PCBRIDGE_CONFIG"] = str(CLI_CONFIG)
 
 # Ucuncu bir kurulum: dikey yerlesim + kesirli olcek (ordered() bozulmasin)
 ODD_SCREENS = [
@@ -2169,6 +2172,7 @@ def _run_cli(module: str, argv: list[str], env: dict | None = None) -> tuple[int
     run_env.pop("PCBRIDGE_JOB_ID", None)
     if env:
         run_env.update(env)
+    run_env["PCBRIDGE_CONFIG"] = str(CLI_CONFIG)  # last: never a config with a grant
     proc = _sp.run(
         [sys.executable, "-m", module, *argv],
         cwd=str(ROOT), capture_output=True, text=True, timeout=120, env=run_env,

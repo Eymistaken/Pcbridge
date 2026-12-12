@@ -61,6 +61,11 @@ PCBRIDGE_TEST_CAPTURE=1 PCBRIDGE_TEST_INPUT=1 PCBRIDGE_TEST_ATSPI=1 PCBRIDGE_TES
 PCBRIDGE_TEST_ATSPI=1 PCBRIDGE_TEST_INPUT=1 ./.venv/bin/python -m unittest discover -s tests/live -t .
 ```
 
+The real sections of `test_desktop.py` read the screen under the grant of
+the config they run with, and skip when none is open. Its `pcb-do` and
+`pcb-shot` checks expect a refusal, so they always run with a config of
+their own that has no grant, whatever the flags say.
+
 ### KDE Plasma and Arch Linux: the test VM
 
 Plasma and Arch are tested in a QEMU/KVM VM, never on the desktop you work
