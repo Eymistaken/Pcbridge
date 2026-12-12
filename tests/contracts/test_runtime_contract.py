@@ -123,6 +123,33 @@ class FakeAccessibilityProvider:
 class DesktopRuntimeContractTests(unittest.TestCase):
     def setUp(self) -> None:
         FakeTimer.created.clear()
+        # The real notification state lives in the user's runtime directory.
+        patcher = mock.patch("pcbridge.desktop.grantnotice.shown", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_expiry_closes_the_notification_when_the_share_did_not_open(self) -> None:
+        """A share that failed at `desktop_unlock` must not keep the notice up."""
+        capture = FakeCaptureProvider()
+        gate = FakeGate()
+        with mock.patch("pcbridge.desktop.runtime.threading.Timer", FakeTimer), \
+                mock.patch("pcbridge.desktop.grantnotice.close") as close_notice:
+            runtime = DesktopRuntime(
+                capture_provider=capture,
+                input_provider=FakeInputProvider(),
+                accessibility_provider=FakeAccessibilityProvider(),
+                gate=gate,
+            )
+            runtime.refresh_capture_deadline()
+            self.assertEqual(FakeTimer.created, [], "no share and no notice: no timer")
+            with mock.patch("pcbridge.desktop.grantnotice.shown", return_value=True):
+                runtime.refresh_capture_deadline()
+            self.assertEqual(len(FakeTimer.created), 1)
+            self.assertTrue(FakeTimer.created[0].started)
+            gate.unlocked = False
+            FakeTimer.created[0].callback()
+            close_notice.assert_called_once()
+            runtime.close()
 
     def test_owner_cleanup_failure_still_closes_every_provider(self) -> None:
         capture, input_provider, accessibility = mock.Mock(), mock.Mock(), mock.Mock()

@@ -347,12 +347,19 @@ class DesktopRuntime:
             logger.info("screen history not kept: %s", exc)
 
     def refresh_capture_deadline(self) -> None:
-        """Rearm capture cleanup after the sliding grant deadline changes."""
+        """Rearm capture cleanup after the sliding grant deadline changes.
+
+        Also when no share is open but the grant's notification is: the
+        expiry closes it too, and a share that failed to open at
+        `desktop_unlock` must not leave it on the screen.
+        """
+        from . import grantnotice
+
         with self._lock:
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
-            if self._closed or not self.capture_provider.is_open():
+            if self._closed or not (self.capture_provider.is_open() or grantnotice.shown()):
                 return
             remaining = self.gate.remaining_seconds()
             if remaining <= 0:

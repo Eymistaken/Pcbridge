@@ -1787,6 +1787,8 @@ def register(
             )
         out = [msg, "", capture_provider.describe_monitors(), ""]
         out.append(_open_screencast())
+        # The expiry closes the notification even when the share did not open.
+        runtime.refresh_capture_deadline()
         a11y_note = a11ylib.enable_for_grant(Path(cfg.state_dir))
         if a11y_note:
             out.append(a11y_note)

@@ -230,6 +230,12 @@ def _show_through_bus(title: str, body: str) -> None:
     threading.Thread(target=watch, name="grant-notice", daemon=True).start()
 
 
+def shown() -> bool:
+    """Is a grant notification on screen that the end of the grant must close?"""
+    path = _state_path()
+    return path is not None and path.exists()
+
+
 def close() -> bool:
     """Close the grant notification, from any process. True when one was open."""
     path = _state_path()
