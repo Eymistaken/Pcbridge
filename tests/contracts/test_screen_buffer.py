@@ -6,13 +6,17 @@ at `desktop_unlock` and again on admitted desktop calls, at most every few
 seconds, because the helper drops it on a screen lock and never reopens it
 by itself. Asking must never fail the tool that happened to ask.
 
-No helper process and no D-Bus: a fake helper records what it is asked.
+No helper process and no D-Bus: a fake helper records what it is asked,
+and raises a refusal the way `NativeClient` does. The request runs on a
+thread of its own; a test waits for it with `wait_for_buffer`.
 """
 
 from __future__ import annotations
 
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,6 +31,7 @@ from pcbridge.desktop import compositor as compositorlib  # noqa: E402
 from pcbridge.desktop import monitors as monitorslib  # noqa: E402
 from pcbridge.desktop.backends import rust as rustlib  # noqa: E402
 from pcbridge.desktop.backends.rust import NativeScreenCast, RustCaptureProvider  # noqa: E402
+from pcbridge.desktop.errors import DesktopError, ErrorCategory, ErrorCode  # noqa: E402
 from pcbridge.desktop.lease import LeaseToken  # noqa: E402
 from pcbridge.desktop.runtime import DesktopRuntime  # noqa: E402
 from pcbridge.native import NativeResponse  # noqa: E402
@@ -43,14 +48,30 @@ MONITORS = [
 ]
 
 
-class FakeHelper:
-    """Answers `capture.buffer_open` with the outcomes it is given, in order."""
+def refusal(code: ErrorCode, message: str = "refused") -> DesktopError:
+    """A remote error as `NativeClient` raises it (UNKNOWN_METHOD: UNSUPPORTED)."""
+    return DesktopError(code=code, message=message, category=ErrorCategory.IPC,
+                        retryable=False, suggested_action="check_native_request",
+                        backend="pcbridge-native")
 
-    def __init__(self, outcomes: list[object]) -> None:
-        self.outcomes = list(outcomes)
+
+class FakeHelper:
+    """Answers `capture.buffer_open` with the outcomes it is given, in order.
+
+    An outcome is a string, an exception to raise, or a callable that
+    returns one of those (to hold the request until a test lets it go).
+    """
+
+    FEATURES = frozenset({"capture.on_demand", "capture.session_open", "capture.buffer"})
+
+    def __init__(self, outcomes: list[object], features: frozenset[str] | None = None) -> None:
+        self.outcomes = outcomes
         self.requests: list[tuple[str, dict]] = []
         self.closed = False
         self.is_running = True
+        #: None: a helper whose handshake was not seen.
+        self.features = self.FEATURES if features is None else features
+        self.handshake = object() if features is not None else None
 
     def request(self, method, params=None, *, binary=b"", timeout=None):
         self.requests.append((method, dict(params or {})))
@@ -58,10 +79,10 @@ class FakeHelper:
             return NativeResponse(request_id="s", result={"outcome": "opened"},
                                   binary=b"", error=None)
         outcome = self.outcomes.pop(0) if self.outcomes else "reused"
+        if callable(outcome):
+            outcome = outcome()
         if isinstance(outcome, Exception):
             raise outcome
-        if isinstance(outcome, dict):
-            return NativeResponse(request_id="b", result=None, binary=b"", error=outcome)
         return NativeResponse(
             request_id="b",
             result={"outcome": outcome, "monitors": [{"index": 1}, {"index": 2}]},
@@ -104,6 +125,7 @@ class ScreenBufferTests(unittest.TestCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.features: frozenset[str] | None = None
         self.clock = [1000.0]
         patcher = mock.patch.object(rustlib.time, "monotonic", side_effect=lambda: self.clock[0])
         patcher.start()
@@ -111,12 +133,26 @@ class ScreenBufferTests(unittest.TestCase):
         self.handle = NativeScreenCast(self.cfg, gate=self.gate, client_factory=self._helper)
 
     def _helper(self) -> FakeHelper:
-        helper = FakeHelper(self.outcomes)
+        helper = FakeHelper(self.outcomes, self.features)
         self.helpers.append(helper)
         return helper
 
     def start(self) -> None:
         self.handle.start([monitor.connector for monitor in MONITORS], cursor=False)
+
+    def settle(self) -> dict | None:
+        return self.handle.wait_for_buffer(5.0)
+
+    def held(self) -> threading.Event:
+        """The next request waits until the returned event is set."""
+        release = threading.Event()
+
+        def answer() -> str:
+            release.wait(5.0)
+            return "opened"
+
+        self.outcomes.append(answer)
+        return release
 
     def test_the_settings_are_sent_as_asked(self) -> None:
         self.start()
@@ -148,9 +184,75 @@ class ScreenBufferTests(unittest.TestCase):
         self.handle.keep_buffer(force=True)
         self.clock[0] += 1.0
         self.assertIsNone(self.handle.keep_buffer())
+        self.settle()
+        self.assertEqual(len(self.helpers[0].buffer_requests()), 1)
         self.clock[0] += rustlib.BUFFER_RECHECK_SECONDS
-        self.assertIsNotNone(self.handle.keep_buffer())
+        # Asked, but not waited for: an admitted call never waits.
+        self.assertIsNone(self.handle.keep_buffer())
+        self.assertEqual(self.settle()["outcome"], "reused")
         self.assertEqual(len(self.helpers[0].buffer_requests()), 2)
+
+    def test_an_admitted_call_does_not_wait_and_one_request_is_in_flight(self) -> None:
+        self.outcomes[:] = []
+        self.start()
+        release = self.held()
+        began = time.perf_counter()
+        self.assertIsNone(self.handle.keep_buffer())
+        self.clock[0] += rustlib.BUFFER_RECHECK_SECONDS * 3
+        self.assertIsNone(self.handle.keep_buffer())
+        self.assertLess(time.perf_counter() - began, 1.0, "the caller waited")
+        self.assertEqual(self.gate.audits, [])
+        release.set()
+        self.assertEqual(self.settle()["outcome"], "opened")
+        self.assertEqual(len(self.helpers[0].buffer_requests()), 1, "a second one was sent")
+        self.assertEqual([event for event, _ in self.gate.audits], ["screen_buffer_open"])
+
+    def test_the_unlock_waits_a_bounded_time_and_the_open_is_still_audited(self) -> None:
+        self.outcomes[:] = []
+        self.start()
+        release = self.held()
+        with mock.patch.object(rustlib, "BUFFER_UNLOCK_WAIT_SECONDS", 0.05):
+            began = time.perf_counter()
+            self.assertIsNone(self.handle.keep_buffer(force=True))
+            self.assertLess(time.perf_counter() - began, 1.0)
+        release.set()
+        self.assertEqual(self.settle()["outcome"], "opened")
+        self.assertEqual(self.gate.audits[0][1]["outcome"], "opened")
+
+    def test_a_history_opened_after_a_timeout_here_is_audited_once(self) -> None:
+        # The helper finished the open after this side stopped waiting: its
+        # next answer is `reused`, and that is the first word of it.
+        self.outcomes[:] = [refusal(ErrorCode.TIMEOUT, "timed out"), "reused", "reused"]
+        self.start()
+        self.assertIsNone(self.handle.keep_buffer(force=True))
+        self.assertEqual(self.handle.keep_buffer(force=True)["outcome"], "reused")
+        self.handle.keep_buffer(force=True)
+        events = [(event, fields["outcome"]) for event, fields in self.gate.audits]
+        self.assertEqual(events, [("screen_buffer_open", "reused")])
+
+    def test_an_answer_for_a_closed_share_is_not_audited_or_used(self) -> None:
+        self.outcomes[:] = []
+        self.start()
+        release = self.held()
+        self.handle.keep_buffer()
+        self.handle.close()
+        release.set()
+        self.settle()
+        self.assertEqual(self.gate.audits, [])
+        self.assertEqual(len(self.helpers), 1, "a helper was started from the thread")
+
+    def test_a_grant_the_helper_does_not_serve_sends_nothing(self) -> None:
+        # The caller's grant goes to the thread (the admitted call's grant is
+        # in its context only), and the thread never starts a helper.
+        self.start()
+        self.handle.keep_buffer(force=True)
+        self.gate.token = LeaseToken(grant_id="grant-2", revoke_epoch=4)
+        self.clock[0] += rustlib.BUFFER_RECHECK_SECONDS
+        self.handle.keep_buffer()
+        self.settle()
+        # Another grant than the share's helper serves: nothing is sent.
+        self.assertEqual(len(self.helpers[0].buffer_requests()), 1)
+        self.assertEqual(len(self.helpers), 1)
 
     def test_nothing_is_asked_before_the_share_opens_or_after_it_closes(self) -> None:
         self.assertIsNone(self.handle.keep_buffer(force=True))
@@ -170,7 +272,7 @@ class ScreenBufferTests(unittest.TestCase):
 
     def test_a_refusal_or_a_broken_helper_never_raises(self) -> None:
         self.outcomes[:] = [
-            {"code": "SCREEN_LOCKED", "message": "locked"},
+            refusal(ErrorCode.SCREEN_LOCKED, "locked"),
             RuntimeError("the helper died"),
             "opened",
         ]
@@ -180,19 +282,40 @@ class ScreenBufferTests(unittest.TestCase):
         # After a lock the next admitted call opens it again.
         self.assertEqual(self.handle.keep_buffer(force=True)["outcome"], "opened")
 
-    def test_a_helper_from_before_v1_is_not_asked_again(self) -> None:
-        self.outcomes[:] = [{"code": "UNKNOWN_METHOD", "message": "unknown"}]
+    def test_a_helper_whose_handshake_lacks_the_history_is_never_asked(self) -> None:
+        self.features = frozenset({"capture.on_demand", "capture.session_open"})
         self.start()
         self.assertIsNone(self.handle.keep_buffer(force=True))
+        self.clock[0] += rustlib.BUFFER_RECHECK_SECONDS
+        self.assertIsNone(self.handle.keep_buffer(force=True))
+        self.assertEqual(self.helpers[0].buffer_requests(), [])
+
+    def test_a_helper_that_does_not_know_the_method_is_asked_once_a_grant(self) -> None:
+        # No handshake seen: the refusal itself says it. The client raises a
+        # remote UNKNOWN_METHOD as UNSUPPORTED.
+        self.features = frozenset()
+        self.outcomes[:] = [refusal(ErrorCode.UNSUPPORTED, "unknown method")] * 3
+        self.start()
+        self.helpers[0].handshake = None
+        self.assertIsNone(self.handle.keep_buffer(force=True))
+        self.clock[0] += rustlib.BUFFER_RECHECK_SECONDS
         self.assertIsNone(self.handle.keep_buffer(force=True))
         self.assertEqual(len(self.helpers[0].buffer_requests()), 1)
+        # The next grant has a new helper, which may be a new build.
+        self.handle.close()
+        self.start()
+        self.helpers[1].handshake = None
+        self.handle.keep_buffer(force=True)
+        self.assertEqual(len(self.helpers[1].buffer_requests()), 1)
 
     def test_a_new_grant_starts_at_once(self) -> None:
         self.start()
         self.handle.keep_buffer(force=True)
         self.handle.close()
         self.start()
-        self.assertIsNotNone(self.handle.keep_buffer())
+        self.assertIsNone(self.handle.keep_buffer())
+        self.assertEqual(self.settle()["outcome"], "reused")
+        self.assertEqual(len(self.helpers[1].buffer_requests()), 1)
 
     def test_the_runtime_asks_through_the_provider_and_swallows_errors(self) -> None:
         provider = RustCaptureProvider(self.cfg, gate=self.gate, screencast=self.handle)

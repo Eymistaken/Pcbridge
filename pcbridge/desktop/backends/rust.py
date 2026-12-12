@@ -40,8 +40,10 @@ THE SCREEN HISTORY
     memory under a Mutter session of its own. The daemon's runtime asks at
     `desktop_unlock` and again on admitted desktop calls (at most every
     `BUFFER_RECHECK_SECONDS`), because the helper never reopens it by itself
-    after a screen lock. `pcb-shot` never asks. A failure is logged and
-    never fails the tool that happened to ask.
+    after a screen lock. The request runs on a thread of its own, one at a
+    time, so it never spends a tool's time budget; only `desktop_unlock`
+    waits for it, at most `BUFFER_UNLOCK_WAIT_SECONDS`. `pcb-shot` never
+    asks. A failure is logged and never fails the tool that happened to ask.
 """
 
 from __future__ import annotations
@@ -96,6 +98,14 @@ CLIPBOARD_TIMEOUT_SECONDS = 25.0
 #: How often an admitted desktop call may ask the helper to keep the screen
 #: history open. The request is idempotent; this only keeps it cheap.
 BUFFER_RECHECK_SECONDS = 5.0
+#: How long `desktop_unlock` waits for the history before it answers. The
+#: share before it may take up to 45 s; with this the unlock stays far inside
+#: the 110 s rule. An open took 5 ms on the maintainer's desktop.
+BUFFER_UNLOCK_WAIT_SECONDS = 10.0
+#: What a helper that keeps a history names in its handshake (GNOME only).
+BUFFER_FEATURE = "capture.buffer"
+#: The feature of a helper that opens the share before the first capture.
+SESSION_OPEN_FEATURE = "capture.session_open"
 
 BACKEND_NAME = "linux.mutter.pipewire"
 KWIN_BACKEND_NAME = "linux.kwin.screenshot2"
@@ -216,12 +226,27 @@ class GrantBoundHelper:
             self._grant = grant
             return self._client
 
+    def bound_to(self, grant: tuple[str, int]) -> NativeClient | None:
+        """The live helper if it serves `grant`; never starts or replaces one."""
+        with self._lock:
+            return self._client if self._grant == grant else None
+
     def close(self) -> None:
         with self._lock:
             client, self._client = self._client, None
             self._grant = None
         if client is not None:
             client.close()
+
+
+class _BufferAsk:
+    """One `capture.buffer_open` on its own thread, and what it answered."""
+
+    def __init__(self, generation: int) -> None:
+        #: The share it was asked under; `close()` starts a new one.
+        self.generation = generation
+        self.done = threading.Event()
+        self.result: dict | None = None
 
 
 class NativeScreenCast:
@@ -245,8 +270,14 @@ class NativeScreenCast:
         self._helper = GrantBoundHelper(client_factory or self._new_client, client)
         self._buffer_lock = threading.Lock()
         self._buffer_asked = float("-inf")
-        #: A helper from before V1 does not know `capture.buffer_open`.
+        self._buffer_ask: _BufferAsk | None = None
+        self._buffer_generation = 0
+        #: This helper keeps no history (a build from before V1, or not
+        #: GNOME): not asked again until the share closes.
         self._buffer_unknown = False
+        #: The helper may hold a history no audit line names: an open that
+        #: timed out or failed here can still have finished there.
+        self._buffer_audited = False
         self._open = False
         self._cursor = bool(cfg.desktop.include_pointer)
         self._monitors: list[str] = []
@@ -351,28 +382,31 @@ class NativeScreenCast:
         grant_id, revoke_epoch = self._grant()
         table = monitorslib.list_monitors()
         client = self._ensure_client((grant_id, revoke_epoch))
-        response = client.request(
-            "capture.session_open",
-            {
-                "topology_id": monitorslib.topology_id(table),
-                "session_id": self._session_id,
-                "grant_id": grant_id,
-                "revoke_epoch": revoke_epoch,
-                "include_pointer": self._cursor,
-            },
-            # CreateSession, RecordMonitor per monitor and Start, each bounded
-            # by the helper's own 10 s D-Bus call timeout.
-            timeout=45.0,
-        )
+        try:
+            response = client.request(
+                "capture.session_open",
+                {
+                    "topology_id": monitorslib.topology_id(table),
+                    "session_id": self._session_id,
+                    "grant_id": grant_id,
+                    "revoke_epoch": revoke_epoch,
+                    "include_pointer": self._cursor,
+                },
+                # CreateSession, RecordMonitor per monitor and Start, each
+                # bounded by the helper's own 10 s D-Bus call timeout.
+                timeout=45.0,
+            )
+        except DesktopError as exc:
+            # The client raises a remote UNKNOWN_METHOD as UNSUPPORTED; only
+            # a helper whose handshake lacks the method is an older build.
+            if (exc.code is not ErrorCode.UNSUPPORTED
+                    or SESSION_OPEN_FEATURE in client.features
+                    or compositorlib.current().kind == "hyprland"):
+                raise
+            response = None
         outcome = ""
         on_demand = False
-        if response.error:
-            if (response.error.get("code") != "UNKNOWN_METHOD"
-                    or compositorlib.current().kind == "hyprland"):
-                raise NativeCaptureError(
-                    str(response.error.get("message") or response.error.get("code")),
-                    cause=_error_from_response(response.error),
-                )
+        if response is None:
             on_demand = True
         else:
             result = response.result if isinstance(response.result, dict) else {}
@@ -392,19 +426,30 @@ class NativeScreenCast:
     def close(self) -> None:
         self.stop()
         # The helper's `shutdown` frees the screen history with everything
-        # else; the next grant asks for a new one at once.
+        # else; the next grant asks for a new one at once, of a new helper.
         with self._buffer_lock:
             self._buffer_asked = float("-inf")
+            self._buffer_ask = None
+            self._buffer_generation += 1
+            self._buffer_unknown = False
+            self._buffer_audited = False
         self._helper.close()
 
     # ----------------------------------------------------- screen history
     def keep_buffer(self, *, force: bool = False) -> dict | None:
-        """Ask the helper to keep the screen history open; None when it did not.
+        """Ask the helper to keep the screen history open, off the caller's path.
 
-        Idempotent on the helper's side (`reused` touches nothing), and asked
-        at most every `BUFFER_RECHECK_SECONDS` unless `force`. Never raises:
-        the history is a convenience, and the tool that happened to ask must
-        not fail because of it.
+        The request runs on a thread of its own, one at a time: rebuilding
+        after a screen lock can take the helper's whole D-Bus budget, which
+        an admitted call must not spend out of its own. While one is in
+        flight nothing more is asked. Unless `force`, asked at most every
+        `BUFFER_RECHECK_SECONDS`, and None is returned at once. `force` (at
+        `desktop_unlock`) waits for the answer up to
+        `BUFFER_UNLOCK_WAIT_SECONDS` and returns it, or None.
+
+        Idempotent on the helper's side (`reused` touches nothing). Never
+        raises: the history is a convenience, and the tool that happened to
+        ask must not fail because of it.
         """
         desktop = self.cfg.desktop
         seconds = int(getattr(desktop, "screen_buffer_seconds", 0) or 0)
@@ -412,23 +457,72 @@ class NativeScreenCast:
             return None
         if compositorlib.current().kind != "gnome":
             return None
+        try:
+            # Here, not on the thread: the admitted call's grant is in this
+            # thread's context only.
+            grant = self._grant()
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            logger.info("screen history not opened: %s", exc)
+            return None
         with self._buffer_lock:
-            now = time.monotonic()
-            if not force and now - self._buffer_asked < BUFFER_RECHECK_SECONDS:
-                return None
-            self._buffer_asked = now
+            ask = self._buffer_ask
+            if ask is None or ask.done.is_set():
+                now = time.monotonic()
+                if not force and now - self._buffer_asked < BUFFER_RECHECK_SECONDS:
+                    return None
+                self._buffer_asked = now
+                ask = _BufferAsk(self._buffer_generation)
+                self._buffer_ask = ask
+                threading.Thread(
+                    target=self._ask_for_buffer,
+                    args=(ask, grant, seconds),
+                    name="pcbridge-screen-history",
+                    daemon=True,
+                ).start()
+        if not force:
+            return None
+        ask.done.wait(BUFFER_UNLOCK_WAIT_SECONDS)
+        return ask.result
+
+    def wait_for_buffer(self, timeout: float) -> dict | None:
+        """The answer of the request in flight or the last one; None if none."""
+        with self._buffer_lock:
+            ask = self._buffer_ask
+        if ask is None:
+            return None
+        ask.done.wait(timeout)
+        return ask.result
+
+    def _ask_for_buffer(self, ask: _BufferAsk, grant: tuple[str, int], seconds: int) -> None:
+        try:
+            ask.result = self._open_buffer(ask, grant, seconds)
+        except Exception as exc:  # noqa: BLE001 - a thread of its own
+            logger.info("screen history not opened: %s", exc)
+        finally:
+            ask.done.set()
+
+    def _open_buffer(
+        self, ask: _BufferAsk, grant: tuple[str, int], seconds: int,
+    ) -> dict | None:
+        desktop = self.cfg.desktop
         fps = int(getattr(desktop, "screen_buffer_fps", 15) or 15)
         max_mb = int(getattr(desktop, "screen_buffer_max_mb", 256) or 256)
+        # Never a new helper from here: the share's own is the one, and if
+        # the grant or the share changed since the ask, there is none.
+        client = self._helper.bound_to(grant)
+        if client is None:
+            return None
+        if getattr(client, "handshake", None) is not None and BUFFER_FEATURE not in client.features:
+            self._buffer_state(ask, unknown=True)
+            return None
         try:
-            grant_id, revoke_epoch = self._grant()
             table = monitorslib.list_monitors()
-            client = self._ensure_client((grant_id, revoke_epoch))
             response = client.request(
                 "capture.buffer_open",
                 {
                     "topology_id": monitorslib.topology_id(table),
-                    "grant_id": grant_id,
-                    "revoke_epoch": revoke_epoch,
+                    "grant_id": grant[0],
+                    "revoke_epoch": grant[1],
                     "include_pointer": self._cursor,
                     "seconds": seconds,
                     "fps": fps,
@@ -438,20 +532,30 @@ class NativeScreenCast:
                 # monitor and Start, each bounded by the helper's 10 s.
                 timeout=45.0,
             )
-        except Exception as exc:  # noqa: BLE001 - see docstring
-            logger.info("screen history not opened: %s", exc)
+        except DesktopError as exc:
+            # The client raises a remote UNKNOWN_METHOD as UNSUPPORTED.
+            unknown = exc.code is ErrorCode.UNSUPPORTED and BUFFER_FEATURE not in client.features
+            self._buffer_state(ask, unknown=unknown)
+            logger.info("screen history not opened: %s %s", exc.code.value, exc.message[:200])
             return None
-        if response.error:
-            code = str(response.error.get("code") or "")
-            if code == "UNKNOWN_METHOD":
-                self._buffer_unknown = True
-            logger.info("screen history not opened: %s %s", code,
-                        str(response.error.get("message") or "")[:200])
+        except Exception as exc:  # noqa: BLE001 - see keep_buffer
+            self._buffer_state(ask)
+            logger.info("screen history not opened: %s", exc)
             return None
         result = response.result if isinstance(response.result, dict) else {}
         outcome = str(result.get("outcome") or "")
+        with self._buffer_lock:
+            current = ask.generation == self._buffer_generation
+            # A `reused` after a failure here is the first word of a history
+            # the helper opened while this side had stopped listening.
+            unaudited = current and (
+                outcome in ("opened", "recreated")
+                or (outcome == "reused" and not self._buffer_audited)
+            )
+            if current and outcome:
+                self._buffer_audited = True
         audit = getattr(self.gate, "audit", None)
-        if outcome in ("opened", "recreated") and callable(audit):
+        if unaudited and callable(audit):
             monitors = result.get("monitors")
             audit(
                 "screen_buffer_open",
@@ -462,6 +566,15 @@ class NativeScreenCast:
                 monitors=len(monitors) if isinstance(monitors, list) else None,
             )
         return result
+
+    def _buffer_state(self, ask: _BufferAsk, *, unknown: bool = False) -> None:
+        """After a failed ask: the next answer is audited; maybe never ask again."""
+        with self._buffer_lock:
+            if ask.generation != self._buffer_generation:
+                return
+            self._buffer_audited = False
+            if unknown:
+                self._buffer_unknown = True
 
     def ensure_cursor(self, cursor: bool) -> bool:
         """Record the pointer mode; the native session recreates itself for it."""

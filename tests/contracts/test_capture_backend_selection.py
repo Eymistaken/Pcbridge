@@ -111,12 +111,31 @@ class FakeNativeClient:
         self.session_error: dict | None = None
         self.pixel_size_override: list[int] | None = None
 
+    @property
+    def features(self) -> frozenset[str]:
+        """What the handshake names; a helper that refuses the method lacks it."""
+        if self.session_error is not None:
+            return frozenset({"capture.on_demand"})
+        return frozenset({"capture.on_demand", "capture.session_open"})
+
     def request(self, method, params=None, *, binary=b"", timeout=None):
         self.requests.append({"method": method, "params": dict(params or {})})
         if method == "capture.session_open":
             if self.session_error is not None:
-                return NativeResponse(
-                    request_id="fake", result=None, binary=b"", error=self.session_error
+                # As `NativeClient` does: a remote error is raised, never
+                # returned; UNKNOWN_METHOD arrives as UNSUPPORTED.
+                raw = str(self.session_error["code"])
+                try:
+                    category = ErrorCategory(self.session_error.get("category"))
+                except ValueError:
+                    category = ErrorCategory.IPC
+                raise DesktopError(
+                    code=ErrorCode.UNSUPPORTED if raw == "UNKNOWN_METHOD" else ErrorCode(raw),
+                    message=str(self.session_error.get("message") or raw),
+                    category=category,
+                    retryable=bool(self.session_error.get("retryable", False)),
+                    suggested_action="check_native_request",
+                    backend="pcbridge-native",
                 )
             return NativeResponse(
                 request_id="fake",
