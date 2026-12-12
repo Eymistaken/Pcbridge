@@ -178,8 +178,10 @@ All three real accidents came from acting on an unverified assumption:
 - a click from a 69-second-old screenshot landed in another app
   (2026-08-03);
 - a test with a grant open pressed a real Escape in the focused window
-  (2026-12-12). Each now has a guard in the
-code; guards limit damage, they do not make mistakes impossible.
+  (2026-12-12).
+
+Each now has a guard in the code; guards limit damage, they do not make
+mistakes impossible.
 
 ## Working style
 
