@@ -175,25 +175,6 @@ connection. After the handshake, a request with a different minor returns
     failed `EXECUTION_UNKNOWN`, content over 128 MiB `UNSUPPORTED`. Only the
     first MIME type is kept; `capabilities` says so in `limitations`. Shared
     fixture: `tests/fixtures/native/clipboard_cases.json`.
-- **On Windows** (`platform: windows`, the port's W6c) the same input
-  methods are served by `SendInput` (backend `windows.sendinput`): keys by
-  set-1 scan code, the pointer over the virtual screen, every event marked
-  with pcbridge's `dwExtraInfo`. There is no device to create, so `ensure`
-  waits 0 s. A 100 ms watchdog closes the devices on a revoke, an expiry or
-  a locked session and releases what they hold. Two differences:
-  - `input.keyboard.type` (feature `input.keyboard.type`): the grant fields
-    of `input.keyboard.ensure`, and the text as UTF-8 in the **request
-    payload**. Each character goes by the keys the foreground window's
-    layout types it with (Shift and AltGr included; a line break is Enter,
-    CRLF one Enter), one every 10 ms; a character the layout has no key for
-    goes as a `KEYEVENTF_UNICODE` packet with 40 ms before and after it. At
-    most 1000 characters per request; returns `typed` and `held`. Refused
-    (`INVALID_PARAMS`) while a key is held.
-  - The clipboard is text (`CF_UNICODETEXT`, backend `windows.clipboard`):
-    a write needs a `text/*` MIME type and UTF-8 content (otherwise
-    `UNSUPPORTED` or `INVALID_PARAMS`); a read returns
-    `text/plain;charset=utf-8`. A clipboard another program holds open for
-    more than 500 ms is `BUSY`.
 - `accessibility.dump`, `accessibility.windows`, `accessibility.focused`:
   read the tree from AT-SPI's own bus (found with `org.a11y.Bus.GetAddress`,
   connected on first use); no GI, GTK or GLib main loop. All take `grant_id`
@@ -269,24 +250,6 @@ connection. After the handshake, a request with a different minor returns
     accessibility, retryable; `ACTION_UNSUPPORTED`, `TEXT_MISMATCH`
     accessibility, not retryable; `TIMEOUT` execution, retryable;
     `EXECUTION_UNKNOWN` execution, not retryable.
-- **On Windows** (W6d) `accessibility.dump`, `.windows`, `.focused`, `.act`
-  and `.set_text` run the same walk, records and checks over UI Automation
-  (backend `windows.uia`), with AT-SPI's names: an application is a process
-  with visible top-level windows (`app_bus` `pid:<pid>`, named after its
-  executable), a window's `ref` is `hwnd:<handle>`, an element's is its
-  RuntimeId (`rid:...`). Control types map to libatspi roles (`Edit`
-  "entry", a password `Edit` "password text", `Document` "text"); patterns
-  to actions (Invoke "click", Toggle "toggle", SelectionItem "select",
-  ExpandCollapse "expand or collapse"); a writable ValuePattern is
-  EditableText. The window in front is the focused one (the focus hint's
-  `pid`). `window.focused` and `window.activate` take the same parameters
-  and answer the same fields as on X11 (backend `windows.user32`); the
-  geometry is DWM's visible frame in canvas coordinates, and activation
-  sends one `VK_F24` first so Windows lets the helper bring the window to
-  the front. A key, a click, the wheel, a drag or a focused dump aimed at a
-  window that runs above the helper's integrity level is refused with
-  `TARGET_ELEVATED` (category `permission`) before anything is sent: UIPI
-  would drop it silently.
 - `cancel`: validates `params.target_id` and today answers `canceled: false`;
   capture has its own 1-8000 ms timeout and lifecycle gates, and the
   dispatcher does not run requests concurrently yet.
@@ -678,24 +641,3 @@ While idle, `since_unix_ms` is the last input, so idle time is
 timeout and is reported as 0, the safe side for the idle guard. Readers trust the file only while its `pid` is alive and runs
 `idle-watch`; anything else is `unknown`. The daemon starts and supervises
 it on Plasma while desktop control is enabled.
-
-## `idle-watch` and `glow-watch` on Windows (W6e)
-
-- `pcbridge-native idle-watch [PATH]` holds low-level keyboard and mouse
-  hooks and writes `PATH` (default `%LOCALAPPDATA%\pcbridge\idle.json`)
-  every 250 ms: the version-3 record above with `wayland_display`,
-  `hyprland_instance` and `x11_display` empty, `windows_session` added,
-  and `writer_start_ticks` the process creation time (100 ns since 1601).
-  Input that carries pcbridge's `dwExtraInfo` mark with the injected flag
-  is not the user's; everything else is, and input `GetLastInputInfo`
-  reports that the hooks did not see counts as the user's.
-- `pcbridge-native glow-watch DIR GRANT_ID EPOCH [LOCK_PROGRAM]` draws the
-  frame (`src/glow/appearance.rs`, one click-through, topmost layered
-  window per strip, left out of captures) and a tray icon whose "Lock now"
-  runs `LOCK_PROGRAM lock`. It keeps `DIR\glow.json` current (version 2,
-  the Linux fields with the display fields empty and `windows_session`
-  added) and ends, removing it, when the grant ends, the session is not
-  known unlocked, or its parent process ends.
-- The lock state is known only when two signals agree: the session's lock
-  flag (`WTSQuerySessionInformationW`) and whether the input desktop
-  opens (`OpenInputDesktop`); otherwise it is `unknown`.

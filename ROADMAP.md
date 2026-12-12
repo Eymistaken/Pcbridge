@@ -49,10 +49,8 @@ here, not by moving sections.
    with the maintainer (2026-11-12): X11 support also covers systems below
    glibc 2.39 (Linux Mint 21, Pardus 23), so the helper had to run there
    before X11 could. Left: the checks under each item below.
-8. ~~**Windows.**~~ Shipped in 2.11.0 to 2.12.0. The maintainer canceled
-   it on 2026-12-12; stage R of
-   [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md)
-   removes it.
+8. ~~**Windows.**~~ Shipped in 2.11.0 to 2.12.0, then removed; see
+   *Decided against*.
 9. **Screen recording.** A rolling buffer of the last minute, recordings
    the agent starts (a fixed duration or until stopped, at most 30
    minutes and 2 GB), and frames with millisecond timestamps for every
@@ -224,11 +222,10 @@ at the machine* checks, batched for a session at the machine.
      checked through PAM (for example `su -c true "$USER"`), not the sudo
      password: a user without sudo rights must still manage their own
      remote access, `NOPASSWD` sudo would skip the question, and sudo's
-     15-minute cache would skip it again. On Windows, the account password
-     or Windows Hello. A password that anyone at the keyboard could create
-     or replace would hand them remote access. The existing offer to revoke the remote
-     clients follows. How scripts and the tests set the password without a
-     terminal is decided with the work.
+     15-minute cache would skip it again. A password that anyone at the
+     keyboard could create or replace would hand them remote access. The
+     existing offer to revoke the remote clients follows. How scripts and
+     the tests set the password without a terminal is decided with the work.
   Done when someone who installed from a release can connect a remote
   client without reading a file by hand, no file pcbridge writes contains
   the password or a usable token, and the password is never created or
@@ -340,29 +337,9 @@ at the machine* checks, batched for a session at the machine.
   desktops (unmeasured; MATE would need its locker and a detection entry);
   more than one monitor on X11 (every VM had one); and physical hardware.
 
-## Optional: Windows
-
-- **Windows support.** Scoped (W0, 2026-11-15):
-  [docs/dev/windows-scope.md](docs/dev/windows-scope.md) lists every
-  tool's Windows mechanism, the limits Windows imposes (elevated windows,
-  the secure desktop, SmartScreen) and the security model; the
-  measurements behind it are in measured facts, taken in the Windows 11
-  test VM (`scripts/dev/windows-vm.sh`). W1 to W10 are done (the working
-  plan: [docs/dev/windows-port-plan.md](docs/dev/windows-port-plan.md)):
-  every tool, setup, install.ps1, the release workflow, and the end-to-end
-  run in a fresh VM (install, all 40 tools, the guards, `test_e2e.py`, a
-  reinstall and a purge). The first release with the Windows wheel is
-  2.11.0 (2026-11-16). Left: connecting claude.ai through the tunnel. Open
-  decision for the maintainer: a code-signing certificate (`uiAccess` for
-  elevated windows, SmartScreen). Not
-  measured yet: Tailscale Funnel on Windows, several monitors and DPI
-  scaling, `pcbridge upgrade` from a published Windows release. The rest of
-  the test suite on Windows (42 modules outside `tests/windows_portable.txt`)
-  is a task of its own.
-
 ## Optional: website
 
-- **A project website, after Windows.** Deliberately last: updating a site
+- **A project website.** Deliberately last: updating a site
   for every feature is the maintenance this order avoids. The main reasons
   for it are a stable install address (`curl -fsSL https://.../install.sh |
   sh`, so moving the hosting never breaks the command; the GitHub release
@@ -527,6 +504,10 @@ Kept so the same idea is not proposed again without a new reason.
   methods and phone page. What is left for that case: `shell_run` with
   `curl` against the device, or the desktop tools on a real browser window.
   The code and its measurements are at tag `v2.6.0`.
+- **Windows support** (2026-12-12). 2.11.0 to 2.12.0 ran all 40 tools on
+  Windows. The maintainer canceled it before the screen recording work,
+  which therefore needs no Windows path and no parity with a second
+  system. The code, its plan and its measurements are at tag `v2.12.0`.
 
 ## New ideas
 

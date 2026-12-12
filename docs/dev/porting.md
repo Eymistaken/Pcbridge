@@ -1,9 +1,9 @@
 # Porting pcbridge to a new system
 
 How support for a new operating system, distribution or desktop is added:
-the method the KDE/Arch, Hyprland, X11 and Windows work followed, and where
+the method the KDE/Arch, Hyprland, X11 and NixOS work followed, and where
 the code for one system lives. The first section applies to any port; the
-last one lists what is already known to need work on NixOS.
+last one lists what the NixOS port changed.
 
 Read [CLAUDE.md](../../CLAUDE.md) first, then the parts of
 [measured-facts.md](measured-facts.md) that touch what you change.
@@ -32,13 +32,13 @@ Read [CLAUDE.md](../../CLAUDE.md) first, then the parts of
 |---|---|
 | Desktop backends (compositor, windows, input routing) | `pcbridge/desktop/platforms/<os>/` |
 | The native helper (capture, input, accessibility) | `rust/crates/pcbridge-native/src/platform/<os>/`, shared logic beside it |
-| Shared OS differences (paths, processes, signals) | `pcbridge/oscompat/` |
+| File privacy, file locks, process checks | `pcbridge/oscompat.py` |
 | Which distribution this is, its package names and install command | `pcbridge/distro.py` |
 | What setup installs and checks | `pcbridge/cli/plan.py`, `pcbridge/cli/setupflow.py`, `pcbridge/cli/install.py` |
 | Health checks and their fixes | `pcbridge/cli/doctor.py` |
 | The uinput permission | `setup_uinput.sh`, and doctor's `--fix` |
 | The service units | `systemd/`, looked up by `pcbridge/relay.py` |
-| Install and upgrade | `install.sh`, `install.ps1`, `pcbridge/upgrade.py` |
+| Install and upgrade | `install.sh`, `pcbridge/upgrade.py` |
 | Finding or fetching the native helper | `pcbridge/native/discovery.py`, `pcbridge/native/fetch.py` |
 
 Code for one system stays apart from the shared code. When a shared module
@@ -47,10 +47,9 @@ commit of its own that only moves code, before the new code lands.
 
 ## The method
 
-The Windows port is the worked example: its scope is in
-[windows-scope.md](windows-scope.md), its stages in
-[windows-port-plan.md](windows-port-plan.md), its numbers in the Windows
-sections of [measured-facts.md](measured-facts.md).
+The NixOS port is the worked example: what it changed is in the last
+section, its numbers in
+[measured-facts.md](measured-facts.md#nixos-2026-12-10).
 
 1. **A test machine you can throw away.** A VM script under `scripts/dev/`
    (`arch-vm.sh` is the pattern: `create`, `start`, `provision`, `sync`,
@@ -75,8 +74,8 @@ sections of [measured-facts.md](measured-facts.md).
    a commit. "It raised no error" is not evidence; a screenshot, a window
    title, `pcbridge doctor` or a fresh process is.
 6. **CI.** Add a job for the system when it can run in a container or a
-   runner, the way `ci.yml` runs the Windows suites on a Windows runner and
-   a headless KWin in an Arch container.
+   runner, the way `ci.yml` runs a headless KWin in an Arch container and
+   `package.yml` builds against each NixOS release.
 7. **Documents.** The support table in the README, the install steps in
    [install.md](../install.md), the limits in [usage.md](../usage.md), and
    a `CHANGELOG.md` entry under *Unreleased*.

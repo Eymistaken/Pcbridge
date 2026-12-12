@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- **Windows support.** 2.12.0 was the last release with Windows support:
+  the maintainer canceled it on 2026-12-12. The Windows installer, wheel
+  and native helper are gone from the repository and from later releases,
+  and so are the Windows branches of the shared code. An installed 2.12.0
+  keeps working on Windows but gets no further updates: `pcbridge upgrade`
+  there finds no Windows wheel in newer releases. Nothing changes on
+  Linux, with one exception: `[shell] program` runs `pwsh` like any other
+  program (`pwsh -c COMMAND`), where 2.11.0 to 2.12.0 called it without a
+  profile.
+
 ## 2.12.0 - 2026-12-10
 
 ### Added

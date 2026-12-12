@@ -37,8 +37,6 @@ there by [AGENTS.md](../AGENTS.md)); it holds the rules and links here.
 | [dev/measured-facts.md](dev/measured-facts.md) | What was measured, with the numbers and the reasons |
 | [dev/desktop-rules.md](dev/desktop-rules.md) | How the desktop tools must behave; the code cites its sections |
 | [dev/porting.md](dev/porting.md) | Adding a new system; NixOS starting points |
-| [dev/windows-scope.md](dev/windows-scope.md) | What each tool does on Windows, its limits and security model |
-| [dev/windows-port-plan.md](dev/windows-port-plan.md) | The Windows port stage by stage: the worked example for any port |
 | [dev/tui-design.md](dev/tui-design.md) | The terminal UI's grid, palette, controls, logo and tabs |
 | [dev/screen-recording-plan.md](dev/screen-recording-plan.md) | Screen recording and frames for agents, stage by stage, with the decisions behind it |
 | [architecture.md](architecture.md) | Daemon, relay, layers, the native helper |

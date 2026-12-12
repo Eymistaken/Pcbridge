@@ -9,11 +9,8 @@ Wayland) drivable over MCP: 40 tools for coding-agent jobs, background
 jobs, tmux, shell and files, and, under `[desktop]`, a virtual keyboard and
 pointer plus screen reading. KDE Plasma 6 and Hyprland 0.56.2 on Arch Linux
 have VM evidence (`scripts/dev/arch-vm.sh` and `scripts/dev/hyprland-vm.sh`),
-not physical-hardware validation on this desktop. Windows 11 support (full
-parity, the maintainer's decision) is tested in a Windows 11 VM
-(`scripts/dev/windows-vm.sh`; the plan and its rules:
-[docs/dev/windows-port-plan.md](docs/dev/windows-port-plan.md)). Code for one
-system lives apart from the shared code: `pcbridge/desktop/platforms/` and
+not physical-hardware validation on this desktop. Code for one system lives
+apart from the shared code: `pcbridge/desktop/platforms/` and
 `rust/crates/pcbridge-native/src/platform/`.
 
 Since 2.0 **one resident daemon** (`pcbridge serve`, `pcbridge.service`,
@@ -189,7 +186,7 @@ code; guards limit damage, they do not make mistakes impossible.
 | [README.md](README.md) | The product page |
 | [docs/README.md](docs/README.md) | the index of every document, with a reading order |
 | [docs/](docs/) | install, usage (tool catalog, permission map), configuration, security, troubleshooting, architecture |
-| [docs/dev/](docs/dev/) | contributing, measured facts, desktop rules, porting to a new system, the Windows port, the terminal UI design |
+| [docs/dev/](docs/dev/) | contributing, measured facts, desktop rules, porting to a new system, the terminal UI design, the screen recording plan |
 | [docs/native/](docs/native/) | the Rust helper: protocol, capture, packaging, verification |
 | [gnome-extension/README.md](gnome-extension/README.md) | the extension, its emergency undo, nested development |
 | [config.example.toml](config.example.toml) | every setting, commented: the reference |

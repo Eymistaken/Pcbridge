@@ -126,28 +126,6 @@ after shows exactly what the install added. Run the installer over SSH:
 that is also the case where setup has to read the session through
 `loginctl`.
 
-### Windows 11: the test VM
-
-The Windows port ([windows-scope.md](windows-scope.md)) is tested in a
-Windows 11 VM. Download Microsoft's multi-edition x64 ISO by hand; the
-script checks it against the SHA-256 the download page publishes.
-
-```bash
-scripts/dev/windows-vm.sh create      # check the ISO; disk, TPM, UEFI vars, answer file
-scripts/dev/windows-vm.sh install     # unattended install, about 25 minutes, ends when SSH answers
-scripts/dev/windows-vm.sh sync        # copy this checkout to %USERPROFILE%\pcbridge
-scripts/dev/windows-vm.sh ssh 'cd /d %USERPROFILE%\pcbridge && .venv\Scripts\python -m unittest tests.contracts.test_oscompat'
-scripts/dev/windows-vm.sh session '.venv\Scripts\python scripts\dev\windows\probes\session_probe.py'
-```
-
-An SSH logon has no desktop: anything that captures the screen, sends
-input or asks for the foreground runs through `session`, in the logged-on
-user's session, unelevated. `type` and `key` reach the VM through QEMU
-before SSH exists. CI's `windows` job runs the modules listed in
-`tests/windows_portable.txt`; add a module there once the stage that ports
-what it tests is done (`scripts/dev/windows/probes/run_modules.py` runs
-every module on its own and says which pass).
-
 ## Testing on your own desktop: the rules
 
 You are on the machine pcbridge controls. uinput clicks and keys go wherever
@@ -210,10 +188,10 @@ The maintainer picks the version and publishes; nothing below publishes on
 its own.
 
 1. Bump the version, add the `CHANGELOG.md` entry, commit, and push a
-   `vX.Y.Z` tag. `release.yml` builds every asset (Linux wheel and
-   packages, the Windows wheel, both native helpers, `install.sh`,
-   `install.ps1`, `constraints.txt`, `sha256sums.txt`) and opens a
-   **draft** whose body is the install block and GitHub's generated notes.
+   `vX.Y.Z` tag. `release.yml` builds every asset (the wheel and the
+   packages, the native helper, the Nix files, `install.sh`,
+   `constraints.txt`, `sha256sums.txt`) and opens a **draft** whose body
+   is the install block and GitHub's generated notes.
 2. Write the release notes in a file (the `changelog` style: prose, no
    version heading), then put them on the release with the script, never
    by pasting them over the draft's body:
@@ -226,15 +204,13 @@ its own.
    `scripts/release_notes.py compose vX.Y.Z notes.md` prints the body
    without touching GitHub.
 
-The install block has one source, `.github/release-install.md`: the Linux
-`curl ... install.sh | sh` command, the Windows `irm ... install.ps1 | iex`
-command, and how to install that version on either. Its Windows lines
-appear only when the release carries a `*-win_amd64.whl`. If a body is
-replaced by hand anyway (from v2.10.0 to v2.10.3 the written notes replaced
-the whole draft and the block was lost), the `release-notes` workflow puts
-the block back on top when the release is published or edited, once a
-day for the five newest releases (editing the v2.10.x bodies started no run
-from the "edited" event), or by hand with
+The install block has one source, `.github/release-install.md`: the
+`curl ... install.sh | sh` command and how to install that version. If a
+body is replaced by hand anyway (from v2.10.0 to v2.10.3 the written notes
+replaced the whole draft and the block was lost), the `release-notes`
+workflow puts the block back on top when the release is published or edited,
+once a day for the five newest releases (editing the v2.10.x bodies started
+no run from the "edited" event), or by hand with
 `gh workflow run release-notes.yml -f tag=vX.Y.Z`.
 `scripts/release_notes.py check vX.Y.Z` says whether a release has it, and
 `tests/contracts/test_release_notes.py` checks that a composed body starts
@@ -249,13 +225,13 @@ Lessons that each cost a red CI run or a bad push once:
   `rust/`, as `native.yml` runs them. The native workflow fails on
   formatting alone (2.11.1 needed a formatting-only fix after its tag).
 - **Chain the commit to the guard tests with `&&`, never `;`**, so a
-  failing test stops the commit. A Windows stage was pushed once with a
-  failing English-only guard.
+  failing test stops the commit. A stage was pushed once with a failing
+  English-only guard.
 - **Scan for secrets:** `config.toml` is not tracked, and neither your
   password nor your static token appears in `git diff`.
-- **Known flaky jobs:** *headless KWin smoke (experimental)* and, on
-  Windows, `test_keep_awake_applies_without_a_restart` fail now and then; a
-  rerun has passed each time. Anything else that fails is a real failure.
+- **Known flaky job:** *headless KWin smoke (experimental)* fails now and
+  then; a rerun has passed each time. Anything else that fails is a real
+  failure.
 - **Documents:** a new or moved Markdown file goes into
   [docs/README.md](../README.md), and `test_doc_links.py` must pass.
 

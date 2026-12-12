@@ -186,38 +186,19 @@ Every stage ends the same way:
 
 Then the implementing session reports and waits (see the rules below).
 
-- **R. Remove Windows.** Remove every Windows-only file and every Windows
-  branch in shared code. That covers:
-  - code: `install.ps1`, `pcbridge/cli/winsetup.py`, `conpty.py`,
-    `winservice.py`, `oscompat/_windows.py`, `desktop/platforms/windows/`,
-    `dispatch_windows.rs`, `platform/windows/`;
-  - scripts and tests: `scripts/dev/windows*`, `tests/windows_portable.txt`
-    and its test, `tests/live/windows/`;
-  - CI and release: the Windows jobs, and the Windows lines of the release
-    workflow, `scripts/release_notes.py` and `.github/release-install.md`;
-  - documents: `docs/dev/windows-*.md` and the Windows parts of measured
-    facts, ROADMAP, README, CLAUDE.md, AGENTS.md, `docs/`, the
-    contributing guide and the porting guide.
-
-  Linux behavior does not change. Decide each abstraction that existed
-  only for Windows (`oscompat`, `localipc`, `supervisor`, `termhost`) by
-  risk. Collapse it where that is simple, keep a thin Linux-only facade
-  where collapsing would churn many callers, and say which choice was made
-  in the report.
+- ~~**R. Remove Windows.**~~ Done. Every Windows-only file and every
+  Windows branch in shared code is gone; what each abstraction became:
+  - `localipc`, `supervisor`, `termhost` (with `conpty`, `winservice`,
+    `jobrunner` and `winsetup`) existed only for Windows and were removed.
+    The relay connects to the Unix socket itself again.
+  - `oscompat` stays as one module, `pcbridge/oscompat.py`: file privacy,
+    file locks and process checks, with callers all over the package.
+  - The helper's device-neutral split (`src/input/`, `src/accessibility/`,
+    `src/glow/`) and `platforms/linux/` stay: they were moves only.
 
   Names that contain "window" in the sense of a desktop window are **not**
-  Windows and stay: `hyprland_windows.py`, `test_window_*`,
-  `windowcontrol.js`, `window_focus` and the rest.
-
-  Add a CHANGELOG entry under `## Unreleased`, *Removed*, saying that
-  2.12.0 was the last release with Windows support.
-
-  Done when:
-  - a `git grep` for Windows (`win32`, `msvc`, `conpty`, `install.ps1`,
-    `winservice`, `windows-vm`, `Windows 11`) finds only past CHANGELOG
-    entries and this plan;
-  - no workflow has a Windows job;
-  - every suite passes.
+  Windows: `hyprland_windows.py`, `test_window_*`, `windowcontrol.js`,
+  `window_focus` and the rest.
 - **V0. Measure (GNOME, this desktop).** Measure a continuous PipeWire
   stream from the existing session:
   - frames per second on a static screen and on a busy one (does Mutter
