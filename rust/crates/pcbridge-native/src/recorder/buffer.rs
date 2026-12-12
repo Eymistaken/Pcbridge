@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pcbridge_core::display::Monitor;
-use pcbridge_core::recording::{FrameEntry, FrameTime, HistoryLimits, StoredPicture};
+use pcbridge_core::recording::{ClipFrame, FrameEntry, FrameTime, HistoryLimits, StoredPicture};
 
 use super::{ContinuousSource, EndReason, Recorder, RecorderCounts, monotonic_ns, wall_ms};
 use crate::glow::appearance;
@@ -117,6 +117,10 @@ pub trait BufferService: Send + Sync + std::fmt::Debug {
     fn status(&self) -> Option<BufferStatus>;
 
     fn picture(&self, number: u64) -> Option<StoredPicture>;
+
+    /// The last `seconds` of the running history, to be frozen into a
+    /// recording; `None` when none runs.
+    fn clip(&self, seconds: u32) -> Option<Vec<ClipFrame>>;
 
     /// End it for `reason`, free what it held and stop its share. True when
     /// one was running.
@@ -319,6 +323,12 @@ impl<B: ScreenCastBus + Send, S: ContinuousSource> BufferService for ScreenBuffe
 
     fn picture(&self, number: u64) -> Option<StoredPicture> {
         self.current()?.recorder.picture(number)
+    }
+
+    fn clip(&self, seconds: u32) -> Option<Vec<ClipFrame>> {
+        self.current()?
+            .recorder
+            .with_history(|history| history.clip(seconds, monotonic_ns()))
     }
 
     fn close_because(&self, reason: EndReason) -> bool {

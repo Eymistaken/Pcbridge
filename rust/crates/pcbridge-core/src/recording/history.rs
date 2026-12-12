@@ -91,6 +91,13 @@ pub struct StoredPicture {
 }
 
 impl StoredPicture {
+    /// The frames that rebuild a picture, read back from wherever they were
+    /// kept: the full picture first, `entry`'s own frame last.
+    #[must_use]
+    pub fn from_blocks(entry: FrameEntry, blocks: Vec<Arc<[u8]>>) -> Self {
+        Self { entry, blocks }
+    }
+
     /// Decode the picture: at most one segment of frames.
     pub fn decode(&self) -> Result<RgbaFrame, RecordingError> {
         let mut picture = Picture::sized(self.entry.width, self.entry.height)?;
@@ -113,6 +120,16 @@ impl StoredPicture {
                 .collect(),
         })
     }
+}
+
+/// One frame of a clip taken out of the history.
+#[derive(Clone, Debug)]
+pub struct ClipFrame {
+    pub entry: FrameEntry,
+    pub block: Arc<[u8]>,
+    /// Older than the clip: kept only so that the frames after it can be
+    /// rebuilt, never shown.
+    pub before: bool,
 }
 
 /// Frames go in at the end and leave at the front, a segment at a time.
@@ -275,6 +292,48 @@ impl History {
         }
         entries.sort_by_key(|entry| (entry.at.monotonic_ns, entry.number));
         entries
+    }
+
+    /// The last `seconds` of every stream, to be kept somewhere else: per
+    /// stream, the frame that was on the screen when the clip begins and every
+    /// one after it, and before them the frames back to the full picture they
+    /// build on (`before`). Oldest first by time; the blocks are shared, not
+    /// copied.
+    #[must_use]
+    pub fn clip(&self, seconds: u32, now_ns: i64) -> Vec<ClipFrame> {
+        let oldest = self
+            .window_start(now_ns)
+            .max(now_ns.saturating_sub(i64::from(seconds) * SECOND_NS));
+        let mut frames: Vec<ClipFrame> = Vec::new();
+        for track in &self.tracks {
+            let held: Vec<&StoredFrame> = track
+                .segments
+                .iter()
+                .flat_map(|segment| &segment.frames)
+                .collect();
+            if held.is_empty() {
+                continue;
+            }
+            let inside = held.partition_point(|frame| frame.entry.at.monotonic_ns < oldest);
+            // The frame on the screen when the clip begins, then back to the
+            // full picture it builds on.
+            let shown = inside.saturating_sub(1);
+            let Some(start) = held[..=shown].iter().rposition(|frame| frame.entry.key) else {
+                continue;
+            };
+            frames.extend(
+                held[start..]
+                    .iter()
+                    .enumerate()
+                    .map(|(at, frame)| ClipFrame {
+                        entry: frame.entry.clone(),
+                        block: Arc::clone(&frame.block),
+                        before: start + at < shown,
+                    }),
+            );
+        }
+        frames.sort_by_key(|frame| (frame.entry.at.monotonic_ns, frame.entry.number));
+        frames
     }
 
     /// What is needed to rebuild the picture of frame `number`, or `None`

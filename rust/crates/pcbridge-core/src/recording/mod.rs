@@ -43,7 +43,9 @@ mod history;
 
 pub use compare::{FrameComparer, TileUpdate};
 pub use encode::{Change, Encoded, Encoder, MAX_BOXES};
-pub use history::{FrameEntry, FrameTime, History, HistoryLimits, SEGMENT_SECONDS, StoredPicture};
+pub use history::{
+    ClipFrame, FrameEntry, FrameTime, History, HistoryLimits, SEGMENT_SECONDS, StoredPicture,
+};
 
 use crate::frame::{FrameError, MAX_PIXELS};
 

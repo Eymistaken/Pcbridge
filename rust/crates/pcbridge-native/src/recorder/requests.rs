@@ -241,6 +241,14 @@ pub fn end_json(reason: &EndReason) -> Value {
             "the display layout changed: open it again for the new layout".to_owned()
         }
         EndReason::Requested => "it was closed".to_owned(),
+        EndReason::Duration => "the duration it was asked for ran out".to_owned(),
+        EndReason::Ceiling => "it reached the longest a recording may run".to_owned(),
+        EndReason::Size => "it reached the size limit of one recording".to_owned(),
+        EndReason::TotalSize => "all recordings together reached their size limit".to_owned(),
+        EndReason::DiskFull => "the disk's free space fell to the floor".to_owned(),
+        EndReason::HelperStopped => {
+            "the helper stopped: the desktop grant closed or the server stopped".to_owned()
+        }
     };
     json!({"code": reason.code(), "message": message})
 }

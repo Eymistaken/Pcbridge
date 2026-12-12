@@ -4,7 +4,7 @@
 use pcbridge_core::frame::{FrameError, FrameSpec, PixelFormat};
 use pcbridge_core::recording::{
     Encoded, Encoder, FrameComparer, FrameTime, GLOW_STEP, History, HistoryLimits, MAX_BOXES,
-    PixelBox, RecordingError, TILE,
+    PixelBox, RecordingError, StoredPicture, TILE,
 };
 
 const SECOND: i64 = 1_000_000_000;
@@ -510,6 +510,55 @@ fn the_time_limit_keeps_the_whole_window_and_what_was_on_screen_before_it() {
             .picture(entries[0].number - 1, now)
             .is_none()
     );
+}
+
+#[test]
+fn a_clip_rebuilds_every_frame_it_shows_from_its_own_blocks() {
+    let mut pipeline = Pipeline::new(ROOMY, 0);
+    let mut screen = Screen::new(64, 64);
+    let mut pictures = Vec::new();
+    // One frame a second for 30 s: a full picture at 0, 10 and 20 s.
+    for second in 0..30_i64 {
+        screen.set(second as u32, 5, [second as u8 + 1, 2, 3]);
+        let number = pipeline.push(&screen, second * SECOND).expect("changed");
+        pictures.push((number, screen.rgba()));
+    }
+    let now = 29 * SECOND;
+    let clip = pipeline.history.clip(5, now);
+    // The window is 24 s to 29 s; 23 s was on the screen when it began, and
+    // it builds on the full picture of 20 s.
+    let shown: Vec<_> = clip.iter().filter(|frame| !frame.before).collect();
+    assert_eq!(shown.len(), 7);
+    assert_eq!(shown[0].entry.at.monotonic_ns, 23 * SECOND);
+    assert_eq!(clip[0].entry.at.monotonic_ns, 20 * SECOND);
+    assert!(clip[0].entry.key && clip[0].before);
+    assert_eq!(clip.len(), 10);
+    // Each one rebuilt from the clip alone, as a reader of a file would.
+    for (at, frame) in clip.iter().enumerate() {
+        let key = clip[..=at]
+            .iter()
+            .rposition(|frame| frame.entry.key)
+            .expect("a key");
+        let blocks = clip[key..=at]
+            .iter()
+            .map(|frame| frame.block.clone())
+            .collect();
+        let picture = StoredPicture::from_blocks(frame.entry.clone(), blocks)
+            .decode()
+            .expect("decodes");
+        let expected = &pictures
+            .iter()
+            .find(|(number, _)| *number == frame.entry.number)
+            .expect("pushed")
+            .1;
+        assert_eq!(&picture.pixels, expected, "frame {}", frame.entry.number);
+    }
+    // A clip longer than the history gives what the history holds.
+    assert_eq!(
+        pipeline.history.clip(600, now).len(),
+        pipeline.history.entries(now).len()
+    );
+    assert!(History::new(ROOMY, 2).clip(5, now).is_empty());
 }
 
 #[test]

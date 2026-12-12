@@ -56,13 +56,19 @@ use crate::platform::linux::session::{
     CaptureSession, CursorMode, OpenOutcome, SessionFailure, SessionHandle,
 };
 use crate::platform::linux::x11::{WindowInfo, X11};
+use crate::recorder::record_requests::{
+    BufferClipParams, RecordFrameParams, RecordStartParams, record_frame_reply, record_gone,
+    record_status_json, recording_files, recording_running,
+};
 use crate::recorder::requests::{
     BufferFrameParams, BufferGrantParams, BufferIndexParams, BufferOpenParams, BufferReadParams,
     frame_gone, frame_reply, index_reply, monitors_json, not_open, status_json,
 };
+
 use crate::recorder::{
     BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, EndReason,
-    ScreenBuffer, ask_for,
+    RecordingRequest, RecordingService, RecordingStartError, ScreenBuffer, ScreenRecorder, Track,
+    ask_for, clip_to_files, read_picture, recordings_root,
 };
 
 #[derive(Debug)]
@@ -125,6 +131,7 @@ impl BackendMode {
                 // asks only a helper that offers it.
                 if DesktopKind::detect() == DesktopKind::Gnome {
                     features.insert(3, "capture.buffer");
+                    features.insert(4, "capture.record");
                 }
                 features
             }
@@ -133,6 +140,7 @@ impl BackendMode {
                 "test.fixture",
                 "test.lease",
                 "capture.buffer",
+                "capture.record",
                 "input.keyboard",
                 "input.pointer",
                 "input.pointer_relative",
@@ -353,6 +361,10 @@ pub struct Dispatcher {
     /// created by the first `capture.buffer_open` and registered with the
     /// lifecycle, which ends it fail-closed.
     buffer: Option<Arc<dyn BufferService>>,
+    /// Recordings on disk: a Mutter session and PipeWire loop of their own,
+    /// created by the first `capture.record_start` and registered with the
+    /// lifecycle, which ends a running one fail-closed.
+    recorder: Option<Arc<dyn RecordingService>>,
     /// Created only by the first explicit native keyboard request. Capability
     /// probes never open `/dev/uinput`.
     keyboard: Option<(u64, Arc<dyn KeyboardService>)>,
@@ -387,6 +399,7 @@ impl Dispatcher {
             display: None,
             capture: None,
             buffer: None,
+            recorder: None,
             keyboard: None,
             pointer: None,
             relative: None,
@@ -473,6 +486,11 @@ impl Dispatcher {
             "capture.buffer_index" => self.buffer_index(request.id, request.params),
             "capture.buffer_frame" => self.buffer_frame(request.id, request.params),
             "capture.buffer_close" => self.buffer_close(request.id),
+            "capture.buffer_clip" => self.buffer_clip(request.id, request.params),
+            "capture.record_start" => self.record_start(request.id, request.params),
+            "capture.record_status" => self.record_status(request.id),
+            "capture.record_stop" => self.record_stop(request.id),
+            "capture.record_frame" => self.record_frame(request.id, request.params),
             "input.keyboard.ensure" => self.keyboard_ensure(request.id, request.params),
             "input.keyboard.key" => {
                 self.keyboard_action(request.id, request.params, KeyAction::Key)
@@ -547,6 +565,7 @@ impl Dispatcher {
                 Err(message) => self.error(request.id, "INVALID_PARAMS", message, None),
             },
             "shutdown" => {
+                self.close_recording();
                 self.close_buffer();
                 self.close_keyboard();
                 self.close_pointer();
@@ -1423,6 +1442,314 @@ impl Dispatcher {
     fn close_buffer(&mut self) {
         if let Some(buffer) = &self.buffer {
             buffer.close();
+        }
+    }
+
+    /// The helper stops: a running recording ends with `HELPER_STOPPED`, its
+    /// files complete before the answer goes out.
+    fn close_recording(&mut self) {
+        if let Some(recorder) = &self.recorder {
+            recorder.stop_because(EndReason::HelperStopped);
+        }
+    }
+
+    /// The recorder, created on first use.
+    fn screen_recorder(&mut self) -> Result<Arc<dyn RecordingService>, ErrorBody> {
+        if let Some(recorder) = &self.recorder {
+            return Ok(Arc::clone(recorder));
+        }
+        let unavailable = |message: String| ErrorBody {
+            code: "BACKEND_UNAVAILABLE".to_owned(),
+            message,
+            retryable: true,
+            category: "capability".to_owned(),
+        };
+        let lifecycle = self
+            .lifecycle
+            .as_ref()
+            .expect("initialized dispatcher has a lifecycle");
+        let recorder: Arc<dyn RecordingService> = match &self.mode {
+            #[cfg(feature = "test-harness")]
+            BackendMode::DeterministicTest => {
+                use crate::recorder::fixture::{FixtureBus, FixtureSource};
+                let recorder = Arc::new(ScreenRecorder::new(
+                    SessionHandle::new(CaptureSession::new(FixtureBus::default())),
+                    FixtureSource::default(),
+                ));
+                lifecycle.register_fail_closed(Arc::clone(&recorder) as Arc<dyn FailClosed>);
+                recorder
+            }
+            BackendMode::Production { .. } => {
+                use crate::platform::linux::continuous::PipeWireContinuous;
+                use crate::platform::linux::session::MutterScreenCast;
+                let bus = MutterScreenCast::connect().map_err(|error| {
+                    unavailable(format!("Mutter ScreenCast unavailable: {error}"))
+                })?;
+                let source =
+                    PipeWireContinuous::new().map_err(|error| unavailable(error.to_string()))?;
+                let recorder = Arc::new(ScreenRecorder::new(
+                    SessionHandle::new(CaptureSession::new(bus)),
+                    source,
+                ));
+                lifecycle.register_fail_closed(Arc::clone(&recorder) as Arc<dyn FailClosed>);
+                recorder
+            }
+        };
+        self.recorder = Some(Arc::clone(&recorder));
+        Ok(recorder)
+    }
+
+    fn state_dir_or_error(&self) -> Result<PathBuf, ErrorBody> {
+        self.state_dir.clone().ok_or_else(|| ErrorBody {
+            code: "BACKEND_UNAVAILABLE".to_owned(),
+            message: "the helper was given no state directory".to_owned(),
+            retryable: false,
+            category: "capability".to_owned(),
+        })
+    }
+
+    fn record_start(&mut self, id: String, params: Value) -> DispatchOutcome {
+        let params = match Self::parse::<RecordStartParams>(params) {
+            Ok(params) => params,
+            Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
+        };
+        if let Err(message) = params.validate() {
+            return self.error(id, "INVALID_PARAMS", message, None);
+        }
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        let monitors = match self.buffer_monitors(&params.topology_id) {
+            Ok(monitors) => monitors,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let tracks: Vec<Track> = if let Some(region) = params.region {
+            match monitors
+                .iter()
+                .find_map(|monitor| Track::region(monitor, region))
+            {
+                Some(track) => vec![track],
+                None => {
+                    return self.error(
+                        id,
+                        "INVALID_PARAMS",
+                        "region must lie wholly inside one monitor",
+                        None,
+                    );
+                }
+            }
+        } else if let Some(wanted) = &params.monitors {
+            let mut tracks = Vec::new();
+            for index in wanted {
+                match monitors.iter().find(|monitor| monitor.index == *index) {
+                    Some(monitor)
+                        if !tracks
+                            .iter()
+                            .any(|track: &Track| track.monitor.index == *index) =>
+                    {
+                        tracks.push(Track::whole(monitor));
+                    }
+                    Some(_) => {}
+                    None => {
+                        return self.error(
+                            id,
+                            "INVALID_PARAMS",
+                            format!("monitor {index} is not in the layout"),
+                            None,
+                        );
+                    }
+                }
+            }
+            tracks
+        } else {
+            monitors.iter().map(Track::whole).collect()
+        };
+        let state_dir = match self.state_dir_or_error() {
+            Ok(state_dir) => state_dir,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let recorder = match self.screen_recorder() {
+            Ok(recorder) => recorder,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let request = RecordingRequest {
+            tracks,
+            topology_id: params.topology_id.clone(),
+            cursor: CursorMode::embedded(params.include_pointer),
+            fps: params.fps,
+            limits: params.space.limits(params.max_seconds, params.duration),
+        };
+        let lifecycle = self
+            .lifecycle
+            .as_ref()
+            .expect("initialized dispatcher has a lifecycle");
+        match recorder.start(&request, &state_dir, lifecycle) {
+            Ok(files) => self.success(
+                id,
+                json!({
+                    "id": files.id,
+                    "dir": files.dir,
+                    "fps": request.fps,
+                    "asked_fps": request.asked_fps(),
+                    "max_seconds": request.limits.max_seconds,
+                    "duration_s": request.limits.duration.then_some(request.limits.max_seconds),
+                    "max_bytes": request.limits.max_bytes,
+                    "include_pointer": params.include_pointer,
+                    "tracks": request
+                        .tracks
+                        .iter()
+                        .enumerate()
+                        .map(|(at, track)| track.json(at))
+                        .collect::<Vec<_>>(),
+                    "backend": match &self.mode {
+                        BackendMode::Production { .. } => MUTTER_BACKEND,
+                        #[cfg(feature = "test-harness")]
+                        BackendMode::DeterministicTest => "test.fake",
+                    },
+                }),
+                None,
+            ),
+            Err(RecordingStartError::Running(running)) => {
+                self.typed_error(id, recording_running(&running))
+            }
+            Err(RecordingStartError::Files(message)) => {
+                self.typed_error(id, recording_files(message))
+            }
+            Err(RecordingStartError::Capture(BufferError::Session(error))) => {
+                self.native_capture_error(id, NativeCaptureError::Session(error))
+            }
+            Err(RecordingStartError::Capture(BufferError::Capture(error))) => {
+                self.native_capture_error(id, NativeCaptureError::Capture(error))
+            }
+        }
+    }
+
+    /// Needs no grant: it shows no pixels.
+    fn record_status(&mut self, id: String) -> DispatchOutcome {
+        // The host may read the index next: it shows what is counted here.
+        if let Some(recorder) = &self.recorder {
+            recorder.flush();
+        }
+        let status = self
+            .recorder
+            .as_ref()
+            .and_then(|recorder| recorder.status());
+        self.success(id, record_status_json(status.as_ref()), None)
+    }
+
+    /// Needs no grant: stopping is always allowed. Answers once the files
+    /// are complete (a few seconds at most).
+    fn record_stop(&mut self, id: String) -> DispatchOutcome {
+        let stopped = self
+            .recorder
+            .as_ref()
+            .is_some_and(|recorder| recorder.stop_because(EndReason::Requested));
+        let status = self
+            .recorder
+            .as_ref()
+            .and_then(|recorder| recorder.status());
+        let mut answer = record_status_json(status.as_ref());
+        answer["stopped"] = json!(stopped);
+        self.success(id, answer, None)
+    }
+
+    fn record_frame(&mut self, id: String, params: Value) -> DispatchOutcome {
+        let params = match Self::parse::<RecordFrameParams>(params) {
+            Ok(params) => params,
+            Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
+        };
+        if let Err(message) = params.validate() {
+            return self.error(id, "INVALID_PARAMS", message, None);
+        }
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        let state_dir = match self.state_dir_or_error() {
+            Ok(state_dir) => state_dir,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let dir = state_dir.join("recordings").join(&params.id);
+        if let Some(recorder) = &self.recorder {
+            recorder.flush();
+        }
+        let found = match read_picture(&dir, params.number) {
+            Ok(found) => found,
+            Err(error) => {
+                return self.typed_error(
+                    id,
+                    record_gone(format!("recording {} cannot be read: {error}", params.id)),
+                );
+            }
+        };
+        let Some((line, picture)) = found else {
+            return self.typed_error(
+                id,
+                record_gone(format!(
+                    "frame {} is not in recording {}",
+                    params.number, params.id
+                )),
+            );
+        };
+        let (result, png) = match record_frame_reply(&dir, &line, &picture) {
+            Ok(reply) => reply,
+            Err(error) => return self.typed_error(id, error),
+        };
+        // Decoding takes time; a revoke in between keeps the pixels here.
+        if let Err(error) = self.buffer_grant(&params.grant) {
+            return self.typed_error(id, error);
+        }
+        self.success_binary(id, result, png)
+    }
+
+    fn buffer_clip(&mut self, id: String, params: Value) -> DispatchOutcome {
+        let params = match Self::parse::<BufferClipParams>(params) {
+            Ok(params) => params,
+            Err(message) => return self.error(id, "INVALID_PARAMS", message, None),
+        };
+        if let Err(message) = params.validate() {
+            return self.error(id, "INVALID_PARAMS", message, None);
+        }
+        if let Err(error) = self.buffer_read(&params.read) {
+            return self.typed_error(id, error);
+        }
+        let (buffer, status) = match self.running_buffer() {
+            Ok(running) => running,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let state_dir = match self.state_dir_or_error() {
+            Ok(state_dir) => state_dir,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let now = pcbridge_core::recording::FrameTime {
+            monotonic_ns: crate::recorder::monotonic_ns(),
+            wall_ms: crate::recorder::wall_ms(),
+        };
+        let frames = buffer.clip(params.seconds).unwrap_or_default();
+        if frames.iter().all(|frame| frame.before) {
+            return self.typed_error(
+                id,
+                record_gone("the screen history holds no frame yet".to_owned()),
+            );
+        }
+        if let Err(error) = recordings_root(&state_dir) {
+            return self.typed_error(id, recording_files(error.to_string()));
+        }
+        let limits = params.space.limits(params.seconds, true);
+        match clip_to_files(&state_dir, &status, &frames, params.seconds, limits, now) {
+            Ok((files, count, bytes)) => self.success(
+                id,
+                json!({
+                    "id": files.id,
+                    "dir": files.dir,
+                    "seconds": params.seconds,
+                    "frames": frames.iter().filter(|frame| !frame.before).count(),
+                    "written": count,
+                    "bytes": bytes,
+                    "monitors": monitors_json(&status.request.monitors),
+                }),
+                None,
+            ),
+            Err(error) => self.typed_error(id, recording_files(error.to_string())),
         }
     }
 
@@ -2921,6 +3248,7 @@ impl Dispatcher {
 
 impl Drop for Dispatcher {
     fn drop(&mut self) {
+        self.close_recording();
         self.close_buffer();
         self.close_keyboard();
         self.close_pointer();
@@ -3180,6 +3508,7 @@ mod tests {
         ];
         if DesktopKind::detect() == DesktopKind::Gnome {
             expected.insert(3, "capture.buffer");
+            expected.insert(4, "capture.record");
         }
         assert_eq!(mode.features(), expected);
         let monitor = &capabilities["capabilities"][0];

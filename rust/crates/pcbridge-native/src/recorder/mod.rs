@@ -23,7 +23,10 @@
 mod buffer;
 #[cfg(feature = "test-harness")]
 pub mod fixture;
+pub mod record_requests;
+mod recording;
 pub mod requests;
+mod store;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -33,12 +36,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pcbridge_core::frame::FrameSpec;
 use pcbridge_core::recording::{
-    Encoder, FrameComparer, FrameEntry, FrameTime, History, HistoryLimits, RecordingError,
+    Encoded, Encoder, FrameComparer, FrameEntry, FrameTime, History, HistoryLimits, RecordingError,
     StoredPicture, TileUpdate,
 };
 
 pub use buffer::{
     BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, ScreenBuffer, ask_for,
+};
+pub use recording::{
+    RecordingFiles, RecordingRequest, RecordingService, RecordingStartError, RecordingStatus,
+    ScreenRecorder, clip_to_files,
+};
+pub use store::{
+    Crop, FileStore, IndexLine, RecordingLimits, Track, free_bytes, read_index, read_picture,
+    recordings_root, valid_id,
 };
 
 use crate::lifecycle::LifecycleFailure;
@@ -103,6 +114,19 @@ pub enum EndReason {
     /// the boxes of the index would no longer be on the global canvas.
     Layout,
     Requested,
+    /// A recording on disk: the duration it was asked for ran out.
+    Duration,
+    /// A recording on disk: it reached the longest a recording may run.
+    Ceiling,
+    /// A recording on disk: it reached its own byte limit.
+    Size,
+    /// A recording on disk: all recordings together reached their limit.
+    TotalSize,
+    /// A recording on disk: the disk's free space fell to the floor.
+    DiskFull,
+    /// The helper stopped (`shutdown`, the host went away): the grant it was
+    /// started for has closed, or the server stopped.
+    HelperStopped,
 }
 
 impl EndReason {
@@ -113,8 +137,83 @@ impl EndReason {
             Self::Stream(_) => "STREAM_ENDED",
             Self::Layout => "DISPLAY_CHANGED",
             Self::Requested => "REQUESTED",
+            Self::Duration => "DURATION",
+            Self::Ceiling => "CEILING",
+            Self::Size => "SIZE_LIMIT",
+            Self::TotalSize => "TOTAL_LIMIT",
+            Self::DiskFull => "DISK_FLOOR",
+            Self::HelperStopped => "HELPER_STOPPED",
         }
     }
+}
+
+/// What became of one frame handed to a [`FrameStore`].
+#[derive(Debug, Eq, PartialEq)]
+pub enum Kept {
+    /// Kept under this number.
+    Number(u64),
+    /// Not kept, and the recording goes on: a full picture larger than the
+    /// limit, or a frame that builds on one that is gone.
+    Unkept,
+    /// Not kept: the recording must end.
+    End(EndReason),
+}
+
+/// Where the compressed frames of a recording go: the history in memory, or
+/// a file.
+pub trait FrameStore: Send + 'static {
+    /// Must the next frame of `track`, taken at `at_ns`, be a full picture?
+    fn wants_key(&self, track: usize, at_ns: i64) -> bool;
+
+    fn push(&mut self, track: usize, encoded: Encoded, at: FrameTime, lost: u32) -> Kept;
+
+    /// Called while no frame comes, every [`Self::tick_interval`].
+    fn tick(&mut self, now_ns: i64) -> Option<EndReason>;
+
+    fn tick_interval(&self) -> Duration;
+
+    fn bytes(&self) -> usize;
+
+    /// Does an end from outside (a stop, a revoke) let the worker write what
+    /// is already queued first? The history is freed at once instead: what
+    /// it holds is gone with the grant, while a file keeps what was recorded.
+    fn drains(&self) -> bool {
+        false
+    }
+}
+
+impl FrameStore for History {
+    fn wants_key(&self, track: usize, at_ns: i64) -> bool {
+        Self::wants_key(self, track, at_ns)
+    }
+
+    fn push(&mut self, track: usize, encoded: Encoded, at: FrameTime, lost: u32) -> Kept {
+        Self::push(self, track, encoded, at, lost).map_or(Kept::Unkept, Kept::Number)
+    }
+
+    fn tick(&mut self, now_ns: i64) -> Option<EndReason> {
+        self.trim(now_ns);
+        None
+    }
+
+    fn tick_interval(&self) -> Duration {
+        TRIM_INTERVAL
+    }
+
+    fn bytes(&self) -> usize {
+        Self::bytes(self)
+    }
+}
+
+/// A part of a monitor to keep instead of the whole picture, in the
+/// monitor's own logical pixels, and whether a change of the frame size ends
+/// the recording.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct StreamShape {
+    pub crop: Option<Crop>,
+    /// A recording's boxes are written out as they come, converted with the
+    /// layout it started with: a new frame size means a new mode or scale.
+    pub fixed_size: bool,
 }
 
 /// `CLOCK_MONOTONIC` in nanoseconds: the clock of PipeWire's presentation
@@ -153,8 +252,16 @@ struct Job {
     lost: u32,
 }
 
-struct Shared {
-    state: Mutex<State>,
+type Finish<S> = Box<dyn Fn(S, &EndReason) + Send + Sync>;
+
+struct Shared<S: FrameStore> {
+    state: Mutex<State<S>>,
+    /// What happens to the store once the recording is over: dropped (the
+    /// history), or finished and closed (a file).
+    finish: Finish<S>,
+    /// An end from outside lets the worker write what is already queued
+    /// first (a file), instead of freeing the store at once (the history).
+    drain: bool,
     /// Read by the transport and the worker on every frame, so that neither
     /// does work for a recording that is over.
     ended: AtomicBool,
@@ -165,37 +272,62 @@ struct Shared {
 }
 
 /// `history` is `None` exactly when `end` is set.
-struct State {
-    history: Option<History>,
+struct State<S> {
+    history: Option<S>,
     end: Option<EndReason>,
 }
 
-impl Shared {
-    fn state(&self) -> MutexGuard<'_, State> {
+impl<S: FrameStore> Shared<S> {
+    fn state(&self) -> MutexGuard<'_, State<S>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The first reason stays.
+    /// The first reason stays. Unless the store drains, it is let go at
+    /// once; otherwise the worker lets go of it once the queue is empty.
     fn end(&self, reason: EndReason) {
         self.ended.store(true, Ordering::Release);
-        let dropped = {
+        {
             let mut state = self.state();
             if state.end.is_none() {
                 state.end = Some(reason);
             }
-            state.history.take()
+        }
+        if !self.drain {
+            self.release();
+        }
+    }
+
+    fn is_over(&self) -> bool {
+        self.state().end.is_some()
+    }
+
+    /// Hand the store of a recording that is over to `finish`.
+    fn release(&self) {
+        let (store, reason) = {
+            let mut state = self.state();
+            (state.history.take(), state.end.clone())
         };
-        // Freeing up to the byte limit happens outside the lock.
-        drop(dropped);
+        // Freeing up to the byte limit, or closing a file, happens outside
+        // the lock.
+        if let (Some(store), Some(reason)) = (store, reason) {
+            (self.finish)(store, &reason);
+        }
+    }
+
+    /// End for `reason` and let go of the store now, queue or not.
+    fn end_now(&self, reason: EndReason) {
+        self.end(reason);
+        self.release();
     }
 }
 
-/// One recording in memory: the worker thread and the history it fills.
-pub struct Recorder {
-    shared: Arc<Shared>,
+/// One recording: the worker thread and the store it fills, the history in
+/// memory unless said otherwise.
+pub struct Recorder<S: FrameStore = History> {
+    shared: Arc<Shared<S>>,
 }
 
-impl std::fmt::Debug for Recorder {
+impl<S: FrameStore> std::fmt::Debug for Recorder<S> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Recorder")
@@ -219,7 +351,7 @@ pub struct RecorderCounts {
     pub unkept: u64,
 }
 
-impl Recorder {
+impl Recorder<History> {
     /// Start the worker. One stream per entry of `glow_depths` (how far the
     /// grant's glow reaches into that picture, in its pixels).
     ///
@@ -228,59 +360,13 @@ impl Recorder {
         limits: HistoryLimits,
         glow_depths: &[u32],
     ) -> Result<(Self, Box<dyn FrameSink>), CaptureError> {
-        let encoder = Encoder::new(glow_depths)
-            .map_err(|error| CaptureError::Unavailable(error.to_string()))?;
-        let tracks = glow_depths.len();
-        let shared = Arc::new(Shared {
-            state: Mutex::new(State {
-                history: Some(History::new(limits, glow_depths.len())),
-                end: None,
-            }),
-            ended: AtomicBool::new(false),
-            waiting: AtomicUsize::new(0),
-            delivered: AtomicU64::new(0),
-            lost: AtomicU64::new(0),
-            unkept: AtomicU64::new(0),
-        });
-        let (jobs, received) = mpsc::sync_channel(QUEUE);
-        let worker = Arc::clone(&shared);
-        thread::Builder::new()
-            .name(format!("pcbridge-recorder-{}", std::process::id()))
-            .spawn(move || work(&worker, encoder, &received, tracks))
-            .map_err(|error| CaptureError::Unavailable(error.to_string()))?;
-        let sink = Sink {
-            shared: Arc::clone(&shared),
-            jobs,
-            streams: glow_depths.iter().map(|_| Stream::default()).collect(),
-        };
-        Ok((Self { shared }, Box::new(sink)))
-    }
-
-    /// End the recording and free everything it kept. Idempotent; returns at
-    /// once.
-    pub fn end(&self, reason: EndReason) {
-        self.shared.end(reason);
-    }
-
-    /// Why it is over, or `None` while it runs.
-    #[must_use]
-    pub fn end_reason(&self) -> Option<EndReason> {
-        self.shared.state().end.clone()
-    }
-
-    #[must_use]
-    pub fn counts(&self) -> RecorderCounts {
-        RecorderCounts {
-            bytes: self
-                .shared
-                .state()
-                .history
-                .as_ref()
-                .map_or(0, History::bytes),
-            delivered: self.shared.delivered.load(Ordering::Relaxed),
-            lost: self.shared.lost.load(Ordering::Relaxed),
-            unkept: self.shared.unkept.load(Ordering::Relaxed),
-        }
+        let shapes = vec![StreamShape::default(); glow_depths.len()];
+        Self::start_with(
+            History::new(limits, glow_depths.len()),
+            glow_depths,
+            &shapes,
+            Box::new(|history, _| drop(history)),
+        )
     }
 
     /// The change index as of now; empty once the recording is over.
@@ -309,6 +395,96 @@ impl Recorder {
             .as_ref()?
             .picture(number, monotonic_ns())
     }
+
+    /// Run `read` on the history while the recording runs.
+    pub fn with_history<T>(&self, read: impl FnOnce(&History) -> T) -> Option<T> {
+        self.shared.state().history.as_ref().map(read)
+    }
+}
+
+impl<S: FrameStore> Recorder<S> {
+    /// Start the worker for `store`. One stream per entry of `glow_depths`
+    /// and of `shapes`. `finish` gets the store once the recording is over,
+    /// on the thread that ended it.
+    pub fn start_with(
+        store: S,
+        glow_depths: &[u32],
+        shapes: &[StreamShape],
+        finish: Finish<S>,
+    ) -> Result<(Self, Box<dyn FrameSink>), CaptureError> {
+        let encoder = Encoder::new(glow_depths)
+            .map_err(|error| CaptureError::Unavailable(error.to_string()))?;
+        let tracks = glow_depths.len();
+        let drain = store.drains();
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                history: Some(store),
+                end: None,
+            }),
+            finish,
+            drain,
+            ended: AtomicBool::new(false),
+            waiting: AtomicUsize::new(0),
+            delivered: AtomicU64::new(0),
+            lost: AtomicU64::new(0),
+            unkept: AtomicU64::new(0),
+        });
+        let (jobs, received) = mpsc::sync_channel(QUEUE);
+        let worker = Arc::clone(&shared);
+        thread::Builder::new()
+            .name(format!("pcbridge-recorder-{}", std::process::id()))
+            .spawn(move || work(&worker, encoder, &received, tracks))
+            .map_err(|error| CaptureError::Unavailable(error.to_string()))?;
+        let sink = Sink {
+            shared: Arc::clone(&shared),
+            jobs,
+            streams: shapes
+                .iter()
+                .map(|shape| Stream {
+                    shape: *shape,
+                    ..Stream::default()
+                })
+                .collect(),
+        };
+        Ok((Self { shared }, Box::new(sink)))
+    }
+
+    /// End the recording and free everything it kept. Idempotent; returns at
+    /// once.
+    pub fn end(&self, reason: EndReason) {
+        self.shared.end(reason);
+    }
+
+    /// Why it is over, or `None` while it runs.
+    #[must_use]
+    pub fn end_reason(&self) -> Option<EndReason> {
+        self.shared.state().end.clone()
+    }
+
+    #[must_use]
+    pub fn counts(&self) -> RecorderCounts {
+        RecorderCounts {
+            bytes: self
+                .shared
+                .state()
+                .history
+                .as_ref()
+                .map_or(0, FrameStore::bytes),
+            delivered: self.shared.delivered.load(Ordering::Relaxed),
+            lost: self.shared.lost.load(Ordering::Relaxed),
+            unkept: self.shared.unkept.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Run `read` on the store while the recording runs.
+    pub fn with_store<T>(&self, read: impl FnOnce(&S) -> T) -> Option<T> {
+        self.shared.state().history.as_ref().map(read)
+    }
+
+    /// Run `change` on the store while the recording runs.
+    pub fn with_store_mut<T>(&self, change: impl FnOnce(&mut S) -> T) -> Option<T> {
+        self.shared.state().history.as_mut().map(change)
+    }
 }
 
 #[derive(Default)]
@@ -316,16 +492,19 @@ struct Stream {
     comparer: FrameComparer,
     last_ns: i64,
     lost: u32,
+    shape: StreamShape,
+    /// The first frame's size, for `StreamShape::fixed_size`.
+    size: Option<(u32, u32)>,
 }
 
 /// The transport's end of a recording.
-struct Sink {
-    shared: Arc<Shared>,
+struct Sink<S: FrameStore> {
+    shared: Arc<Shared<S>>,
     jobs: SyncSender<Job>,
     streams: Vec<Stream>,
 }
 
-impl FrameSink for Sink {
+impl<S: FrameStore> FrameSink for Sink<S> {
     fn frame(&mut self, stream: usize, view: &FrameView<'_>) {
         if self.shared.ended.load(Ordering::Acquire) {
             return;
@@ -334,6 +513,30 @@ impl FrameSink for Sink {
             return;
         };
         self.shared.delivered.fetch_add(1, Ordering::Relaxed);
+        if state.shape.fixed_size {
+            let size = (view.spec.width, view.spec.height);
+            if *state.size.get_or_insert(size) != size {
+                self.shared.end(EndReason::Layout);
+                return;
+            }
+        }
+        let cropped;
+        let view = match state.shape.crop {
+            None => view,
+            Some(crop) => {
+                let Some(spec) = crop.apply(&view.spec) else {
+                    state.lost += 1;
+                    self.shared.lost.fetch_add(1, Ordering::Relaxed);
+                    return;
+                };
+                cropped = FrameView {
+                    spec,
+                    data: view.data,
+                    at: view.at,
+                };
+                &cropped
+            }
+        };
         // Before the comparison: a comparison whose update goes nowhere would
         // lose the change for good.
         let behind = self.shared.waiting.load(Ordering::Acquire) >= QUEUE;
@@ -375,29 +578,59 @@ impl FrameSink for Sink {
     }
 }
 
-fn work(shared: &Shared, mut encoder: Encoder, jobs: &Receiver<Job>, tracks: usize) {
+fn work<S: FrameStore>(
+    shared: &Shared<S>,
+    mut encoder: Encoder,
+    jobs: &Receiver<Job>,
+    tracks: usize,
+) {
     // Frames lost before an update that turned out to change nothing on the
     // screen (only the padding byte moved) belong to the next frame kept.
     let mut carried = vec![0_u32; tracks];
+    let Some(interval) = shared
+        .state()
+        .history
+        .as_ref()
+        .map(FrameStore::tick_interval)
+    else {
+        return;
+    };
     loop {
-        let job = match jobs.recv_timeout(TRIM_INTERVAL) {
+        let job = match jobs.recv_timeout(interval) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => {
-                match shared.state().history.as_mut() {
-                    Some(history) => history.trim(monotonic_ns()),
+                // Ended from outside, and nothing is queued: let go.
+                if shared.is_over() {
+                    shared.release();
+                    return;
+                }
+                let ended = match shared.state().history.as_mut() {
+                    Some(store) => store.tick(monotonic_ns()),
                     None => return,
+                };
+                if let Some(reason) = ended {
+                    shared.end_now(reason);
+                    return;
                 }
                 continue;
             }
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => {
+                // The transport let go of its end without saying why.
+                shared.end_now(EndReason::Stream("the stream stopped".to_owned()));
+                return;
+            }
         };
         let kept = keep(shared, &mut encoder, job, &mut carried);
-        shared.waiting.fetch_sub(1, Ordering::AcqRel);
+        let waiting = shared.waiting.fetch_sub(1, Ordering::AcqRel) - 1;
         match kept {
+            Ok(true) if waiting == 0 && shared.is_over() => {
+                shared.release();
+                return;
+            }
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => {
-                shared.end(EndReason::Stream(error.to_string()));
+                shared.end_now(EndReason::Stream(error.to_string()));
                 return;
             }
         }
@@ -406,8 +639,8 @@ fn work(shared: &Shared, mut encoder: Encoder, jobs: &Receiver<Job>, tracks: usi
 
 /// Encode one update and put it into the history. False once the recording
 /// is over.
-fn keep(
-    shared: &Shared,
+fn keep<S: FrameStore>(
+    shared: &Shared<S>,
     encoder: &mut Encoder,
     job: Job,
     carried: &mut [u32],
@@ -423,19 +656,23 @@ fn keep(
         carried[job.track] = lost;
         return Ok(true);
     };
-    match shared.state().history.as_mut() {
-        Some(history) => {
-            // Only a frame the index shows can carry the count.
-            if history.push(job.track, encoded, job.at, lost).is_some() {
-                carried[job.track] = 0;
-            } else {
-                carried[job.track] = lost;
-                shared.unkept.fetch_add(1, Ordering::Relaxed);
-            }
-            Ok(true)
+    let kept = match shared.state().history.as_mut() {
+        Some(store) => store.push(job.track, encoded, job.at, lost),
+        None => return Ok(false),
+    };
+    match kept {
+        // Only a frame the index shows can carry the count.
+        Kept::Number(_) => carried[job.track] = 0,
+        Kept::Unkept => {
+            carried[job.track] = lost;
+            shared.unkept.fetch_add(1, Ordering::Relaxed);
         }
-        None => Ok(false),
+        Kept::End(reason) => {
+            shared.end_now(reason);
+            return Ok(false);
+        }
     }
+    Ok(true)
 }
 
 #[cfg(test)]
