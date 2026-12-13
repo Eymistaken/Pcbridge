@@ -1,3 +1,3 @@
 """pcbridge: an MCP server that lets coding agents drive a Linux desktop."""
 
-__version__ = "2.12.0"
+__version__ = "2.13.0"
