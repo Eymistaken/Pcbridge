@@ -66,7 +66,7 @@ use crate::recorder::requests::{
 };
 
 use crate::recorder::{
-    BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, EndReason,
+    BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, EndReason, LayoutWatch,
     RecordingRequest, RecordingService, RecordingStartError, ScreenBuffer, ScreenRecorder, Track,
     ask_for, clip_to_files, read_picture, recordings_root,
 };
@@ -365,6 +365,9 @@ pub struct Dispatcher {
     /// created by the first `capture.record_start` and registered with the
     /// lifecycle, which ends a running one fail-closed.
     recorder: Option<Arc<dyn RecordingService>>,
+    /// Mutter's `MonitorsChanged`, watched from the first history or
+    /// recording on: any change ends both (`recorder/layout.rs`).
+    layout: Option<Arc<LayoutWatch>>,
     /// Created only by the first explicit native keyboard request. Capability
     /// probes never open `/dev/uinput`.
     keyboard: Option<(u64, Arc<dyn KeyboardService>)>,
@@ -400,6 +403,7 @@ impl Dispatcher {
             capture: None,
             buffer: None,
             recorder: None,
+            layout: None,
             keyboard: None,
             pointer: None,
             relative: None,
@@ -555,6 +559,14 @@ impl Dispatcher {
                     "topology_id must be nonempty",
                     None,
                 ),
+            },
+            #[cfg(feature = "test-harness")]
+            "test.layout_changed" => match self.layout_watch() {
+                Ok(watch) => {
+                    watch.notify();
+                    self.success(request.id, json!({"changes": watch.changes()}), None)
+                }
+                Err(error) => self.typed_error(request.id, error),
             },
             "cancel" => match parse_cancel(request.params) {
                 Ok(target_id) => self.success(
@@ -1138,6 +1150,32 @@ impl Dispatcher {
             })
     }
 
+    /// The watch on layout changes, started with the first history or
+    /// recording; each of them registers to be ended by any change.
+    fn layout_watch(&mut self) -> Result<Arc<LayoutWatch>, ErrorBody> {
+        if let Some(watch) = &self.layout {
+            return Ok(Arc::clone(watch));
+        }
+        let watch = match &self.mode {
+            #[cfg(feature = "test-harness")]
+            BackendMode::DeterministicTest => LayoutWatch::manual(),
+            BackendMode::Production { .. } => {
+                if DesktopKind::detect() != DesktopKind::Gnome {
+                    return Err(gnome_only());
+                }
+                LayoutWatch::mutter().map_err(|error| ErrorBody {
+                    code: "BACKEND_UNAVAILABLE".to_owned(),
+                    message: format!("display layout changes cannot be watched: {error}"),
+                    retryable: true,
+                    category: "capability".to_owned(),
+                })?
+            }
+        };
+        let watch = Arc::new(watch);
+        self.layout = Some(Arc::clone(&watch));
+        Ok(watch)
+    }
+
     /// The monitors of the layout the host named. GNOME only until V5.
     fn buffer_monitors(&mut self, topology_id: &str) -> Result<Vec<BufferMonitor>, ErrorBody> {
         match &self.mode {
@@ -1165,12 +1203,7 @@ impl Dispatcher {
             }
             BackendMode::Production { .. } => {
                 if DesktopKind::detect() != DesktopKind::Gnome {
-                    return Err(ErrorBody {
-                        code: "UNSUPPORTED".to_owned(),
-                        message: "the screen history is only available on GNOME so far".to_owned(),
-                        retryable: false,
-                        category: "capability".to_owned(),
-                    });
+                    return Err(gnome_only());
                 }
                 let snapshot = self
                     .current_display_snapshot()
@@ -1236,6 +1269,13 @@ impl Dispatcher {
                 buffer
             }
         };
+        let watch = self.layout_watch()?;
+        let weak = Arc::downgrade(&buffer);
+        watch.register(move || {
+            if let Some(buffer) = weak.upgrade() {
+                buffer.close_because(EndReason::Layout);
+            }
+        });
         self.buffer = Some(Arc::clone(&buffer));
         Ok(buffer)
     }
@@ -1251,6 +1291,11 @@ impl Dispatcher {
         if let Err(error) = self.buffer_grant(&params.grant) {
             return self.typed_error(id, error);
         }
+        let watch = match self.layout_watch() {
+            Ok(watch) => watch,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let changes = watch.changes();
         let monitors = match self.buffer_monitors(&params.topology_id) {
             Ok(monitors) => monitors,
             Err(error) => return self.typed_error(id, error),
@@ -1273,7 +1318,13 @@ impl Dispatcher {
             .lifecycle
             .as_ref()
             .expect("initialized dispatcher has a lifecycle");
-        match buffer.open(&request, lifecycle) {
+        let opened = buffer.open(&request, lifecycle);
+        if opened.is_ok() && watch.changes() != changes {
+            // The layout changed while it opened, before it could hear it.
+            buffer.close_because(EndReason::Layout);
+            return self.typed_error(id, layout_moved());
+        }
+        match opened {
             Ok(outcome) => self.success(
                 id,
                 json!({
@@ -1495,6 +1546,13 @@ impl Dispatcher {
                 recorder
             }
         };
+        let watch = self.layout_watch()?;
+        let weak = Arc::downgrade(&recorder);
+        watch.register(move || {
+            if let Some(recorder) = weak.upgrade() {
+                recorder.end_because(EndReason::Layout);
+            }
+        });
         self.recorder = Some(Arc::clone(&recorder));
         Ok(recorder)
     }
@@ -1519,6 +1577,11 @@ impl Dispatcher {
         if let Err(error) = self.buffer_grant(&params.grant) {
             return self.typed_error(id, error);
         }
+        let watch = match self.layout_watch() {
+            Ok(watch) => watch,
+            Err(error) => return self.typed_error(id, error),
+        };
+        let changes = watch.changes();
         let monitors = match self.buffer_monitors(&params.topology_id) {
             Ok(monitors) => monitors,
             Err(error) => return self.typed_error(id, error),
@@ -1583,7 +1646,13 @@ impl Dispatcher {
             .lifecycle
             .as_ref()
             .expect("initialized dispatcher has a lifecycle");
-        match recorder.start(&request, &state_dir, lifecycle) {
+        let started = recorder.start(&request, &state_dir, lifecycle);
+        if started.is_ok() && watch.changes() != changes {
+            // The layout changed while it started, before it could hear it:
+            // it ends at once, and what it wrote says why.
+            recorder.end_because(EndReason::Layout);
+        }
+        match started {
             Ok(files) => self.success(
                 id,
                 json!({
@@ -3370,6 +3439,26 @@ struct ClipboardWriteParams {
     grant_id: String,
     revoke_epoch: u64,
     mime: String,
+}
+
+/// The screen history and recordings exist only on GNOME until V5.
+fn gnome_only() -> ErrorBody {
+    ErrorBody {
+        code: "UNSUPPORTED".to_owned(),
+        message: "the screen history is only available on GNOME so far".to_owned(),
+        retryable: false,
+        category: "capability".to_owned(),
+    }
+}
+
+/// The layout changed while a history opened.
+fn layout_moved() -> ErrorBody {
+    ErrorBody {
+        code: "DISPLAY_CHANGED".to_owned(),
+        message: "the display layout changed while the screen history opened".to_owned(),
+        retryable: true,
+        category: "capture".to_owned(),
+    }
 }
 
 fn validate_grant_id(grant_id: &str) -> Result<(), &'static str> {

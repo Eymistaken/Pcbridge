@@ -398,6 +398,32 @@ fn a_layout_change_ends_the_history_and_a_stale_reader_is_refused() {
 }
 
 #[test]
+fn a_layout_that_changes_and_changes_back_still_ends_the_history() {
+    let root = fixture_root();
+    write_grant(&root.join("state"), 0, 60.0);
+    let mut native = Harness::start(&root);
+    assert_eq!(native.open()["result"]["outcome"], "opened");
+    native.settle(3);
+
+    // GNOME's "Keep changes?" revert: the topology id is the same before and
+    // after, so only the signal tells.
+    let (changed, _) = native.request("test.layout_changed", json!({}));
+    assert_eq!(changed["result"]["changes"], 1, "{changed}");
+    let (status, _) = native.call("capture.buffer_status", json!({}));
+    assert_eq!(status["result"]["open"], false, "{status}");
+    assert_eq!(status["result"]["end"]["code"], "DISPLAY_CHANGED");
+    let (index, _) = native.call("capture.buffer_index", json!({}));
+    assert_eq!(code(&index), "BUFFER_NOT_OPEN");
+
+    // The same layout opens a new one, which starts over.
+    assert_eq!(native.open()["result"]["outcome"], "opened");
+    let (status, _) = native.call("capture.buffer_status", json!({}));
+    assert_eq!(status["result"]["open"], true, "{status}");
+    native.shutdown();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_long_index_comes_in_parts() {
     let root = fixture_root();
     write_grant(&root.join("state"), 0, 60.0);

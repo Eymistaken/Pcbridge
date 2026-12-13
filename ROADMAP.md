@@ -378,15 +378,12 @@ at the machine* checks, batched for a session at the machine.
     session's review.
   - Open after that: V3, `screen_frames`; V4, the MP4 export and video for
     clients; V5, KDE, Hyprland and X11.
-  - Open in V2: a recording's boxes are converted with the layout it started
-    with, and a monitor that only moves during a recording is not noticed
-    (a new mode or scale ends it). Settle with the history's layout item
-    below.
-  - Open in V1's history: a layout that changes and changes back between
-    two reads (GNOME's "Keep changes?" revert) is not noticed, so the
-    frames from the layout in between keep the original monitors' boxes.
-    End the history on any `MonitorsChanged`, or add Mutter's config
-    serial to the topology. To settle before V3 crops by those boxes.
+  - ~~A layout that changes and changes back between two reads, and a
+    monitor that only moves during a recording, went unnoticed~~: settled
+    in V3. Every `MonitorsChanged` ends the history and a running
+    recording (`DISPLAY_CHANGED`); the config serial was not added to the
+    topology, which the Python host builds too (capture.md, *Layout
+    changes end the history and a recording*).
 
   Done when each stage meets its item in the plan, with every suite green
   and the managing session's review.

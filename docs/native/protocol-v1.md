@@ -481,7 +481,12 @@ the live one `DISPLAY_CHANGED`. The reading methods check the grant again
 before they answer, so a revoke while a frame is decoded returns no pixels.
 A history whose layout is no longer the live one ends at the next read
 (`end.code` `DISPLAY_CHANGED`): its boxes would be at the old places on the
-canvas. The host opens a new one for the new layout.
+canvas. The host opens a new one for the new layout. Every Mutter
+`MonitorsChanged` also ends it at once, and a running recording with it, even
+when the layout changes back before anyone reads (GNOME's "Keep changes?"
+revert leaves the same topology id); a change while it opens makes
+`capture.buffer_open` answer `DISPLAY_CHANGED`
+([capture.md](capture.md#layout-changes-end-the-history-and-a-recording)).
 
 - **`capture.buffer_open`**: also `topology_id` (the current layout, or
   `DISPLAY_CHANGED`), `include_pointer` (default `true`), `seconds`
@@ -620,7 +625,7 @@ How a recording ends, in `end.code`:
 | `REVOKED`, `SCREEN_LOCKED`, `LOCK_STATE_UNKNOWN`, ... | the lifecycle ended it fail-closed, like the history; what was recorded is kept |
 | `HELPER_STOPPED` | `shutdown` or the end of the host's pipe: the grant closed or the server stopped |
 | `STREAM_ENDED` | the share was stopped from outside, or a stream broke |
-| `DISPLAY_CHANGED` | a frame came at another size than the first (a new mode or scale) |
+| `DISPLAY_CHANGED` | Mutter announced a layout change (`MonitorsChanged`), also one that changes back or only moves a monitor; or a frame came at another size than the first |
 
 At any end, a thread of the recording's own stops its streams, completes
 the files and stops its Mutter session, so the sharing indicator goes with
@@ -669,7 +674,9 @@ history (`capture.buffer_*`) covers one made-up 128x64 monitor, `TEST-1`,
 under the layout `v1|test`: each open delivers three frames, each different
 from the last, and nothing is shared or captured. `test.buffer_layout`
 (`{"topology_id": ...}`) changes the layout test mode reports as live, to
-imitate a monitor that moves. This mode exists only for byte-level contract tests.
+imitate a monitor that moves, and `test.layout_changed` (no parameters)
+stands for Mutter's `MonitorsChanged`, answering `changes`, the count so
+far. This mode exists only for byte-level contract tests.
 
 ## The Python supervisor
 

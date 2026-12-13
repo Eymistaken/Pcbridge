@@ -115,6 +115,10 @@ pub trait RecordingService: Send + Sync + std::fmt::Debug {
     /// are complete. True when one was running.
     fn stop_because(&self, reason: EndReason) -> bool;
 
+    /// End it for `reason` without waiting for its files: the finisher
+    /// completes them. True when one was running.
+    fn end_because(&self, reason: EndReason) -> bool;
+
     /// Hand what the running recording wrote to the kernel, so that its
     /// files show every frame its status counts.
     fn flush(&self);
@@ -503,6 +507,10 @@ impl<B: ScreenCastBus + Send + 'static, S: ContinuousSource + 'static> Recording
         if let Some(current) = self.current() {
             let _ = current.recorder.with_store_mut(FileStore::flush);
         }
+    }
+
+    fn end_because(&self, reason: EndReason) -> bool {
+        self.end(reason)
     }
 
     fn stop_because(&self, reason: EndReason) -> bool {

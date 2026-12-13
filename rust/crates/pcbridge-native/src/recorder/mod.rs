@@ -23,6 +23,7 @@
 mod buffer;
 #[cfg(feature = "test-harness")]
 pub mod fixture;
+mod layout;
 pub mod record_requests;
 mod recording;
 pub mod requests;
@@ -43,6 +44,7 @@ use pcbridge_core::recording::{
 pub use buffer::{
     BufferError, BufferMonitor, BufferRequest, BufferService, BufferStatus, ScreenBuffer, ask_for,
 };
+pub use layout::LayoutWatch;
 pub use recording::{
     RecordingFiles, RecordingRequest, RecordingService, RecordingStartError, RecordingStatus,
     ScreenRecorder, clip_to_files,

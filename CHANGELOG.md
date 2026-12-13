@@ -10,8 +10,10 @@
   stage of screen recording. It opens with `desktop_unlock` under a Mutter
   screen share of its own, and a revoke, an expiry or a screen lock frees it
   at once; pcbridge writes it to no file (a crash dump of the helper could
-  hold it, where the system keeps them). A monitor that moves or rescales
-  ends it rather than leave its change boxes at the old places, and asking
+  hold it, where the system keeps them). Any display layout change ends it
+  rather than leave its change boxes at the old places, also one that
+  changes back before anything reads it (GNOME's "Keep changes?" revert),
+  and asking
   for it never holds up a tool. Storage is pcbridge's own lossless
   format (the 64x64 tiles that changed, compressed with zstd), so a frame
   comes back exactly as it was on the screen, and the grant's breathing
@@ -36,8 +38,8 @@
   takes every frame the compositor paints up to 2 minutes and about 30
   frames a second beyond that (an explicit `fps` wins), and stops by itself
   at its duration, at 30 minutes, at 2 GB, at the limit of all recordings
-  together, at the disk's free-space floor, when the grant closes or the
-  screen locks, and says which. Frames from a recording show the past and
+  together, at the disk's free-space floor, when the grant closes, the
+  screen locks or the display layout changes, and says which. Frames from a recording show the past and
   get no `shot=` id, so they cannot be clicked from. The audit log records
   what was recorded, for how long and how big, never what it shows. New
   `[desktop]` settings: `recording_max_minutes`, `recording_max_mb`,

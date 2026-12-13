@@ -410,12 +410,36 @@ FrameSink::frame  ─job─►  encode, zstd 1  ─►  History  ◄─  index, 
   converted to the global canvas with the monitors the history opened with.
   A read under another layout is refused, and a history whose layout is no
   longer the live one ends (`DISPLAY_CHANGED`) instead of answering with
-  boxes at the old places. A layout that changes and changes back between
-  two reads (GNOME's "Keep changes?" revert) is not noticed: the frames
-  from the layout in between keep the original monitors' boxes.
+  boxes at the old places. Any layout change ends it at once as well (see
+  below), so a layout that changes and changes back between two reads
+  cannot leave frames with the wrong boxes behind.
 - **The grant's glow is not a change**: steps of up to 2 levels inside its
   strips (the depth the extension draws, in frame pixels) are left out of
   the index there and only there. The frame keeps every pixel.
+
+### Layout changes end the history and a recording
+
+Comparing the topology at each read misses a layout that changes and
+changes back between two reads (GNOME's "Keep changes?" revert gives the
+same topology id), and a recording is not read while it runs at all: a
+monitor that only moves keeps every frame's size. The frames from the
+layout in between would keep the original monitors' boxes, and V3's crops
+cut by those boxes.
+
+So a thread (`recorder/layout.rs`, started with the first history or
+recording) listens to Mutter's `MonitorsChanged` on a connection of its own
+and ends both at every signal: the history with `DISPLAY_CHANGED` (the host
+opens it again at its next admitted call), a running recording with
+`DISPLAY_CHANGED` in its summary, what it wrote kept. A change that lands
+while one is being started finds nothing to end yet, so the dispatcher
+counts the signals before it checks the layout and after the start, and
+ends what it started when the count moved (`capture.buffer_open` then
+answers `DISPLAY_CHANGED`). A connection that breaks counts as a change.
+
+The other way, Mutter's config serial in the topology id, was not taken:
+the Python host builds the same id from its own table, on every desktop,
+with no serial, so the id would have to change on both sides and on every
+backend for one GNOME signal. Ending on the signal touches nothing else.
 
 **What ends it, fail-closed.** The buffer is registered with the lifecycle
 like the session of `capture.frame`:
@@ -424,7 +448,7 @@ like the session of `capture.frame`:
 |---|---|
 | Revoke, expiry, screen lock, unknown lock state | the history is freed first, then the streams and the session go |
 | The share stopped from outside, a broken stream | the stream tells the recorder, which frees the history; the loop disconnects the stream afterwards |
-| A new layout | the next read ends it (`DISPLAY_CHANGED`); `capture.buffer_open` opens a new one |
+| A new layout, or any `MonitorsChanged` | the signal ends it at once, a read under another layout too (`DISPLAY_CHANGED`); `capture.buffer_open` opens a new one |
 | A new pointer mode or setting | `capture.buffer_open` rebuilds it; the history starts over |
 | `capture.buffer_close`, `shutdown`, host EOF, process death | the same as a revoke, or `Drop` |
 
@@ -472,9 +496,9 @@ FrameSink::frame  ─job─►  encode, zstd 1  ─►  FileStore  ──end─�
   indexed, and its boxes are written on the global canvas. The glow rule
   applies only when the region reaches into the glow's strips.
 - **Boxes are written as they come**, converted with the layout the
-  recording started with, so a frame of another size (a new mode or scale)
-  ends it with `DISPLAY_CHANGED`. A monitor that only moves is not seen by
-  the stream; the host checks the layout at the start.
+  recording started with, so any layout change ends it with
+  `DISPLAY_CHANGED`: Mutter's `MonitorsChanged` (also a monitor that only
+  moves, which the stream does not see), or a frame of another size.
 - **Time** is the history's: Mutter's PTS, milliseconds since the start.
   The duration is checked against the frames' own time and, while none
   come, every 100 ms, so a recording on a still screen still ends on time.
@@ -513,7 +537,7 @@ FrameSink::frame  ─job─►  encode, zstd 1  ─►  FileStore  ──end─�
 | `capture.record_stop` | `REQUESTED` |
 | `shutdown`, host EOF, `Drop` | `HELPER_STOPPED` |
 | the share stopped from outside, a broken stream | `STREAM_ENDED` |
-| a frame of another size | `DISPLAY_CHANGED` |
+| `MonitorsChanged`, a frame of another size | `DISPLAY_CHANGED` |
 
 ## Deliberately not done
 

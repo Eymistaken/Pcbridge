@@ -355,6 +355,42 @@ fn a_revoke_ends_a_running_recording() {
 }
 
 #[test]
+fn a_layout_change_ends_a_running_recording() {
+    let root = fixture_root();
+    let state = root.join("state");
+    write_grant(&state, 0, 60.0);
+    let mut native = Harness::start(&root);
+    let (started, _) = native.call("capture.record_start", start_params(json!({})));
+    let id = started["result"]["id"].as_str().expect("an id").to_owned();
+    native.settle_recording(3);
+    // A monitor that only moves keeps every frame's size: only the signal
+    // tells, and nobody reads a recording while it runs.
+    let (changed, _) = native.request("test.layout_changed", json!({}));
+    assert!(
+        changed["result"]["changes"].as_u64() >= Some(1),
+        "{changed}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (status, _) = native.request("capture.record_status", json!({}));
+        if status["result"]["recording"]["state"] == "finished" {
+            assert_eq!(
+                status["result"]["recording"]["end"]["code"],
+                "DISPLAY_CHANGED"
+            );
+            break;
+        }
+        assert!(Instant::now() < deadline, "{status}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let summary = summary(&state.join("recordings").join(id));
+    assert_eq!(summary["end"]["code"], "DISPLAY_CHANGED");
+    assert_eq!(summary["frames"], 3);
+    native.shutdown();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_clip_freezes_the_history_into_a_recording() {
     let root = fixture_root();
     let state = root.join("state");
