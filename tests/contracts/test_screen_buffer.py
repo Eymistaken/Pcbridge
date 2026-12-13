@@ -261,14 +261,22 @@ class ScreenBufferTests(unittest.TestCase):
         self.assertIsNone(self.handle.keep_buffer(force=True))
         self.assertTrue(all(not h.buffer_requests() for h in self.helpers))
 
-    def test_off_and_other_desktops_ask_nothing(self) -> None:
+    def test_off_and_unknown_desktops_ask_nothing(self) -> None:
         self.start()
         self.cfg.desktop.screen_buffer_seconds = 0
         self.assertIsNone(self.handle.keep_buffer(force=True))
         self.cfg.desktop.screen_buffer_seconds = 60
-        with mock.patch.object(compositorlib, "current", return_value=compositorlib.KWIN):
+        with mock.patch.object(compositorlib, "current", return_value=compositorlib.UNKNOWN):
             self.assertIsNone(self.handle.keep_buffer(force=True))
         self.assertEqual(self.helpers[0].buffer_requests(), [])
+
+    def test_the_polled_desktops_keep_a_history_too(self) -> None:
+        self.start()
+        for desktop in (compositorlib.KWIN, compositorlib.HYPRLAND, compositorlib.XFCE):
+            with mock.patch.object(compositorlib, "current", return_value=desktop):
+                self.assertIn(self.handle.keep_buffer(force=True)["outcome"],
+                              ("opened", "reused"), desktop.kind)
+        self.assertEqual(len(self.helpers[0].buffer_requests()), 3)
 
     def test_a_refusal_or_a_broken_helper_never_raises(self) -> None:
         self.outcomes[:] = [

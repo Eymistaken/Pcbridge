@@ -14,6 +14,7 @@ pub mod image_copy;
 pub mod input;
 pub mod kwin_screenshot;
 pub mod pipewire_source;
+pub mod polled;
 pub mod readiness;
 pub mod session;
 pub mod x11;

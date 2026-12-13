@@ -68,6 +68,7 @@ from .. import clipboard as clipboardlib
 from .. import input as inputlib
 from .. import monitors as monitorslib
 from .. import policy
+from .. import recording as recordinglib
 from .. import uitree as uitreelib
 from .common import (
     _accessibility_error,
@@ -103,11 +104,12 @@ BUFFER_RECHECK_SECONDS = 5.0
 #: share before it may take up to 45 s; with this the unlock stays far inside
 #: the 110 s rule. An open took 5 ms on the maintainer's desktop.
 BUFFER_UNLOCK_WAIT_SECONDS = 10.0
-#: What a helper that keeps a history names in its handshake (GNOME only).
+#: What a helper that keeps a history names in its handshake (GNOME, and
+#: polled on KDE Plasma, Hyprland and X11 since V5).
 BUFFER_FEATURE = "capture.buffer"
 #: The feature of a helper that opens the share before the first capture.
 SESSION_OPEN_FEATURE = "capture.session_open"
-#: What a helper that records to disk names in its handshake (GNOME only).
+#: What a helper that records to disk names in its handshake.
 RECORD_FEATURE = "capture.record"
 
 BACKEND_NAME = "linux.mutter.pipewire"
@@ -464,7 +466,7 @@ class NativeScreenCast:
         seconds = int(getattr(desktop, "screen_buffer_seconds", 0) or 0)
         if seconds <= 0 or self._buffer_unknown or not self._open:
             return None
-        if compositorlib.current().kind != "gnome":
+        if not recordinglib.desktop_records(compositorlib.current().kind):
             return None
         try:
             # Here, not on the thread: the admitted call's grant is in this
@@ -597,8 +599,8 @@ class NativeScreenCast:
             raise DesktopError(
                 code=ErrorCode.UNSUPPORTED,
                 message=(
-                    "screen recording is only available on GNOME so far, with a "
-                    "native helper of this version"
+                    "screen recording needs a native helper of this version on GNOME, "
+                    "KDE Plasma, Hyprland or an X11 desktop"
                 ),
                 category=ErrorCategory.CAPABILITY,
                 retryable=False,
@@ -989,7 +991,7 @@ class RustCaptureProvider:
         """Report monitor capture from the native path without opening a session."""
         kind = compositorlib.current().kind
         if kind not in ("gnome", "kde", "hyprland", "cinnamon", "xfce"):
-            return {
+            values = {
                 name: _capability(
                     name, CapabilityState.UNAVAILABLE, backend="unavailable",
                     scope="os.capture", reason_code=ErrorCode.BACKEND_UNAVAILABLE,
@@ -997,6 +999,8 @@ class RustCaptureProvider:
                 )
                 for name in ("capture.monitor", "capture.window")
             }
+            values.update(self._recording_capabilities(values["capture.monitor"], kind))
+            return values
         pillow_ok = capturelib.PIL_AVAILABLE
         ready, reason = native_binary_ready(self.cfg)
         helper_ready = ready
@@ -1069,7 +1073,57 @@ class RustCaptureProvider:
             )
         else:
             window = _gnome_window_capability(monitor)
-        return {"capture.monitor": monitor, "capture.window": window}
+        return {"capture.monitor": monitor, "capture.window": window,
+                **self._recording_capabilities(monitor, kind)}
+
+    def _recording_capabilities(self, monitor: Capability, kind: str) -> dict[str, Capability]:
+        """The screen history and recordings (`screen_record`, `screen_frames`).
+
+        They stand on monitor capture: the same backend takes their frames, a
+        stream on GNOME and the screenshot call, polled, elsewhere (V5). An
+        unknown desktop has neither, by design rather than for now.
+        """
+        if not recordinglib.desktop_records(kind):
+            reason = ("Screen recording needs GNOME, KDE Plasma, Hyprland or an X11 desktop "
+                      "(Cinnamon, Xfce).",)
+            return {
+                name: _capability(name, CapabilityState.UNSUPPORTED, backend="unavailable",
+                                  scope="os.capture", reason_code=ErrorCode.UNSUPPORTED,
+                                  limitations=reason)
+                for name in ("capture.history", "capture.record")
+            }
+        if kind in recordinglib.POLLED_DESKTOPS:
+            how = {
+                "kde": "one KWin ScreenShot2 call",
+                "hyprland": "one image-copy capture",
+                "cinnamon": "one X11 GetImage",
+                "xfce": "one X11 GetImage",
+            }[kind]
+            notes: tuple[str, ...] = (
+                f"Frames are polled, {how} per monitor and frame, at up to "
+                f"{recordinglib.POLL_CEILING_FPS} frames a second: a change shorter than "
+                "the interval can fall between two frames.",
+                "Frame times are when each frame arrived, not when it was presented.",
+                "The layout is read every second while a history or recording runs; any "
+                "change ends both.",
+            )
+        else:
+            notes = ("Every frame Mutter paints, timed by its presentation timestamps.",)
+        history_notes = notes
+        if int(self.cfg.desktop.screen_buffer_seconds or 0) <= 0:
+            history_notes = ("Off: [desktop] screen_buffer_seconds = 0.",)
+        values = {}
+        for name, extra in (("capture.history", history_notes), ("capture.record", notes)):
+            off = name == "capture.history" and history_notes is not notes
+            values[name] = _capability(
+                name,
+                CapabilityState.UNAVAILABLE if off else monitor.state,
+                backend=monitor.backend,
+                scope="os.capture",
+                reason_code=ErrorCode.UNSUPPORTED if off else monitor.reason_code,
+                limitations=extra + (() if off else monitor.limitations),
+            )
+        return values
 
     def _hyprland_protocols_ready(self) -> tuple[bool, str]:
         client = None

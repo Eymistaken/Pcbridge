@@ -475,11 +475,20 @@ class ScreenRecordToolTests(unittest.TestCase):
         self.assertIn("rec-5-0005", text(run(action="status", recording_id="rec-5-0005")))
         self.assertIn("No recording was running", text(run(action="stop")))
 
-    def test_other_desktops_are_not_supported_yet(self) -> None:
+    def test_an_unknown_desktop_is_not_supported(self) -> None:
         run = Harness(self.root)
-        run.patches[0] = mock.patch.object(compositorlib, "current", return_value=compositorlib.KWIN)
+        run.patches[0] = mock.patch.object(compositorlib, "current", return_value=compositorlib.UNKNOWN)
         self.assertEqual(error_code(run(action="start", duration_s=5)), "UNSUPPORTED")
         self.assertEqual(run.share.starts, [])
+
+    def test_the_polled_desktops_record(self) -> None:
+        for desktop in (compositorlib.KWIN, compositorlib.HYPRLAND, compositorlib.XFCE,
+                        compositorlib.CINNAMON):
+            run = Harness(self.root / desktop.kind)
+            run.patches[0] = mock.patch.object(compositorlib, "current", return_value=desktop)
+            result = run(action="start", duration_s=5)
+            self.assertIsInstance(result, list, desktop.kind)
+            self.assertEqual(len(run.share.starts), 1, desktop.kind)
 
     def test_no_room_refuses_and_a_running_one_is_named(self) -> None:
         run = Harness(self.root, recording_total_max_mb=1)

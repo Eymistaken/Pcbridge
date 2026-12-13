@@ -357,6 +357,55 @@ class NativeHandle(unittest.TestCase):
             self.assertIs(monitor.state, state)
             self.assertEqual(monitor.backend, "linux.kwin.screenshot2")
 
+    def test_recording_follows_monitor_capture_and_says_how_frames_come(self):
+        from pcbridge.desktop import compositor
+        from pcbridge.desktop.platforms.linux import kwin
+
+        provider = RustCaptureProvider(
+            self.cfg,
+            screencast=NativeScreenCast(self.cfg, gate=FakeGate(), client=self.client),
+        )
+        ready = mock.patch("pcbridge.desktop.backends.rust.native_binary_ready",
+                           return_value=(True, ""))
+        binary = mock.patch("pcbridge.desktop.backends.rust.discover_native_binary",
+                            return_value=Path("/x/pcbridge-native"))
+        monitors = mock.patch.object(monitorslib, "list_monitors", return_value=MONITORS)
+        for authorized, state in ((None, CapabilityState.PERMISSION_REQUIRED),
+                                  (Path("/x/pcbridge-native.desktop"), CapabilityState.SUPPORTED)):
+            with self.subTest(authorized=authorized), ready, binary, monitors, \
+                    mock.patch.object(compositor, "current", return_value=compositor.KWIN), \
+                    mock.patch.object(kwin, "helper_authorized", return_value=authorized):
+                values = provider.probe_capabilities()
+            for name in ("capture.history", "capture.record"):
+                self.assertIs(values[name].state, state, name)
+                self.assertEqual(values[name].backend, "linux.kwin.screenshot2")
+                self.assertIn("KWin ScreenShot2", values[name].limitations[0])
+                self.assertIn("polled", values[name].limitations[0])
+        with ready, monitors, \
+                mock.patch.object(compositor, "current", return_value=compositor.UNKNOWN):
+            values = provider.probe_capabilities()
+        for name in ("capture.history", "capture.record"):
+            self.assertIs(values[name].state, CapabilityState.UNSUPPORTED, name)
+            self.assertIs(values[name].reason_code, ErrorCode.UNSUPPORTED)
+
+    def test_a_history_that_is_off_says_so(self):
+        from pcbridge.desktop import compositor
+
+        object.__setattr__(self.cfg.desktop, "screen_buffer_seconds", 0)
+        provider = RustCaptureProvider(
+            self.cfg,
+            screencast=NativeScreenCast(self.cfg, gate=FakeGate(), client=self.client),
+        )
+        with mock.patch("pcbridge.desktop.backends.rust.native_binary_ready",
+                        return_value=(True, "")), \
+                mock.patch.object(compositor, "current", return_value=compositor.XFCE), \
+                mock.patch.object(monitorslib, "list_monitors", return_value=MONITORS):
+            values = provider.probe_capabilities()
+        self.assertIs(values["capture.history"].state, CapabilityState.UNAVAILABLE)
+        self.assertIn("screen_buffer_seconds", values["capture.history"].limitations[0])
+        self.assertIs(values["capture.record"].state, CapabilityState.SUPPORTED)
+        self.assertIn("X11 GetImage", values["capture.record"].limitations[0])
+
     def test_start_without_a_grant_is_refused_before_any_request(self):
         handle = NativeScreenCast(self.cfg, gate=None, client=self.client)
         with mock.patch.object(monitorslib, "list_monitors", return_value=MONITORS):

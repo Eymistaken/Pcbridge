@@ -388,7 +388,7 @@ class ScreenFramesToolTests(unittest.TestCase):
         self.assertIn("screen_frames", closed.gate.checks)
         self.assertEqual(closed.share.buffer_frames, [])
         self.assertNotIsInstance(result, list)
-        self.run.desktop = compositorlib.KWIN
+        self.run.desktop = compositorlib.UNKNOWN
         self.assertEqual(error_code(self.run(source="history")), "UNSUPPORTED")
         self.assertEqual(self.run.share.buffer_frames, [])
 

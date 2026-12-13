@@ -3025,10 +3025,11 @@ def register(
         denied = _guard("screen_record", write=False, needs_input=False)
         if denied:
             return denied
-        if compositorlib.current().kind != "gnome":
+        if not recordinglib.desktop_records(compositorlib.current().kind):
             return _recording_refusal(
                 ErrorCode.UNSUPPORTED,
-                "Screen recording is only available on GNOME so far.",
+                "Screen recording needs GNOME, KDE Plasma, Hyprland or an X11 desktop "
+                "(Cinnamon, Xfce).",
                 "Use screen_capture for single pictures.")
         swept = recordinglib.sweep(cfg)
         room = recordinglib.space(cfg)
@@ -3407,10 +3408,11 @@ def register(
         denied = _guard("screen_frames", write=False, needs_input=False)
         if denied:
             return denied
-        if compositorlib.current().kind != "gnome":
+        if not recordinglib.desktop_records(compositorlib.current().kind):
             return _frames_refusal(
                 ErrorCode.UNSUPPORTED,
-                "Recorded frames are only available on GNOME so far.",
+                "Recorded frames need GNOME, KDE Plasma, Hyprland or an X11 desktop "
+                "(Cinnamon, Xfce).",
                 "Use screen_capture for single pictures.")
         if mode == "wait" and source != "history":
             return [_text("⛔ mode='wait' watches the live screen history: leave `source` "
@@ -4449,8 +4451,8 @@ def register(
 
         def start(self, ms: int, monitor: int | None, region: list[int] | None,
                   shot: str | None, fps: int | None) -> str:
-            if compositorlib.current().kind != "gnome":
-                raise RuntimeError("screen recording is only available on GNOME so far")
+            if not recordinglib.desktop_records(compositorlib.current().kind):
+                raise RuntimeError("screen recording is not available on this desktop")
             swept = recordinglib.sweep(cfg)
             room = recordinglib.space(cfg)
             if room.refusal:

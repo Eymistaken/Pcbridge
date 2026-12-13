@@ -51,6 +51,7 @@ use crate::platform::linux::input::{
     Keyboard, KeyboardDevice, KeyboardEvent, Pointer, PointerDevice, PointerEvent, Relative,
     RelativeDevice, RelativeEvent,
 };
+use crate::platform::linux::polled::{self, PolledKind};
 use crate::platform::linux::readiness;
 use crate::platform::linux::session::{
     CaptureSession, CursorMode, OpenOutcome, SessionFailure, SessionHandle,
@@ -127,9 +128,10 @@ impl BackendMode {
                     "window.focused",
                     "window.activate",
                 ];
-                // The screen history is GNOME's only, until V5: the host
-                // asks only a helper that offers it.
-                if DesktopKind::detect() == DesktopKind::Gnome {
+                // The screen history and recordings: a stream on GNOME,
+                // polled frames on KDE Plasma, Hyprland and X11 (V5). The
+                // host asks only a helper that offers them.
+                if records_screen(DesktopKind::detect()) {
                     features.insert(3, "capture.buffer");
                     features.insert(4, "capture.record");
                 }
@@ -366,8 +368,12 @@ pub struct Dispatcher {
     /// lifecycle, which ends a running one fail-closed.
     recorder: Option<Arc<dyn RecordingService>>,
     /// Mutter's `MonitorsChanged`, watched from the first history or
-    /// recording on: any change ends both (`recorder/layout.rs`).
+    /// recording on: any change ends both (`recorder/layout.rs`). Polled
+    /// elsewhere, while a polling thread runs.
     layout: Option<Arc<LayoutWatch>>,
+    /// The polling threads of the history and of a recording that run, on
+    /// the desktops whose frames are polled; the layout watch reads it.
+    polling: Arc<std::sync::atomic::AtomicUsize>,
     /// Created only by the first explicit native keyboard request. Capability
     /// probes never open `/dev/uinput`.
     keyboard: Option<(u64, Arc<dyn KeyboardService>)>,
@@ -404,6 +410,7 @@ impl Dispatcher {
             buffer: None,
             recorder: None,
             layout: None,
+            polling: Arc::default(),
             keyboard: None,
             pointer: None,
             relative: None,
@@ -1160,15 +1167,25 @@ impl Dispatcher {
             #[cfg(feature = "test-harness")]
             BackendMode::DeterministicTest => LayoutWatch::manual(),
             BackendMode::Production { .. } => {
-                if DesktopKind::detect() != DesktopKind::Gnome {
-                    return Err(gnome_only());
-                }
-                LayoutWatch::mutter().map_err(|error| ErrorBody {
+                let kind = DesktopKind::detect();
+                let unwatched = |error: String| ErrorBody {
                     code: "BACKEND_UNAVAILABLE".to_owned(),
                     message: format!("display layout changes cannot be watched: {error}"),
                     retryable: true,
                     category: "capability".to_owned(),
-                })?
+                };
+                if kind == DesktopKind::Gnome {
+                    LayoutWatch::mutter().map_err(|error| unwatched(error.to_string()))?
+                } else if PolledKind::for_desktop(kind).is_some() {
+                    LayoutWatch::polling(
+                        polled::read_topology,
+                        Arc::clone(&self.polling),
+                        LAYOUT_POLL,
+                    )
+                    .map_err(|error| unwatched(error.to_string()))?
+                } else {
+                    return Err(not_recorded());
+                }
             }
         };
         let watch = Arc::new(watch);
@@ -1176,7 +1193,7 @@ impl Dispatcher {
         Ok(watch)
     }
 
-    /// The monitors of the layout the host named. GNOME only until V5.
+    /// The monitors of the layout the host named.
     fn buffer_monitors(&mut self, topology_id: &str) -> Result<Vec<BufferMonitor>, ErrorBody> {
         match &self.mode {
             #[cfg(feature = "test-harness")]
@@ -1202,8 +1219,8 @@ impl Dispatcher {
                 }])
             }
             BackendMode::Production { .. } => {
-                if DesktopKind::detect() != DesktopKind::Gnome {
-                    return Err(gnome_only());
+                if !records_screen(DesktopKind::detect()) {
+                    return Err(not_recorded());
                 }
                 let snapshot = self
                     .current_display_snapshot()
@@ -1256,17 +1273,33 @@ impl Dispatcher {
             BackendMode::Production { .. } => {
                 use crate::platform::linux::continuous::PipeWireContinuous;
                 use crate::platform::linux::session::MutterScreenCast;
-                let bus = MutterScreenCast::connect().map_err(|error| {
-                    unavailable(format!("Mutter ScreenCast unavailable: {error}"))
-                })?;
-                let source =
-                    PipeWireContinuous::new().map_err(|error| unavailable(error.to_string()))?;
-                let buffer = Arc::new(ScreenBuffer::new(
-                    SessionHandle::new(CaptureSession::new(bus)),
-                    source,
-                ));
-                lifecycle.register_fail_closed(Arc::clone(&buffer) as Arc<dyn FailClosed>);
-                buffer
+                let kind = DesktopKind::detect();
+                if let Some(polled_kind) = PolledKind::for_desktop(kind) {
+                    let (bus, source) = polled::LocalBus::pair(
+                        polled::DesktopGrabbers(polled_kind),
+                        Arc::clone(&self.polling),
+                    );
+                    let buffer = Arc::new(ScreenBuffer::new(
+                        SessionHandle::new(CaptureSession::new(bus)),
+                        source,
+                    ));
+                    lifecycle.register_fail_closed(Arc::clone(&buffer) as Arc<dyn FailClosed>);
+                    buffer
+                } else if kind == DesktopKind::Gnome {
+                    let bus = MutterScreenCast::connect().map_err(|error| {
+                        unavailable(format!("Mutter ScreenCast unavailable: {error}"))
+                    })?;
+                    let source = PipeWireContinuous::new()
+                        .map_err(|error| unavailable(error.to_string()))?;
+                    let buffer = Arc::new(ScreenBuffer::new(
+                        SessionHandle::new(CaptureSession::new(bus)),
+                        source,
+                    ));
+                    lifecycle.register_fail_closed(Arc::clone(&buffer) as Arc<dyn FailClosed>);
+                    buffer
+                } else {
+                    return Err(not_recorded());
+                }
             }
         };
         let watch = self.layout_watch()?;
@@ -1340,11 +1373,7 @@ impl Dispatcher {
                     "max_bytes": params.max_bytes,
                     "include_pointer": params.include_pointer,
                     "monitors": monitors_json(&request.monitors),
-                    "backend": match &self.mode {
-                        BackendMode::Production { .. } => MUTTER_BACKEND,
-                        #[cfg(feature = "test-harness")]
-                        BackendMode::DeterministicTest => "test.fake",
-                    },
+                    "backend": self.recording_backend(),
                 }),
                 None,
             ),
@@ -1533,17 +1562,33 @@ impl Dispatcher {
             BackendMode::Production { .. } => {
                 use crate::platform::linux::continuous::PipeWireContinuous;
                 use crate::platform::linux::session::MutterScreenCast;
-                let bus = MutterScreenCast::connect().map_err(|error| {
-                    unavailable(format!("Mutter ScreenCast unavailable: {error}"))
-                })?;
-                let source =
-                    PipeWireContinuous::new().map_err(|error| unavailable(error.to_string()))?;
-                let recorder = Arc::new(ScreenRecorder::new(
-                    SessionHandle::new(CaptureSession::new(bus)),
-                    source,
-                ));
-                lifecycle.register_fail_closed(Arc::clone(&recorder) as Arc<dyn FailClosed>);
-                recorder
+                let kind = DesktopKind::detect();
+                if let Some(polled_kind) = PolledKind::for_desktop(kind) {
+                    let (bus, source) = polled::LocalBus::pair(
+                        polled::DesktopGrabbers(polled_kind),
+                        Arc::clone(&self.polling),
+                    );
+                    let recorder = Arc::new(ScreenRecorder::new(
+                        SessionHandle::new(CaptureSession::new(bus)),
+                        source,
+                    ));
+                    lifecycle.register_fail_closed(Arc::clone(&recorder) as Arc<dyn FailClosed>);
+                    recorder
+                } else if kind == DesktopKind::Gnome {
+                    let bus = MutterScreenCast::connect().map_err(|error| {
+                        unavailable(format!("Mutter ScreenCast unavailable: {error}"))
+                    })?;
+                    let source = PipeWireContinuous::new()
+                        .map_err(|error| unavailable(error.to_string()))?;
+                    let recorder = Arc::new(ScreenRecorder::new(
+                        SessionHandle::new(CaptureSession::new(bus)),
+                        source,
+                    ));
+                    lifecycle.register_fail_closed(Arc::clone(&recorder) as Arc<dyn FailClosed>);
+                    recorder
+                } else {
+                    return Err(not_recorded());
+                }
             }
         };
         let watch = self.layout_watch()?;
@@ -1555,6 +1600,17 @@ impl Dispatcher {
         });
         self.recorder = Some(Arc::clone(&recorder));
         Ok(recorder)
+    }
+
+    /// The backend a history or recording reports: the stream on GNOME, the
+    /// polled call elsewhere.
+    fn recording_backend(&self) -> &'static str {
+        match &self.mode {
+            BackendMode::Production { .. } => PolledKind::for_desktop(DesktopKind::detect())
+                .map_or(MUTTER_BACKEND, PolledKind::backend_name),
+            #[cfg(feature = "test-harness")]
+            BackendMode::DeterministicTest => "test.fake",
+        }
     }
 
     fn state_dir_or_error(&self) -> Result<PathBuf, ErrorBody> {
@@ -1670,11 +1726,7 @@ impl Dispatcher {
                         .enumerate()
                         .map(|(at, track)| track.json(at))
                         .collect::<Vec<_>>(),
-                    "backend": match &self.mode {
-                        BackendMode::Production { .. } => MUTTER_BACKEND,
-                        #[cfg(feature = "test-harness")]
-                        BackendMode::DeterministicTest => "test.fake",
-                    },
+                    "backend": self.recording_backend(),
                 }),
                 None,
             ),
@@ -3384,6 +3436,10 @@ fn load_fixture_desktop(desktop: &str) -> Result<FixtureTree, ErrorBody> {
     FixtureTree::from_fixture(&fixture, desktop).map_err(unsupported)
 }
 
+/// How often the layout is read where it is polled (KDE Plasma, Hyprland,
+/// X11), while a history or a recording runs: `hyprctl` and RANDR answer in
+/// a millisecond, `kscreen-doctor` is a process of its own.
+const LAYOUT_POLL: Duration = Duration::from_secs(1);
 const CLIPBOARD_BACKEND: &str = "linux.wl-clipboard.native";
 const XCLIP_BACKEND: &str = "linux.xclip.native";
 
@@ -3442,10 +3498,18 @@ struct ClipboardWriteParams {
 }
 
 /// The screen history and recordings exist only on GNOME until V5.
-fn gnome_only() -> ErrorBody {
+/// Does this desktop have a screen history and recordings: a stream on
+/// GNOME, polled frames on KDE Plasma, Hyprland and X11.
+fn records_screen(kind: DesktopKind) -> bool {
+    kind == DesktopKind::Gnome || PolledKind::for_desktop(kind).is_some()
+}
+
+fn not_recorded() -> ErrorBody {
     ErrorBody {
         code: "UNSUPPORTED".to_owned(),
-        message: "the screen history is only available on GNOME so far".to_owned(),
+        message: "the screen history and recordings need GNOME, KDE Plasma, Hyprland or an \
+                  X11 desktop"
+            .to_owned(),
         retryable: false,
         category: "capability".to_owned(),
     }
@@ -3601,7 +3665,7 @@ mod tests {
             "window.focused",
             "window.activate",
         ];
-        if DesktopKind::detect() == DesktopKind::Gnome {
+        if records_screen(DesktopKind::detect()) {
             expected.insert(3, "capture.buffer");
             expected.insert(4, "capture.record");
         }

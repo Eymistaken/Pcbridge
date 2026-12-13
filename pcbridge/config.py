@@ -170,7 +170,8 @@ class DesktopSpec:
     include_pointer: bool = True
     # The screen history (stage V1 of the recording plan): the last seconds of
     # every monitor, kept by the native helper in memory while the grant is
-    # open, never written to disk. 0 seconds = off. GNOME only so far.
+    # open, never written to disk. 0 seconds = off. Streamed on GNOME, polled
+    # on KDE Plasma, Hyprland and X11 (V5).
     screen_buffer_seconds: int = 60
     # Frames a second it keeps; Mutter is asked for a little more, because it
     # delivers less (V0: asked for 16, it gave 15).

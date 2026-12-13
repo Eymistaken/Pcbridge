@@ -57,6 +57,23 @@ TIMELINE_LINES = 40
 #: Frames closer than this belong to one burst of motion in the timeline.
 BURST_GAP_MS = 250.0
 
+#: The desktops with a screen history and recordings (stage V5): a PipeWire
+#: stream on GNOME; elsewhere the helper polls the call `screen_capture`
+#: uses, KWin's ScreenShot2 on KDE Plasma, image copy on Hyprland and
+#: GetImage on X11 (Cinnamon, Xfce), at up to 30 frames a second.
+RECORDING_DESKTOPS = ("gnome", "kde", "hyprland", "cinnamon", "xfce")
+#: Where frames are polled rather than streamed.
+POLLED_DESKTOPS = ("kde", "hyprland", "cinnamon", "xfce")
+#: What "every frame" means where frames are polled (the helper's
+#: `POLL_CEILING_FPS`).
+POLL_CEILING_FPS = 30
+
+
+def desktop_records(kind: str) -> bool:
+    """Does this desktop have a screen history and recordings?"""
+    return kind in RECORDING_DESKTOPS
+
+
 _ID = re.compile(r"^(rec|clip)-[0-9]+-[0-9a-f]{4}$")
 
 #: What each end code means, for the agent.
