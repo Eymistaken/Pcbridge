@@ -80,10 +80,11 @@ COST_MS: dict[str, float] = {
     "focus": 7000.0,
     "wait": 0.0,          # asagida ms alanindan gelir
     # Starting a recording (stage V3): a Mutter session of its own and its
-    # streams. The recording's own length (`ms`) is added on top, since the
-    # call waits for it to end. Estimated; measured in measured-facts.md,
-    # *screen_frames and the batch recording step (V3)*.
-    "record": 1500.0,
+    # streams. Measured 2026-12-13: the step took 15 ms (V2: 17-20 ms for
+    # the session and two streams); 500 leaves room for a first recording
+    # that also connects to Mutter and PipeWire. The recording's own length
+    # (`ms`) is added on top, since the call waits for it to end.
+    "record": 500.0,
 }
 # Eklenti kuruluyken `focus`: eklenti 3-6 ms (olculdu 2026-09-12), "zaten
 # odakta mi" okumasi native ~7 ms / Python ~100 ms. Hedef kapaliysa baslatma,

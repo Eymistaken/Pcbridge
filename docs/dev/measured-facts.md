@@ -1133,6 +1133,50 @@ socket and port 18932, the checkout's release helper), its own
   its files complete; `clip` of 5 s wrote 158 frames (11.1 MB) in 0.06 s;
   `list` showed all four; `desktop_lock` closed the grant and the shares.
 
+### screen_frames and the batch recording step (V3)
+
+Stage V3, run on 2026-12-13 at night under the maintainer's no-ask rule for
+that night: the same machine, two 1920x1080 monitors, a **release** helper.
+`capture_buffer_live.rs` (`PCBRIDGE_TEST_CAPTURE=1`, no grant, no input),
+then the whole path through MCP twice: a throwaway daemon from the checkout
+(own config, state, socket and port 18933), its own `desktop_unlock` for
+3 minutes, `screen_frames`, `screen_record` and `computer_batch` called
+over HTTP, then `desktop_lock` (the grant was open about 25 s each time).
+`tests/live/motion_window.py` changed a 320x240 box's color 60 times a
+second on monitor 2. The only input was one pointer move per run, no click
+and no key.
+
+- **Opening a share is not a layout change**: no `MonitorsChanged` came
+  while a history opened, ran 5 s and closed, so ending the history and a
+  recording on every signal costs nothing in normal use. Through MCP the
+  history kept its start time across 20 s of `screen_frames` calls, a
+  recording and a batch recording.
+- **The text views are cheap**: the history's timeline of the last 3 s
+  answered in 0.06-0.08 s, a recording's in 0.02-0.04 s.
+- **A 60 Hz animation is one burst.** Before the fill rule, `changes`
+  returned 2 frames of it (the peak and where it settled), whatever the
+  budget; now the room left is filled with changed frames spread over the
+  burst: 6 frames of a 300x184 region in 0.41 s, 8 of a recording in
+  0.10 s.
+- **The budget holds**: 12 frames of the whole screen came back at 886x498
+  each (four screenshots' pixels shared out), 4.37 MB together, in 1.88 s.
+  A contact sheet of 24 frames of the region was one 2045x1355 picture,
+  in 1.49 s from the history and 0.27 s from a recording.
+- **Frames at three times**: 0.22 s.
+- **Waiting**: for a start in the animating region it returned after
+  0.11 s; for a stop there it gave up at its 3 s timeout (3.14-3.17 s, 38
+  changing frames seen); for a stop in a still region with `quiet_ms=800`
+  it returned after 0.88 s. Counting stillness on the wall clock works,
+  although a still screen sends no frames.
+- **A recording of a region**: 3 s, 149 frames, 41 KB, with `wait=true`
+  in 3.39 s.
+- **The batch `record` step**: starting it took 15 ms and 34 ms (the
+  estimate had been 1500 ms; it is 500 now, with room for a first
+  recording that connects to Mutter and PipeWire). The pointer move right
+  after it showed in the recording 0.122 s after it started; the call
+  returned in 3.4 s for a 2 s recording, a move and a 300 ms wait, with the
+  files complete (stopped at the step's length, 93-98 frames).
+
 ## Accessibility (AT-SPI)
 
 - **Password fields have role `password text` and nothing else** (no state

@@ -125,18 +125,32 @@ class FramesTests(unittest.TestCase):
         picks = framelib.changes(HISTORY, framelib.Scope(), 4)
         self.assertEqual([pick.number for pick in picks], [1, 5, 7, 8])
         self.assertEqual(picks[0].why, "before the first change")
-        picks = framelib.changes(HISTORY, framelib.Scope(), 7)
+        picks = framelib.changes(HISTORY, framelib.Scope(), 6)
         self.assertEqual([pick.number for pick in picks], [1, 3, 5, 6, 7, 8])
         self.assertEqual(picks[3].why, "where the burst settled")
+        # With room left, the changed frames in between fill it.
+        picks = framelib.changes(HISTORY, framelib.Scope(), 7)
+        self.assertEqual([pick.number for pick in picks], [1, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(picks[2].why, "during the change")
         # Within a region only its changes count, and the blink elsewhere does not.
         region = framelib.Scope(region=(50, 50, 500, 300), monitors=frozenset({1}))
         picks = framelib.changes(HISTORY, region, 6)
-        self.assertEqual([pick.number for pick in picks], [3, 5, 6])
+        self.assertEqual([pick.number for pick in picks], [3, 4, 5, 6])
         self.assertEqual(framelib.changes(HISTORY, region, 0), [])
         far = framelib.Scope(region=(600, 600, 100, 100), monitors=frozenset({1}))
         self.assertEqual(framelib.changes(HISTORY, far, 6), [])
         self.assertIn("Nothing changed inside [600, 600, 100, 100]",
                       framelib.timeline(HISTORY, far))
+
+    def test_one_long_burst_fills_the_budget(self) -> None:
+        animation = [line(1, 0.0, 1, first=True)] + [
+            line(n, n * 16.7, 1, pixels=500, boxes=[[10, 10, 50, 50]]) for n in range(2, 122)]
+        picks = framelib.changes(animation, framelib.Scope(), 8)
+        self.assertEqual(len(picks), 8)
+        self.assertEqual(picks[0].number, 1)
+        self.assertEqual(picks[-1].number, 121)
+        times = [framelib.ms(pick.line) for pick in picks]
+        self.assertEqual(times, sorted(times))
 
     def test_the_timeline_names_times_clock_and_frames(self) -> None:
         out = framelib.timeline(HISTORY, framelib.Scope(monitors=frozenset({1})))
@@ -304,9 +318,9 @@ class ScreenFramesToolTests(unittest.TestCase):
     def test_changes_of_a_recording_are_cropped_and_carry_no_shot_id(self) -> None:
         result = self.run(source="rec-1-0001", mode="changes", region=[50, 150, 400, 200])
         out = text(result)
-        self.assertEqual([n for _, n in self.run.share.frames], [1, 3])
+        self.assertEqual([n for _, n in self.run.share.frames], [1, 2, 3])
         shots = images(result)
-        self.assertEqual(len(shots), 2)
+        self.assertEqual(len(shots), 3)
         # 400x200 desktop units at scale 2 are 800x400 pixels; within the long edge.
         self.assertEqual(size_of(shots[0]), (800, 400))
         self.assertIn("crop [50, 150, 400, 200]", out)
@@ -315,7 +329,7 @@ class ScreenFramesToolTests(unittest.TestCase):
         audit = self.run.audits()[-1]
         self.assertLessEqual(set(audit), {"source", "mode", "frames", "images", "bytes",
                                           "region", "result", "seconds"})
-        self.assertEqual((audit["frames"], audit["images"], audit["region"]), (2, 2, True))
+        self.assertEqual((audit["frames"], audit["images"], audit["region"]), (3, 3, True))
 
     def test_frames_at_times_and_every_one_names_its_time(self) -> None:
         result = self.run(source="rec-1-0001", mode="frames", at_ms=[410, 5000], monitor="1")

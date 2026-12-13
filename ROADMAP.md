@@ -374,10 +374,14 @@ at the machine* checks, batched for a session at the machine.
   - V2, `screen_record` (recordings on disk, clips of the history, the
     limits and stop reasons, the sweep, `doctor`, the audit): committed
     with every suite green and its live runs done (measured facts,
-    *Recordings against the real desktop*); waiting for the managing
-    session's review.
-  - Open after that: V3, `screen_frames`; V4, the MP4 export and video for
-    clients; V5, KDE, Hyprland and X11.
+    *Recordings against the real desktop*); reviewed and pushed.
+  - V3, `screen_frames` (the timeline, the frames that changed, frames at
+    times, the contact sheet, crops, wait-for-change) and the `record` step
+    of `computer_batch`: committed with every suite green and its live runs
+    done (measured facts, *screen_frames and the batch recording step*);
+    waiting for the managing session's review.
+  - Open after that: V4, the MP4 export and video for clients; V5, KDE,
+    Hyprland and X11.
   - ~~A layout that changes and changes back between two reads, and a
     monitor that only moves during a recording, went unnoticed~~: settled
     in V3. Every `MonitorsChanged` ends the history and a running

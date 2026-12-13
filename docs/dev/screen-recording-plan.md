@@ -259,9 +259,21 @@ Then the implementing session reports and waits (see the rules below).
   "about 30 fps" (asked for 34) gave 46 frames a second from Mutter,
   repeats included, and 23 that differed on a 60 Hz animation; kept as
   decided, since what is written is what the 30-fps default is for.
-- **V3. `screen_frames`:** extraction, cropping, the `changes` mode, the
+- ~~**V3. `screen_frames`:** extraction, cropping, the `changes` mode, the
   contact sheet, the timeline and the wait-for-change mode, plus the
-  recording step in `computer_batch`.
+  recording step in `computer_batch`.~~ Done: the picking, cropping and
+  budgets are `pcbridge/desktop/frames.py`, the tool is described in
+  [capture.md](../native/capture.md#reading-frames-back-screen_frames) and
+  `docs/usage.md`, and the live numbers are in
+  [measured facts](measured-facts.md#screen_frames-and-the-batch-recording-step-v3).
+  Before it, the layout item left open by V1 and V2 was settled: every
+  Mutter `MonitorsChanged` ends the history and a running recording
+  ([capture.md](../native/capture.md#layout-changes-end-the-history-and-a-recording)).
+  Measured against the plan: the `changes` mode as first written gave 2
+  frames of a long animation, which is one burst; it now fills its budget
+  with frames spread through the change. The `record` step takes `ms` and
+  stops the recording at that length (the helper's durations are whole
+  seconds).
 - **V4. Export, and video for clients:**
   - the MP4 and its link;
   - the embedded resource, behind an argument;

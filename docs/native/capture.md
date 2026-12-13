@@ -555,8 +555,9 @@ is picked, cropped and scaled is decided in Python
   is given, else the monitor, else everything. They are grouped into bursts
   (frames less than 250 ms apart). Within the frame budget come, in order of
   need: the frame before the first change, each burst's largest change
-  (largest bursts first), then each burst's last frame; returned in time
-  order.
+  (largest bursts first), then each burst's last frame, and with the room
+  left, changed frames spread evenly over the bursts (a long animation is
+  one burst); returned in time order.
 - **Crops** use the one coordinate space: the region is turned into a global
   box by `capture.to_global()` (through `resolve_region`), then into the
   frame's pixels with the `desktop_rect` and `pixel_size` the helper sends

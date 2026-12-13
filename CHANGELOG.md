@@ -51,7 +51,8 @@
   each frame with its time to the millisecond. `timeline` is the cheapest
   view, text only: when and where the screen changed. `changes` returns
   the frames where something changed, within a frame budget: the one
-  before, each burst's largest change and where it settled. `frames` gives
+  before, each burst's largest change, where it settled, and frames spread
+  through the change with the room left. `frames` gives
   the frames shown at chosen times, or frames spread over a range, and
   `sheet` puts up to 24 of them in one picture with their times drawn
   under each. A `region` crops every frame and counts only the changes

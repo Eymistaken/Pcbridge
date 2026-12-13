@@ -288,8 +288,10 @@ def changes(index: list[dict[str, Any]], scope: Scope, count: int) -> list[Pick]
 
     In this order of need: the frame just before the first change (what it
     looked like), the frame of each burst's largest change (largest bursts
-    first), then each burst's last frame (where it settled). Returned in time
-    order.
+    first), then each burst's last frame (where it settled), and with the
+    room left, changed frames spread evenly over the bursts (a long
+    animation is one burst, and two frames of it show little). Returned in
+    time order.
     """
     found = change_bursts(index, scope)
     if not found or count <= 0:
@@ -315,6 +317,12 @@ def changes(index: list[dict[str, Any]], scope: Scope, count: int) -> list[Pick]
         burst = found[at]
         if burst["frames"] > 1:
             take(burst["last"], "where the burst settled")
+    if len(chosen) < count:
+        changed = sorted((line for line in index if scope.changed(line) and ms(line) >= 0),
+                         key=lambda line: (ms(line), number(line)))
+        spare = [line for line in changed if number(line) not in chosen]
+        for line in spread(spare, count - len(chosen)):
+            take(line, "during the change")
     return sorted(chosen.values(), key=lambda pick: (ms(pick.line), pick.number))
 
 

@@ -188,7 +188,8 @@ the screen history (`source="history"`, the default):
   clock), where (a global box) and which frames.
 - `mode="changes"`: the frames where something changed, within
   `max_frames` (6 by default, 12 at most): the frame before the first
-  change, each burst's largest change, then where each burst settled.
+  change, each burst's largest change, where each burst settled, and with
+  the room left, changed frames spread over the bursts.
 - `mode="frames"`: the frames shown at `at_ms` times, or frames spread
   evenly over the range.
 - `mode="sheet"`: up to 24 frames in one picture, each labeled with its
