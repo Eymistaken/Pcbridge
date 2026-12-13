@@ -21,10 +21,13 @@ Unix socket: no network, no OAuth. Remote clients use HTTPS + OAuth 2.1
 through Tailscale Funnel (optional). Architecture:
 [docs/architecture.md](docs/architecture.md).
 
-Open work: [ROADMAP.md](ROADMAP.md). The current work is screen recording.
-Its stages, decisions and rules are in
+Open work: [ROADMAP.md](ROADMAP.md). Screen recording (stages V1 to V5)
+shipped in 2.13.0. Its stages, decisions and rules are in
 [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md), and
-where it stands is in ROADMAP, *Optional: screen recording*. Measured facts,
+where it stands is in ROADMAP, *Optional: screen recording*. **Its live
+checks on the real GNOME desktop are still open**:
+[REMAINING_TESTS.md](REMAINING_TESTS.md) lists each one, the safety rules
+for it, and where its result goes. Measured facts,
 with the numbers and the reasons:
 [docs/dev/measured-facts.md](docs/dev/measured-facts.md). **Read the
 relevant part of it before changing input, capture, accessibility, monitors,
@@ -220,4 +223,5 @@ mistakes impossible.
 | [gnome-extension/README.md](gnome-extension/README.md) | the extension, its emergency undo, nested development |
 | [config.example.toml](config.example.toml) | every setting, commented: the reference |
 | [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md) | what changed, what is open |
+| [REMAINING_TESTS.md](REMAINING_TESTS.md) | the live checks still open, with how to run them safely |
 | [AGENTS.md](AGENTS.md) | a thin pointer here for other agents; do not copy this file into it |

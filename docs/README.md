@@ -59,6 +59,7 @@ there by [AGENTS.md](../AGENTS.md)); it holds the rules and links here.
 | [skills/computer-use/SKILL.md](../skills/computer-use/SKILL.md) | The skill pcbridge serves to agents over MCP (it is product code) |
 | [CHANGELOG.md](../CHANGELOG.md) | What changed in each release |
 | [ROADMAP.md](../ROADMAP.md) | What is open |
+| [REMAINING_TESTS.md](../REMAINING_TESTS.md) | The live checks of screen recording still open on the real desktop |
 
 Two Markdown files are data, not documentation: `.github/release-install.md`
 is the install block every release body starts with, and

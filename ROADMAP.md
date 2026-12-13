@@ -393,7 +393,12 @@ at the machine* checks, batched for a session at the machine.
     and checked in the VMs (measured facts, *KDE Plasma, Hyprland and X11
     (V5)*): 30 frames a second on KDE and X11, about 15 on Hyprland, whose
     per-frame image-copy session is slow; a layout change and a lock end a
-    recording. Waiting for the managing session's review.
+    recording. Reviewed and pushed. The KDE layout poll costs about 2 %
+    of a core (measured afterwards).
+  - Released in 2.13.0. The live checks on the real GNOME desktop that
+    were skipped (a 60-second recording, a recording step around a real
+    click, a real layout change during a recording, the live suites) are
+    listed in [REMAINING_TESTS.md](REMAINING_TESTS.md).
   - Open: a persistent Hyprland image-copy session that waits for damage
     (every painted frame there, as on GNOME); and, from V1, a history
     whose helper was closed (X11's frame guard on a layout change) comes
