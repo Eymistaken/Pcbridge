@@ -1344,11 +1344,18 @@ and during capture. CPU is in percent of one core, over 5 s.
   way to every painted frame there, and is not done
   ([capture.md](../native/capture.md#deliberately-not-done)).
 
+On the reference desktop (GNOME, unchanged code path) a throwaway daemon
+from the checkout passed `test_e2e.py` (268 passed, 9 skipped, no agent)
+and `tests/readiness/check.py --desktop` (legacy and HTTP): its 1-minute
+grant opened the screen history on both monitors 49 ms after
+`desktop_unlock`, and `desktop_lock` closed it 39 ms later. No recording
+of the real screen was made: the maintainer's session was active.
+
 Not measured: physical KDE, Hyprland or X11 machines (GPU compositing
 makes the copies far cheaper), monitors larger than 1280x800, a 4K X11
-root, Wayland fractional scaling with recording, and GNOME on the same
-code (the GNOME path is unchanged; its suites and live checks ran on the
-reference desktop, see the stage's report).
+root, Wayland fractional scaling with recording, and the layout poll's
+own cost on KDE (a `kscreen-doctor -j` process a second while a history
+or recording runs).
 
 ## Accessibility (AT-SPI)
 
