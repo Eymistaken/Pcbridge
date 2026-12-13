@@ -596,7 +596,7 @@ class RecordingAuditTests(unittest.TestCase):
             run(action="clip", seconds=5)
         allowed = {
             "screen_record_start": {"id", "duration_s", "fps", "monitors", "region", "wait",
-                                    "max_mb", "swept"},
+                                    "max_mb", "swept", "batch"},
             "screen_record_end": {"id", "reason", "seconds", "frames", "bytes"},
             "screen_record_clip": {"id", "seconds", "frames", "bytes", "swept"},
         }

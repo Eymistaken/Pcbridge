@@ -25,7 +25,7 @@ with a virtual keyboard, pointer and screen reader.
 | **Read the screen** | The accessibility tree as text, silent screenshots, or OCR as plain text. GNOME capture uses screen sharing without a flash or sound. |
 | **Use the desktop** | Virtual keyboard and pointer through uinput, absolute and relative motion, and compositor-specific window activation. GNOME's extension raises windows in ~5 ms. |
 | **Click what you see** | Every screenshot has an id; send the pixel you see plus the id, and pcbridge applies the monitor offset and scale. Changed or missing outputs make old shots invalid. |
-| **Run it from a terminal** | `pcbridge` opens a terminal UI: the desktop grant, health with fixes, jobs, a switch per MCP client, the tunnel and remote apps, the 41 tools, the audit log, the journal and every setting; mouse and keyboard, `Ctrl+P` for any command. Every part of it is also a plain command. |
+| **Run it from a terminal** | `pcbridge` opens a terminal UI: the desktop grant, health with fixes, jobs, a switch per MCP client, the tunnel and remote apps, the 42 tools, the audit log, the journal and every setting; mouse and keyboard, `Ctrl+P` for any command. Every part of it is also a plain command. |
 | **Stay safe enough to leave on** | `pcbridge setup` turns desktop control on, and `pcbridge` turns it off; a time-limited grant closes 90 s after the last action; nothing is sent behind a locked screen. GNOME shows a frame and panel icon, Plasma a lasting notification, and Hyprland a native frame. Each has a kill switch. |
 
 ## Always ready
@@ -159,7 +159,7 @@ palette over the terminal's background, mouse and keyboard.
 - **Desktop**, **Agents & Jobs**, **Connections**, **Remote** and **Tools**
   hold the everyday switches and lists: the grant and desktop control, the
   jobs with their output and Cancel, a switch per MCP client that shows
-  what it would write first, the tunnel and the remote apps, the 41 tools
+  what it would write first, the tunnel and the remote apps, the 42 tools
   and the profile.
 - **Activity** reads the audit log (what agents did, never the contents),
   **Logs** follows the daemon's journal, and **Advanced** edits every
@@ -177,7 +177,7 @@ palette over the terminal's background, mouse and keyboard.
 | | |
 |---|---|
 | [docs/install.md](docs/install.md) | Install, upgrade, remote access |
-| [docs/usage.md](docs/usage.md) | The 41 tools, which need the grant, how to drive the screen; the terminal UI and every command |
+| [docs/usage.md](docs/usage.md) | The 42 tools, which need the grant, how to drive the screen; the terminal UI and every command |
 | [docs/configuration.md](docs/configuration.md) | The config file and `pcbridge set`; the reference is [config.example.toml](config.example.toml) |
 | [docs/security.md](docs/security.md) | What protects the machine, and what does not |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes |

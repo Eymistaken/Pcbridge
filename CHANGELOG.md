@@ -45,7 +45,26 @@
   `[desktop]` settings: `recording_max_minutes`, `recording_max_mb`,
   `recording_total_max_mb`, `recording_min_free_mb`, `recording_fps` and
   `recording_long_fps`; `pcbridge doctor` checks the recordings' room. Other
-  desktops answer "not supported yet". 41 tools.
+  desktops answer "not supported yet".
+- **`screen_frames`: recorded frames for every model (GNOME).** An agent
+  can now look at a recording, or at the screen history, frame by frame,
+  each frame with its time to the millisecond. `timeline` is the cheapest
+  view, text only: when and where the screen changed. `changes` returns
+  the frames where something changed, within a frame budget: the one
+  before, each burst's largest change and where it settled. `frames` gives
+  the frames shown at chosen times, or frames spread over a range, and
+  `sheet` puts up to 24 of them in one picture with their times drawn
+  under each. A `region` crops every frame and counts only the changes
+  that touch it. `wait` blocks, up to 95 s, until a region starts or stops
+  changing, so an agent can wait for a spinner to stop without taking
+  screenshots in a loop. An answer carries at most 12 pictures and about
+  6 MB, scaled down rather than cut. The frames show the past and carry no
+  `shot=` id, so they cannot be clicked from. 42 tools.
+- **A `record` step in `computer_batch`.** `{"a": "record", "ms": 2000}`
+  starts a recording where it stands in the list and goes on at once, so
+  the clicks after it are recorded with no model turn in between; the call
+  returns when the recording ended, with its id and motion timeline. One
+  per list, up to 60 s, counted against the batch's time budget.
 
 ### Fixed
 

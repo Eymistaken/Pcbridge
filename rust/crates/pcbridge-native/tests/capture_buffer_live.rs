@@ -384,3 +384,36 @@ fn a_still_screen_under_the_grant_glow_keeps_a_quiet_index() {
     );
     buffer.close();
 }
+
+/// Stage V3 ends the history and a recording on every `MonitorsChanged`. A
+/// signal that Mutter sends for something else than a layout change, such as
+/// a screen share starting, would end them for nothing. This opens the watch,
+/// then a history (its own Mutter session and streams), keeps it 5 s and
+/// counts the signals: none may come.
+#[test]
+fn opening_a_share_is_not_a_layout_change() {
+    if !enabled() {
+        eprintln!("skipped: set PCBRIDGE_TEST_CAPTURE=1 to open real screen shares");
+        return;
+    }
+    let watch = pcbridge_native::recorder::LayoutWatch::mutter().expect("MonitorsChanged");
+    let request = request();
+    let buffer = ScreenBuffer::new(
+        SessionHandle::new(CaptureSession::new(
+            MutterScreenCast::connect().expect("Mutter ScreenCast"),
+        )),
+        PipeWireContinuous::new().expect("PipeWire"),
+    );
+    buffer.open(&request, &guard()).expect("open");
+    thread::sleep(Duration::from_secs(5));
+    let status = buffer.status().expect("status");
+    buffer.close();
+    // The watch sees a signal within its 250 ms poll.
+    thread::sleep(Duration::from_millis(500));
+    eprintln!(
+        "MonitorsChanged while a history opened, ran 5 s and closed: {}",
+        watch.changes()
+    );
+    assert!(status.end.is_none(), "ended: {:?}", status.end);
+    assert_eq!(watch.changes(), 0);
+}

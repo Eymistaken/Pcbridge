@@ -79,6 +79,11 @@ COST_MS: dict[str, float] = {
     # GNOME aramasi (eklenti yok): olculdu 6616-6935 ms.
     "focus": 7000.0,
     "wait": 0.0,          # asagida ms alanindan gelir
+    # Starting a recording (stage V3): a Mutter session of its own and its
+    # streams. The recording's own length (`ms`) is added on top, since the
+    # call waits for it to end. Estimated; measured in measured-facts.md,
+    # *screen_frames and the batch recording step (V3)*.
+    "record": 1500.0,
 }
 # Eklenti kuruluyken `focus`: eklenti 3-6 ms (olculdu 2026-09-12), "zaten
 # odakta mi" okumasi native ~7 ms / Python ~100 ms. Hedef kapaliysa baslatma,
@@ -110,6 +115,9 @@ INPUT_ACTIONS = {
 }
 
 MAX_WAIT_MS = 30_000
+# The longest recording one batch step may take: the call waits for it, and
+# no call may take 110 s.
+MAX_RECORD_MS = 60_000
 
 # Tiklama eylemleri ve kac basis olduklari.
 CLICK_COUNTS = {
@@ -168,6 +176,12 @@ class Action:
             return f"launch {self.args.get('app')!r}"
         if self.a == "focus":
             return f"focus {self.args.get('window')!r}"
+        if self.a == "record":
+            region = self.args.get("region")
+            where = (f" of [{', '.join(str(v) for v in region)}]" if region else
+                     f" of monitor {self.args['monitor']}" if self.args.get("monitor") else "")
+            shot = self.args.get("shot")
+            return f"record {self.args.get('ms')} ms{where}" + (f" @{shot}" if shot else "")
         if self.a == "move_by":
             # Isaretli ve parantezsiz: bir koordinat gibi okunmasin.
             return f"move_by ({self.args.get('dx'):+d}, {self.args.get('dy'):+d})"
@@ -211,6 +225,8 @@ class Result:
     # Bos (None) ise dizi baslamis demektir; `stopped="budget"` o zaman
     # "yarida durdu" anlamina gelir.
     plan_seconds: float | None = None
+    # What a `record` step recorded, once it ended: its id and how to look.
+    recording: str = ""
 
     @property
     def done(self) -> int:
@@ -251,6 +267,13 @@ class Ops(Protocol):
     def launch(self, app: str, budget_left: float | None = None) -> str: ...
     def focus(self, window: str, budget_left: float | None = None) -> str: ...
     def focused(self) -> str: ...
+    # Stage V3: start a recording and return at once, so the next actions are
+    # recorded; `record_finish` waits for it to end (at most `budget_left`)
+    # and says how to look at it. The recording itself is the caller's: this
+    # engine only orders the steps.
+    def record(self, ms: int, monitor: int | None, region: list[int] | None,
+               shot: str | None, fps: int | None) -> str: ...
+    def record_finish(self, budget_left: float) -> str: ...
 
 
 # --------------------------------------------------------------- ayristirma
@@ -425,12 +448,33 @@ def _one(raw: Any, index: int) -> Action:
         return Action(a, {"app": _text(raw, "app")})
     if a == "focus":
         return Action(a, {"window": _text(raw, "window")})
+    if a == "record":
+        region = raw.get("region")
+        if region is not None:
+            if (not isinstance(region, (list, tuple)) or len(region) != 4
+                    or not all(isinstance(v, int) and not isinstance(v, bool) for v in region)):
+                raise BatchError("`region` of `record` must be [x, y, width, height] "
+                                 "in whole pixels.")
+            region = [int(v) for v in region]
+        shot = _shot(raw)
+        if shot and region is None:
+            raise BatchError("`shot` of `record` only means something with `region`.")
+        monitor = _int(raw, "monitor", lo=1)
+        if monitor is not None and shot:
+            raise BatchError("`record` takes `shot` or `monitor`, not both.")
+        return Action(a, {
+            "ms": _int(raw, "ms", required=True, lo=100, hi=MAX_RECORD_MS),
+            "monitor": monitor,
+            "region": region,
+            "shot": shot,
+            "fps": _int(raw, "fps", lo=0, hi=60),
+        })
 
     raise BatchError(
         f"Unknown action: {a!r}. Valid: key, type, hold, release, "
         "wait, move, click, double_click, triple_click, right_click, "
         "middle_click, mouse_down, mouse_up, drag, scroll, move_by, "
-        "ui_click, ui_set_text, launch, focus"
+        "ui_click, ui_set_text, launch, focus, record"
     )
 
 
@@ -472,7 +516,10 @@ def parse(raw: Any, max_actions: int = 40) -> list[Action]:
             f"At most {max_actions} actions per call, {len(raw)} given. "
             "Split the list."
         )
-    return [_one(item, i) for i, item in enumerate(raw)]
+    actions = [_one(item, i) for i, item in enumerate(raw)]
+    if sum(1 for act in actions if act.a == "record") > 1:
+        raise BatchError("At most one `record` step per list: one recording runs at a time.")
+    return actions
 
 
 # ------------------------------------------------------------------- tahmin
@@ -484,6 +531,8 @@ def cost_ms(action: Action, first_input: bool = False, fast_focus: bool = False)
     """
     if action.a == "wait":
         return float(action.args.get("ms") or 0)
+    if action.a == "record":
+        return COST_MS["record"] + float(action.args.get("ms") or 0)
     if action.a == "focus" and fast_focus:
         return FOCUS_FAST_MS
     base = COST_MS.get(action.a, 200.0)
@@ -557,6 +606,9 @@ def _dispatch(ops: Ops, act: Action, sleep: Callable[[float], None],
         return ops.launch(kw["app"], budget_left=budget_left)
     if a == "focus":
         return ops.focus(kw["window"], budget_left=budget_left)
+    if a == "record":
+        return ops.record(kw["ms"], kw.get("monitor"), kw.get("region"), kw.get("shot"),
+                          kw.get("fps"))
     raise BatchError(f"Action cannot be run: {a}")
 
 
@@ -646,6 +698,7 @@ def run(
     caught_error: Exception | None = None
     repeat_key: tuple | None = None   # ayni hedefe ust uste kac tiklama
     repeat_run = 0
+    recording = False          # a `record` step started one
 
     # Odak takibi bir TABAN ister. Taban okunamazsa "odak degisti mi" sorusu
     # cevaplanamaz; eskiden takip sessizce kapaniyor ve tiklamalar korumasiz
@@ -701,7 +754,7 @@ def run(
                     "with `ui_dump` or `screen_capture` first"
                 )
                 break
-        elif act.a != "wait":
+        elif act.a not in ("wait", "record"):
             repeat_key, repeat_run = None, 0
 
         # Taban bilinmiyorsa (bir `launch` / `focus` sonrasi okunamadi) bu
@@ -778,6 +831,8 @@ def run(
 
         if act.a in INPUT_ACTIONS:
             seen_input = True
+        if act.a == "record":
+            recording = True
         # `super` overview'i acar, `Escape`/`Return` kapatir. Pano orada bloklu.
         if act.a == "key":
             keys = str(act.args.get("keys", "")).strip().lower()
@@ -839,6 +894,16 @@ def run(
     else:
         i = len(pending)
 
+    # A recording this list started is waited for, also after a stop: it ends
+    # by itself at its length, and the agent needs its id either way. It was
+    # paid for in the estimate, so the wait fits the budget.
+    recording_note = ""
+    if recording:
+        try:
+            recording_note = ops.record_finish(max(0.0, budget - (clock() - started)))
+        except Exception as exc:  # noqa: BLE001 - the steps' report must not be lost
+            recording_note = f"the recording could not be read back: {str(exc)[:200]}"
+
     # Basili kalan var mi? Liste DUZGUN bittiyse birakilmaz -- "tut, sonraki
     # cagrida tikla" mesru bir kullanim. Ama dizi yarida kaldiysa (hata,
     # butce, odak kaymasi) basili kalan bir tus artik plansizdir: kimse onu
@@ -867,6 +932,7 @@ def run(
         focus_now=focus_now,
         held=held,
         error=caught_error,
+        recording=recording_note,
     )
 
 
@@ -894,6 +960,10 @@ def describe(result: Result) -> str:
             "safety": "🔒 Safety gate",
         }.get(result.stopped, result.stopped)
         lines.append(f"{reason}: {result.detail}")
+
+    if result.recording:
+        lines.append("")
+        lines.append(f"🎞 Recording: {result.recording}")
 
     if result.held:
         lines.append("")

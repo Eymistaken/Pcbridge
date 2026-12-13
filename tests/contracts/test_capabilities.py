@@ -196,6 +196,8 @@ class CapabilityContractTests(unittest.TestCase):
                 "RECORDING_LIMIT",
                 "RECORDING_FILES",
                 "BUFFER_NOT_OPEN",
+                # Stage V3: a frame the screen history no longer holds.
+                "FRAME_GONE",
                 "NATIVE_NOT_FOUND",
                 "PROTOCOL_MISMATCH",
                 "NATIVE_CRASHED",

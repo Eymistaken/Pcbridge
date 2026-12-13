@@ -140,6 +140,13 @@ def summary_of(event: str, d: dict[str, Any]) -> str:
                 (f"{d['duration_s']} s" if d.get("duration_s") else ""),
                 f"{int(d['bytes']) / 1_000_000:.1f} MB" if d.get("bytes") else ""]
         return _short(" · ".join(b for b in bits if b))
+    if event == "screen_frames":
+        # Which source and how many pictures; never what they showed.
+        bits = [str(d.get("source") or ""), str(d.get("mode") or ""),
+                str(d.get("result") or ""),
+                f"{d['frames']} frame(s)" if d.get("frames") else "",
+                "region" if d.get("region") else ""]
+        return _short(" · ".join(b for b in bits if b))
     if event in ("computer_batch", "pcb_do"):
         return f"{d.get('done', '?')} of {d.get('total', '?')} steps"
     if event == "computer_batch_start":

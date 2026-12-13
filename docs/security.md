@@ -174,10 +174,12 @@ commands does:
   after a lock. It is a second Mutter screen share, opened with the grant
   and closed with it.
   The audit log records that it opened, with its settings, never what it
-  holds. `screen_buffer_seconds = 0` turns it off. Only `screen_record`
-  reads it, to clip its last seconds into a recording (below; V3 adds
-  `screen_frames`); the helper gives it only to requests that carry the
-  open grant.
+  holds. `screen_buffer_seconds = 0` turns it off. `screen_record` clips
+  its last seconds into a recording (below), and `screen_frames` reads its
+  frames and its index; the helper gives it only to requests that carry the
+  open grant. Any change of the display layout ends it at once, also one
+  that changes back (GNOME's "Keep changes?" revert), so a crop can never
+  cut a frame by another layout's boxes.
 - **On GNOME an agent can record the screen to disk** (`screen_record`).
   A recording holds everything a screenshot would show, every frame the
   compositor paints (about 30 a second beyond 2 minutes), lossless, for as
@@ -195,7 +197,21 @@ commands does:
   `shot=` id, so a click can never be aimed from one. The audit log records
   each start, clip and end: which monitors, how long, how big and why it
   ended, never the content. `recording_total_max_mb` caps all of them
-  together and `recording_min_free_mb` keeps the disk from filling.
+  together and `recording_min_free_mb` keeps the disk from filling. A
+  layout change ends a running recording (`DISPLAY_CHANGED`).
+- **`screen_frames` reads frames back** from a recording or from the screen
+  history, and needs the open grant for every mode, the text-only timeline
+  included. It writes nothing: the frames are rebuilt by the helper and sent
+  in the answer, cropped and scaled within a budget (at most 12 pictures and
+  about 6 MB). Like every frame of a recording, they carry no `shot=` id,
+  so no coordinate read off one reaches `mouse` or `ui_click`. Its
+  wait-for-change mode only reads the history's index, never a picture,
+  until the moment it returns. The audit log records the source, the mode,
+  how many frames and bytes, and whether a region was given, never what the
+  frames show or which region. A `record` step in `computer_batch` starts a
+  recording like `screen_record` does (the same limits, audited with
+  `batch`); the batch's own grant check runs before it like before any
+  other step.
 - **On KDE Plasma capture shows no sharing indicator.** KWin's screenshot
   interface (`org.kde.KWin.ScreenShot2`) is silent and leaves nothing on
   screen, so pcbridge shows the grant itself: a critical notification that

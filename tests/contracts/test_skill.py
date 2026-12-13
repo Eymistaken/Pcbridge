@@ -49,7 +49,7 @@ class SkillResourceTests(unittest.TestCase):
             self.assertIn(SKILL_URI, listed, transport)
             self.assertIn("name: computer-use", body, transport)
             self.assertEqual(body, inst.skill_source().joinpath("SKILL.md").read_text())
-            self.assertEqual(tools, 41, "the skill adds resources, not tools")
+            self.assertEqual(tools, 42, "the skill adds resources, not tools")
 
 
 class SkillLinkTests(unittest.TestCase):

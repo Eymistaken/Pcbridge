@@ -539,6 +539,40 @@ FrameSink::frame  ─job─►  encode, zstd 1  ─►  FileStore  ──end─�
 | the share stopped from outside, a broken stream | `STREAM_ENDED` |
 | `MonitorsChanged`, a frame of another size | `DISPLAY_CHANGED` |
 
+## Reading frames back (`screen_frames`)
+
+Stage V3 of [the recording plan](../dev/screen-recording-plan.md). The
+helper adds no method for it: `screen_frames` reads the history through
+`capture.buffer_status`, `capture.buffer_index` and `capture.buffer_frame`,
+and a recording through its `index.jsonl` and `capture.record_frame`. What
+is picked, cropped and scaled is decided in Python
+(`pcbridge/desktop/frames.py`, tested without a screen):
+
+- **A frame stays on the screen until the next one of its monitor** (Mutter
+  sends one only when something is painted), so the frame "at" a time is the
+  last one painted at or before it.
+- **Changes** are frames whose `boxes` touch the scope: the region when one
+  is given, else the monitor, else everything. They are grouped into bursts
+  (frames less than 250 ms apart). Within the frame budget come, in order of
+  need: the frame before the first change, each burst's largest change
+  (largest bursts first), then each burst's last frame; returned in time
+  order.
+- **Crops** use the one coordinate space: the region is turned into a global
+  box by `capture.to_global()` (through `resolve_region`), then into the
+  frame's pixels with the `desktop_rect` and `pixel_size` the helper sends
+  with it, rounded outwards. A region must lie inside one monitor that the
+  source recorded.
+- **The budget**: at most 12 pictures an answer; together at most four
+  full screenshots of pixels (`screenshot_max_pixels`, shared out) and
+  6 MB of PNG, each picture at most 1.5 MB, scaled down until it fits. The
+  byte share is spread over the pictures still to come, so later frames get
+  smaller rather than left out. A contact sheet is one picture of up to 24
+  frames within 2048 px and 3.1 megapixels, each labeled under it with its
+  time and number.
+- **Waiting for a change** reads the history's new index lines every
+  100 ms and never a picture until it returns. "Stopped" is counted on the
+  wall clock from the last change, since a still screen sends no frames.
+
 ## Deliberately not done
 
 - A RemoteDesktop pointer grant: `cursor-mode` 0 (hidden) and 1 (embedded) are

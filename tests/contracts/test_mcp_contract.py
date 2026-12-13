@@ -53,6 +53,7 @@ EXPECTED_TOOL_NAMES = [
     "notify",
     "panel_icon",
     "screen_capture",
+    "screen_frames",
     "screen_info",
     "screen_record",
     "shell_run",
@@ -97,6 +98,7 @@ EXPECTED_ANNOTATIONS = {
     "notify": {"title": "Show a desktop notification", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     "panel_icon": {"title": "Show or hide pcbridge's panel icon", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     "screen_capture": {"title": "Take a screenshot", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "screen_frames": {"title": "Look at recorded frames", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
     "screen_record": {"title": "Record the screen", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
     "screen_info": {"title": "Describe the screens", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     "shell_run": {"title": "Run a shell command", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
@@ -328,6 +330,24 @@ class McpContractTests(unittest.TestCase):
                 "additionalProperties": False,
             },
         )
+        self.assertEqual(
+            compact_schema(tools["screen_frames"]),
+            {
+                "properties": [
+                    "source", "mode", "at_ms", "start_ms", "end_ms", "last_s",
+                    "max_frames", "monitor", "region", "shot", "until", "timeout_s",
+                    "quiet_ms",
+                ],
+                "required": [],
+                "defaults": {
+                    "source": "history", "mode": "timeline", "at_ms": None,
+                    "start_ms": None, "end_ms": None, "last_s": None, "max_frames": None,
+                    "monitor": "all", "region": None, "shot": None, "until": "start",
+                    "timeout_s": 30, "quiet_ms": 1000,
+                },
+                "additionalProperties": False,
+            },
+        )
         for name in (
             "computer_batch",
             "computer_task",
@@ -336,6 +356,7 @@ class McpContractTests(unittest.TestCase):
             "keyboard",
             "mouse",
             "screen_capture",
+            "screen_frames",
             "screen_info",
             "screen_record",
             "system_capabilities",

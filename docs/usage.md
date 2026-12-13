@@ -1,6 +1,6 @@
 # Using pcbridge
 
-pcbridge offers 41 MCP tools. This page lists them, says which ones need the
+pcbridge offers 42 MCP tools. This page lists them, says which ones need the
 desktop grant, and shows the usual ways to use them. Every tool's own
 description (what a client sees) says when to use it; this is the overview.
 
@@ -137,10 +137,11 @@ download links but never upload links. Security details:
 | `window_focus` | destructive | yes | Bring an app to the front, launching it if needed |
 | `screen_capture` | ro | yes | A screenshot per monitor, a region, or the focused window |
 | `screen_record` | write | yes (start, clip) | Record the screen for a while, or keep the last seconds of the screen history; the motion timeline and key frames; stop, status and list need no grant (GNOME) |
+| `screen_frames` | ro | yes | Frames of a recording or of the screen history, each with its time in ms: the motion timeline, the frames that changed, frames at chosen times, a contact sheet, crops to a region, and a wait until a region starts or stops changing (GNOME) |
 | `find_text`, `wait_for_text` | ro | yes | OCR as plain text: where a word is, or wait for it (needs `tesseract-ocr`) |
 | `mouse` | destructive | yes | Move, click, drag, scroll, relative motion (`move_by`) |
 | `keyboard` | destructive | yes | Type text (through the clipboard) or press keys |
-| `computer_batch` | destructive | yes | A whole list of actions in one call, with the result |
+| `computer_batch` | destructive | yes | A whole list of actions in one call, with the result; a `record` step records the screen while the steps after it run |
 | `computer_task` | destructive | yes | Hand a long graphical task to a local agent that looks at the screen itself |
 
 The computer-use skill, the instructions that agent follows, comes with the
@@ -179,11 +180,44 @@ happen by themselves. `action="clip"` keeps the last seconds the server
 already held, for something just missed. Frames from a recording show the
 past: take a fresh `screen_capture` before clicking.
 
+To look closer, `screen_frames` reads a recording (`source="rec-..."`) or
+the screen history (`source="history"`, the default):
+
+- `mode="timeline"` (the default): text only, the cheapest. One line per
+  burst of change: when (in seconds on the source's clock and on the wall
+  clock), where (a global box) and which frames.
+- `mode="changes"`: the frames where something changed, within
+  `max_frames` (6 by default, 12 at most): the frame before the first
+  change, each burst's largest change, then where each burst settled.
+- `mode="frames"`: the frames shown at `at_ms` times, or frames spread
+  evenly over the range.
+- `mode="sheet"`: up to 24 frames in one picture, each labeled with its
+  time and number. The cheapest way to see a whole animation at once.
+- `mode="wait"` (the history only): returns when `region` starts changing
+  (`until="start"`) or has been still for `quiet_ms` (`until="stop"`), at
+  most 95 s, with the frame of that moment. For a spinner that should stop,
+  a toast that should appear.
+
+`region` crops every frame and counts only the changes that touch it, in
+`screen_capture`'s coordinate spaces (`shot=`, a monitor number, or
+global). `start_ms`/`end_ms` or `last_s` narrow the range. Every frame
+names its time to the millisecond. An answer carries at most 12 pictures
+and about 6 MB, so more frames come back smaller. The frames carry no
+`shot=` id: they show the past, so never click from them.
+
+"Click, then watch" in one call: `computer_batch` with a `record` step,
+for example `[{"a": "record", "ms": 2000}, {"a": "click", "x": 640, "y":
+360, "shot": "m2-a1b2c3"}]`. The recording starts where the step stands
+and goes on while the next steps run, so no model turn sits between the
+click and the recording; the call returns once it ended, with the
+recording's id and timeline for `screen_frames`. One per list, at most
+60 s, and its length counts against the batch's time budget.
+
 ## Profiles
 
 `[tools] profile` in the config offers a smaller set to save the client's
-context: `full` (default, all 40), `core` (24, no desktop tools), `desktop`
-(23: the desktop tools plus job and status tools) or `readonly` (13: only
+context: `full` (default, all 42), `core` (24, no desktop tools), `desktop`
+(25: the desktop tools plus job and status tools) or `readonly` (13: only
 tools that change nothing, such as job status and output, file reads and
 download links, tmux capture and system status). It is read at startup; restart pcbridge and the
 client after changing it.
@@ -276,7 +310,7 @@ from a script, `pcbridge` alone prints the help as before. It is laid out for
   checks; a box, ticked by default, also signs out the apps that hold
   tokens. A generated password is shown once and stays on screen until "I
   saved it in a password manager" is ticked.
-- **6 Tools**: all 41 tools, a search box (`/`), the profile as a picker
+- **6 Tools**: all 42 tools, a search box (`/`), the profile as a picker
   that saves `tools.profile`, All / Offered / Hidden, and the selected
   tool's hints as tags, whether the profile offers it, its description and
   parameters.

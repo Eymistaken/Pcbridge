@@ -46,11 +46,11 @@ class ToolsTabTests(unittest.TestCase):
 
     def test_every_tool_is_listed_with_the_profile_count(self) -> None:
         async def body(app, pilot):
-            self.assertEqual(len(rows(app)), 41)
-            self.assertIn("41 shown · 24 of 41 offered locally", str(app.query_one("#tools-count").render()))
+            self.assertEqual(len(rows(app)), 42)
+            self.assertIn("42 shown · 24 of 42 offered locally", str(app.query_one("#tools-count").render()))
             text = flat(app)
             self.assertIn("Profile [ full core desktop readonly ] local · remote: core", text)
-            self.assertIn("[ All 41 Offered 24 Hidden 17 ]", text)
+            self.assertIn("[ All 42 Offered 24 Hidden 18 ]", text)
             self.assertEqual(app.query_one("#tools-profile").value, "core")
 
         self.run_app(body)
@@ -76,7 +76,7 @@ class ToolsTabTests(unittest.TestCase):
             self.assertNotIn("mouse", rows(app))
             app.query_one("#tools-show").value = "hidden"
             await pilot.pause()
-            self.assertEqual(len(rows(app)), 17)
+            self.assertEqual(len(rows(app)), 18)
             self.assertIn("mouse", rows(app))
 
         self.run_app(body)

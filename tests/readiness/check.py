@@ -55,7 +55,7 @@ EXPECTED_TOOLS = frozenset(
     find_text fs_download_link fs_edit fs_list fs_read fs_search fs_upload_link
     fs_write job_cancel job_list
     job_output job_status keyboard list_agents mouse notify screen_capture
-    screen_info screen_record shell_run shell_run_background system_capabilities
+    screen_frames screen_info screen_record shell_run shell_run_background system_capabilities
     system_status tmux_capture tmux_keys tmux_kill tmux_list tmux_send
     tmux_start ui_click ui_dump ui_set_text wait_for_text window_focus
     window_list

@@ -96,8 +96,12 @@ class DeviceOps:
         window_provider=None,
         *,
         compositor_checkpoint=None,
+        recorder: Any = None,
     ) -> None:
         self.backend = backend
+        # The `record` step (stage V3): the MCP server's recorder, or None
+        # where there is none (`pcb-do`).
+        self.recorder = recorder
         self.tree = tree
         self.windows = window_provider if window_provider is not None else tree
         self.cfg = cfg
@@ -253,6 +257,19 @@ class DeviceOps:
             ).note
         except appslib.NoTimeLeft as exc:
             raise BudgetExceeded(str(exc)) from exc
+
+    # ------------------------------------------------------------- kayit
+    def record(self, ms: int, monitor: int | None, region: list[int] | None,
+               shot: str | None, fps: int | None) -> str:
+        if self.recorder is None:
+            raise RuntimeError(
+                "the record step needs the pcbridge server: use computer_batch")
+        return self.recorder.start(ms, monitor, region, shot, fps)
+
+    def record_finish(self, budget_left: float) -> str:
+        if self.recorder is None:
+            return ""
+        return self.recorder.finish(budget_left)
 
     def focused(self) -> str:
         """Odaktaki pencerenin kimligi: once AT-SPI, olmazsa kabuk eklentisi.

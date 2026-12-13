@@ -535,7 +535,8 @@ revert leaves the same topology id); a change while it opens makes
   payload, with `number`, `ms`, `wall_ms`, `monitor`, `desktop_rect`,
   `pixel_size`, `key` and `mime_type`. A number the index does not show is
   `FRAME_GONE`, also when it is still held in the surplus past `seconds`. These pictures show the past: the host never turns them
-  into click targets.
+  into click targets. `screen_frames` (V3) reads the history through this
+  method, `capture.buffer_index` and `capture.buffer_status`.
 - **`capture.buffer_close`**: no parameters, no grant: letting go is always
   allowed. `{"closed": true}` when a history was running.
 

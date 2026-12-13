@@ -48,6 +48,7 @@ THE SCREEN HISTORY
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -649,6 +650,53 @@ class NativeScreenCast:
         result = response.result if isinstance(response.result, dict) else {}
         return result, bytes(response.binary or b"")
 
+    def _buffer_read(self, method: str, extra: dict[str, Any], *,
+                     timeout: float) -> tuple[dict, bytes]:
+        """A read of the screen history under the grant and the live layout."""
+        grant_id, revoke_epoch = self._grant()
+        client = self._helper.bound_to((grant_id, revoke_epoch))
+        if client is None:
+            raise DesktopError(
+                code=ErrorCode.BUFFER_NOT_OPEN,
+                message="the screen history is not open (it opens with the desktop grant)",
+                category=ErrorCategory.CAPTURE,
+                retryable=True,
+                suggested_action="Call desktop_unlock, or use screen_record to record.",
+                permission_scope="os.capture",
+                backend=_backend_name(),
+            )
+        table = monitorslib.list_monitors()
+        response = client.request(
+            method,
+            {"topology_id": monitorslib.topology_id(table), "grant_id": grant_id,
+             "revoke_epoch": revoke_epoch, **extra},
+            timeout=timeout,
+        )
+        result = response.result if isinstance(response.result, dict) else {}
+        return result, bytes(response.binary or b"")
+
+    def buffer_status(self) -> dict:
+        """The screen history: open or not, its span, its monitors."""
+        return self._buffer_read("capture.buffer_status", {}, timeout=10.0)[0]
+
+    def buffer_index(self, after: int = 0, limit: int = 5000) -> tuple[dict, list[dict]]:
+        """The history's frames numbered above `after`: the header and the lines."""
+        result, payload = self._buffer_read(
+            "capture.buffer_index", {"after": int(after), "limit": int(limit)}, timeout=20.0)
+        lines: list[dict] = []
+        for raw in payload.decode("utf-8", "replace").splitlines():
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(line, dict):
+                lines.append(line)
+        return result, lines
+
+    def buffer_frame(self, number: int) -> tuple[dict, bytes]:
+        """One frame of the history, as PNG bytes."""
+        return self._buffer_read("capture.buffer_frame", {"number": int(number)}, timeout=20.0)
+
     def buffer_clip(self, seconds: int, space: dict[str, int]) -> dict:
         """Freeze the last `seconds` of the screen history into a recording."""
         grant_id, revoke_epoch = self._grant()
@@ -878,6 +926,15 @@ class RustCaptureProvider:
 
     def buffer_clip(self, seconds: int, space: dict[str, int]) -> dict:
         return self._recording("buffer_clip", seconds, space)
+
+    def buffer_status(self) -> dict:
+        return self._recording("buffer_status")
+
+    def buffer_index(self, after: int = 0, limit: int = 5000) -> tuple[dict, list[dict]]:
+        return self._recording("buffer_index", after, limit)
+
+    def buffer_frame(self, number: int) -> tuple[dict, bytes]:
+        return self._recording("buffer_frame", number)
 
     def is_open(self) -> bool:
         return self.screencast.is_open()

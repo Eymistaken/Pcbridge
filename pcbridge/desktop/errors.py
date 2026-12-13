@@ -72,6 +72,8 @@ class ErrorCode(str, Enum):
     RECORDING_LIMIT = "RECORDING_LIMIT"
     RECORDING_FILES = "RECORDING_FILES"
     BUFFER_NOT_OPEN = "BUFFER_NOT_OPEN"
+    # Stage V3: a frame the screen history no longer holds.
+    FRAME_GONE = "FRAME_GONE"
 
     NATIVE_NOT_FOUND = "NATIVE_NOT_FOUND"
     PROTOCOL_MISMATCH = "PROTOCOL_MISMATCH"
