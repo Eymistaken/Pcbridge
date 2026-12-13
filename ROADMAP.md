@@ -359,7 +359,7 @@ at the machine* checks, batched for a session at the machine.
   [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md).
   The numbers are in measured facts, *Continuous capture and the recording
   format (2026-12-12)*.
-- **Where it stands (2026-12-12).**
+- **Where it stands (2026-12-13).**
   - ~~R: remove Windows~~: done, with 2.12.0 as the last Windows release.
   - ~~V0: measure~~: done.
   - V1, continuous capture and the rolling buffer in the native helper
@@ -379,9 +379,14 @@ at the machine* checks, batched for a session at the machine.
     times, the contact sheet, crops, wait-for-change) and the `record` step
     of `computer_batch`: committed with every suite green and its live runs
     done (measured facts, *screen_frames and the batch recording step*);
-    waiting for the managing session's review.
-  - Open after that: V4, the MP4 export and video for clients; V5, KDE,
-    Hyprland and X11.
+    reviewed and pushed.
+  - V4, the MP4 export (`screen_frames(mode="export")`: the helper's
+    `export-frames` piped into ffmpeg as a job, the encoder detected on the
+    machine, the download link and the embedded `video/mp4` behind
+    `embed`): committed with every suite green and its live runs done
+    (measured facts, *MP4 exports (V4)*); waiting for the managing
+    session's review.
+  - Open after that: V5, KDE, Hyprland and X11.
   - ~~A layout that changes and changes back between two reads, and a
     monitor that only moves during a recording, went unnoticed~~: settled
     in V3. Every `MonitorsChanged` ends the history and a running

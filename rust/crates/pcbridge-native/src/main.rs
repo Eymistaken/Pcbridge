@@ -12,6 +12,7 @@ enum Command {
     Version,
     BuildInfo,
     IdleWatch,
+    ExportFrames(pcbridge_native::recorder::export::ExportRequest),
     GlowWatch(std::path::PathBuf, pcbridge_core::LeaseToken),
 }
 
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
         }
         Command::Serve(mode) => serve(mode),
         Command::IdleWatch => idle_watch(),
+        Command::ExportFrames(request) => export_frames(&request),
         Command::GlowWatch(directory, token) => {
             match pcbridge_native::platform::linux::glow_watch::watch(&directory, token) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -62,6 +64,23 @@ fn idle_watch() -> ExitCode {
     ExitCode::from(1)
 }
 
+/// A recording's frames as raw video on stdout (`recorder::export`); a
+/// summary of one JSON line on stderr when it ends.
+fn export_frames(request: &pcbridge_native::recorder::export::ExportRequest) -> ExitCode {
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::with_capacity(1 << 22, stdout.lock());
+    match pcbridge_native::recorder::export::export_frames(request, &mut out) {
+        Ok(summary) => {
+            eprintln!("{}", summary.json());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("pcbridge-native export-frames: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn serve(mode: BackendMode) -> ExitCode {
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -81,6 +100,16 @@ fn command_from_args(arguments: Vec<OsString>) -> Result<Command, &'static str> 
         [Some("--version")] => Ok(Command::Version),
         [Some("--build-info")] => Ok(Command::BuildInfo),
         [Some("idle-watch")] => Ok(Command::IdleWatch),
+        [Some("export-frames"), rest @ ..] => {
+            let rest: Option<Vec<&str>> = rest.iter().copied().collect();
+            let rest = rest.ok_or("export-frames: arguments must be UTF-8")?;
+            pcbridge_native::recorder::export::ExportRequest::from_args(&rest)
+                .map(Command::ExportFrames)
+                .map_err(|message| {
+                    eprintln!("pcbridge-native export-frames: {message}");
+                    "invalid export-frames arguments"
+                })
+        }
         [Some("glow-watch"), Some(_), Some(grant_id), Some(epoch)] if !grant_id.is_empty() => {
             Ok(Command::GlowWatch(
                 std::path::PathBuf::from(&arguments[1]),

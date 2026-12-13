@@ -201,8 +201,8 @@ commands does:
   layout change ends a running recording (`DISPLAY_CHANGED`).
 - **`screen_frames` reads frames back** from a recording or from the screen
   history, and needs the open grant for every mode, the text-only timeline
-  included. It writes nothing: the frames are rebuilt by the helper and sent
-  in the answer, cropped and scaled within a budget (at most 12 pictures and
+  included. Every mode but `export` writes nothing: the frames are rebuilt
+  by the helper and sent in the answer, cropped and scaled within a budget (at most 12 pictures and
   about 6 MB). Like every frame of a recording, they carry no `shot=` id,
   so no coordinate read off one reaches `mouse` or `ui_click`. Its
   wait-for-change mode only reads the history's index, never a picture,
@@ -212,6 +212,27 @@ commands does:
   recording like `screen_record` does (the same limits, audited with
   `batch`); the batch's own grant check runs before it like before any
   other step.
+- **An MP4 export is a copy of a recording that leaves the machine more
+  easily** (`screen_frames(mode="export")`). It holds what the recording
+  holds for the range and crop asked for, lossy (H.264, 4:2:0), in a format
+  any player opens. It needs the open grant to start; the export itself runs
+  as a pcbridge job that reads the recording's files on disk, so it ends
+  even if the grant closes meanwhile, and shows nothing to anyone. The file
+  is `export-<key>.mp4` in the recording's own directory (mode 600), counts
+  towards `recording_total_max_mb`, is at most `export_max_mb`, and is
+  deleted with the recording after `shot_keep_hours`. When pcbridge serves
+  HTTP, the answer carries a one-time download link to it (the same
+  machinery and limits as `fs_download_link`: one complete download, within
+  `link_ttl_seconds`, and through the tunnel when it is open): **whoever
+  holds the link can download the video once**, so it goes only to the user.
+  With `embed=true` the MP4 also travels inside the answer, base64, to the
+  client and whatever model it hands it to, up to `export_embed_max_mb`.
+  The audit log records the recording's id, the range's length, the rate,
+  the encoder, the size, the link's id and whether it was embedded, never
+  what it shows. Encoding runs ffmpeg, which reads only the helper's raw
+  pictures on a pipe and writes only the export's file; no network.
+  Clipping the screen history for an export writes a clip first, like
+  `screen_record(action="clip")`.
 - **On KDE Plasma capture shows no sharing indicator.** KWin's screenshot
   interface (`org.kde.KWin.ScreenShot2`) is silent and leaves nothing on
   screen, so pcbridge shows the grant itself: a critical notification that

@@ -94,10 +94,11 @@ maintainer changes one, update it here.
   So a video reaches a model only if the client passes on an embedded
   `video/mp4` resource or a link to one. pcbridge can offer both, but it
   cannot make a client use them.
-- **This machine.** ffmpeg has libx264, NVENC (RTX 3060), QSV and VAAPI
-  (UHD 750). The machine has 16 threads and 62 GB of RAM. Other machines
-  may have none of these encoders, so the encoder is detected, never
-  assumed.
+- **This machine.** ffmpeg has libx264, NVENC (RTX 3060) and VAAPI
+  (UHD 750). It also lists QSV, but QSV fails on a test picture (corrected
+  by V4: listed is not working). The machine has 16 threads and 62 GB of
+  RAM. Other machines may have none of these encoders, so the encoder is
+  detected, never assumed.
 - **Size.** A full-screen 1920x1080 PNG is about 420 KB. At 30 fps that is
   about 12 MB/s, which fills 2 GB in under three minutes.
 
@@ -274,10 +275,28 @@ Then the implementing session reports and waits (see the rules below).
   with frames spread through the change. The `record` step takes `ms` and
   stops the recording at that length (the helper's durations are whole
   seconds).
-- **V4. Export, and video for clients:**
+- ~~**V4. Export, and video for clients:**
   - the MP4 and its link;
   - the embedded resource, behind an argument;
-  - documentation that a client has to pass the video on to its model.
+  - documentation that a client has to pass the video on to its model.~~
+  Done: `screen_frames(mode="export")`, kept in `screen_frames` as planned
+  (it reads the same sources, ranges and regions), which is therefore no
+  longer marked read-only. The helper only decodes
+  (`pcbridge-native export-frames`,
+  [protocol](../native/protocol-v1.md#command-line)) and ffmpeg encodes, as
+  a pcbridge job (`pcbridge/desktop/export.py`); the design is in
+  [capture.md](../native/capture.md#exporting-a-recording-as-mp4-export-frames)
+  and `docs/usage.md`, the settings are `[desktop] export_*`, and the
+  numbers are in
+  [measured facts](measured-facts.md#mp4-exports-v4). Measured against the
+  plan: QSV is listed but does not work here; `auto` tries NVENC first
+  (the best picture for its size at half x264's CPU). An MP4 is one monitor
+  at a constant rate, 4:2:0; the lossless frames stay the exact record.
+  Open for the maintainer: Gemini CLI reads `readOnlyHint`
+  (`tests/test_e2e.py` notes that it asks before a tool without it), so with
+  the export inside it every `screen_frames` call may now ask there. The
+  alternative is a tool of its own (`screen_export`, 43 tools), which keeps
+  `screen_frames` read-only.
 - **V5. KDE, Hyprland and X11.** Test each in its VM as before
   (`scripts/dev/arch-vm.sh`, `scripts/dev/hyprland-vm.sh`), or give it a
   documented "not supported" in `system_capabilities`.

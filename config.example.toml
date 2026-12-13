@@ -425,6 +425,26 @@ recording_fps = 0
 # asked for, so pcbridge asks for what delivers this.
 recording_long_fps = 30
 
+# MP4 exports (`screen_frames(mode='export')`): a recording, a range of it or
+# a crop, as an H.264 MP4 a person can watch and a client can pass on to a
+# model that takes video. The file goes into the recording's own directory,
+# counts towards `recording_total_max_mb` and is deleted with the recording;
+# a download link to it exposes it to whoever holds the link, once.
+#
+# The encoder: "auto" takes the first that works of h264_nvenc, libx264,
+# h264_vaapi, h264_qsv and libopenh264 (each is tried on a test picture once;
+# being listed by ffmpeg is not enough), or name one of them. NVENC comes
+# first because it gave the best picture for its size at half x264's CPU. Needs ffmpeg;
+# without it an export is refused and `pcbridge doctor` says what to install.
+export_encoder = "auto"
+# The most one MP4 may take, in MB (16-16384). A longer export stops at it
+# and is shorter; it also stops at the room left under
+# `recording_total_max_mb` and above `recording_min_free_mb`.
+export_max_mb = 512
+# The most an MP4 may take to be returned inside the answer as a `video/mp4`
+# resource (`embed=true`), in MB (1-64). Base64 makes it a third larger.
+export_embed_max_mb = 16
+
 # `find_text` / `wait_for_text` read on-screen text with tesseract. Languages
 # joined with `+`; every language is a separate package. `pcbridge setup`
 # offers tesseract with English and the locale's language (where desktop

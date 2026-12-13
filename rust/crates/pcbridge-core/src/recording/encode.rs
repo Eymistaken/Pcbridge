@@ -365,6 +365,14 @@ impl Picture {
         Ok(Self::blank(Grid::new(width, height)?))
     }
 
+    pub(super) const fn width(&self) -> u32 {
+        self.grid.width
+    }
+
+    pub(super) const fn height(&self) -> u32 {
+        self.grid.height
+    }
+
     /// Every tile whole, as a key frame stores it.
     fn write_whole(&self, raw: &mut Vec<u8>) {
         let tiles = u16::try_from(self.grid.tiles()).expect("the grid names tiles with 16 bits");

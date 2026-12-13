@@ -167,6 +167,12 @@ def native_binary_ready(cfg: Config) -> tuple[bool, str]:
     return True, ""
 
 
+def native_binary(cfg: Config) -> Path:
+    """The native helper's path, for its command-line uses (`export-frames`);
+    raises DesktopError when there is none."""
+    return discover_native_binary(cfg.native, package_root=Path(__file__).resolve().parents[2])
+
+
 class GrantBoundHelper:
     """One native helper per desktop grant, replaced when the grant changes.
 

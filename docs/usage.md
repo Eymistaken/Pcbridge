@@ -137,7 +137,7 @@ download links but never upload links. Security details:
 | `window_focus` | destructive | yes | Bring an app to the front, launching it if needed |
 | `screen_capture` | ro | yes | A screenshot per monitor, a region, or the focused window |
 | `screen_record` | write | yes (start, clip) | Record the screen for a while, or keep the last seconds of the screen history; the motion timeline and key frames; stop, status and list need no grant (GNOME) |
-| `screen_frames` | ro | yes | Frames of a recording or of the screen history, each with its time in ms: the motion timeline, the frames that changed, frames at chosen times, a contact sheet, crops to a region, and a wait until a region starts or stops changing (GNOME) |
+| `screen_frames` | write | yes | Frames of a recording or of the screen history, each with its time in ms: the motion timeline, the frames that changed, frames at chosen times, a contact sheet, crops to a region, a wait until a region starts or stops changing, and an MP4 export with a download link (writes the file; GNOME) |
 | `find_text`, `wait_for_text` | ro | yes | OCR as plain text: where a word is, or wait for it (needs `tesseract-ocr`) |
 | `mouse` | destructive | yes | Move, click, drag, scroll, relative motion (`move_by`) |
 | `keyboard` | destructive | yes | Type text (through the clipboard) or press keys |
@@ -199,12 +199,57 @@ the screen history (`source="history"`, the default):
   most 95 s, with the frame of that moment. For a spinner that should stop,
   a toast that should appear.
 
+- `mode="export"`: an MP4 (H.264) of a recording, of a range of it
+  (`start_ms`/`end_ms` or `last_s`) or of a crop (`region`), at `fps` (30 by
+  default, at most 60), with a one-time download link. From the history it
+  keeps the last `last_s` seconds as a clip first. See *Video for people and
+  models* below.
+
 `region` crops every frame and counts only the changes that touch it, in
 `screen_capture`'s coordinate spaces (`shot=`, a monitor number, or
 global). `start_ms`/`end_ms` or `last_s` narrow the range. Every frame
 names its time to the millisecond. An answer carries at most 12 pictures
 and about 6 MB, so more frames come back smaller. The frames carry no
 `shot=` id: they show the past, so never click from them.
+
+### Video for people and models
+
+`screen_frames(source="rec-...", mode="export")` turns a recording into an
+MP4 that a person can watch on a phone or in a browser:
+
+- **One monitor at a time.** With `region` it is that region's monitor,
+  cropped; with `monitor`, that one; otherwise the only one recorded or the
+  one where most changed (the answer names the others).
+- **A constant rate.** Each picture is the frame that was on the screen at
+  that moment, so a still screen costs almost nothing and the timing is the
+  recording's own. A picture larger than 1920 pixels is scaled down to it.
+- **The encoder is found, not assumed:** `[desktop] export_encoder = "auto"`
+  takes the first of NVENC, libx264, VAAPI, QSV and OpenH264 that encodes a
+  test picture on this machine. Without ffmpeg, or with no encoder that
+  works, the export is refused with what to install, and `pcbridge doctor`
+  says the same.
+- **A long export is a job.** The call waits up to 85 s; if it is not done
+  by then, it answers with the job's id, and the same call again returns
+  the finished file (the file's name comes from what was asked).
+- **The file** is `export-<key>.mp4` in the recording's directory, at most
+  `export_max_mb` (512 MB), and goes with the recording after
+  `shot_keep_hours`. The link works once, for a few minutes, through the
+  HTTP server (`fs_download_link`'s machinery); over a stdio-only server
+  there is none, and the answer names the file instead.
+- **4:2:0 color**, the only kind every player and model takes: a one-pixel
+  detail can blur. The lossless frames stay the exact record.
+
+**A client has to pass the video on to its model.** MCP has no video
+type: the MP4 travels as a link, or with `embed=true` (up to
+`export_embed_max_mb`, 16 MB) as an embedded `video/mp4` resource, and
+what reaches the model is up to the client. Checked on 2026-12-13:
+
+- **Gemini CLI** 0.43.0 turns an embedded resource into inline data with
+  its MIME type, so a Gemini model receives the video.
+- **Claude Code and Claude Desktop** cannot: Claude's models take text,
+  images and PDFs, not video. Give the user the link, or read the frames
+  with `mode="sheet"` or `"changes"`.
+- Other clients were not checked; the link works with all of them.
 
 "Click, then watch" in one call: `computer_batch` with a `record` step,
 for example `[{"a": "record", "ms": 2000}, {"a": "click", "x": 640, "y":

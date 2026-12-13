@@ -122,6 +122,59 @@ impl StoredPicture {
     }
 }
 
+/// Rebuilds the pictures of one stream in the order they were stored, one
+/// frame at a time, for an export that reads every frame: decoding each one
+/// from its full picture, as [`StoredPicture`] does, would decode a segment
+/// per frame.
+pub struct Rebuilder {
+    picture: Picture,
+    decompressor: zstd::bulk::Decompressor<'static>,
+}
+
+impl std::fmt::Debug for Rebuilder {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Rebuilder")
+            .field("width", &self.width())
+            .field("height", &self.height())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Rebuilder {
+    /// A black picture of this size; the stream's first stored frame is a
+    /// full picture and covers it.
+    pub fn new(width: u32, height: u32) -> Result<Self, RecordingError> {
+        Ok(Self {
+            picture: Picture::sized(width, height)?,
+            decompressor: zstd::bulk::Decompressor::new()
+                .map_err(|error| RecordingError::Zstd(error.to_string()))?,
+        })
+    }
+
+    /// Write the next stored frame of the stream onto the picture.
+    pub fn apply(&mut self, block: &[u8]) -> Result<(), RecordingError> {
+        self.picture.apply(block, &mut self.decompressor)
+    }
+
+    /// The picture as it stands: three bytes a pixel (R, G, B), row by row,
+    /// tightly packed.
+    #[must_use]
+    pub fn rgb(&self) -> &[u8] {
+        &self.picture.rgb
+    }
+
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.picture.width()
+    }
+
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.picture.height()
+    }
+}
+
 /// One frame of a clip taken out of the history.
 #[derive(Clone, Debug)]
 pub struct ClipFrame {

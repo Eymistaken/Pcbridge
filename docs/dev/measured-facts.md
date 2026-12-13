@@ -1177,6 +1177,76 @@ and no key.
   returned in 3.4 s for a 2 s recording, a move and a 300 ms wait, with the
   files complete (stopped at the step's length, 93-98 frames).
 
+### MP4 exports (V4)
+
+Stage V4, run on 2026-12-13 at night under the maintainer's no-ask rule for
+that night: the same machine (RTX 3060, UHD 750, 16 threads), a **release**
+helper, ffmpeg 6.1.1 from Ubuntu 24.04. A throwaway daemon from the checkout
+(own config, state, socket and port 18934) recorded 30 s of monitor 2
+through MCP while a window of monospace text scrolled by itself at 240 px a
+second (`scroll_window.py`, a scratch script) and `motion_window.py` changed
+a box's color 60 times a second; then `screen_frames(mode="export")` in
+every form, and `desktop_lock` (the grant was open about 70 s; no input was
+sent). The encoders were then compared on that recording's file without a
+grant (`desktop/export.py`'s own `run`). CPU is in seconds of one core, the
+helper's decoding and ffmpeg's conversion included.
+
+- **Which encoders work is not what ffmpeg lists.** It lists libx264,
+  h264_nvenc, h264_qsv, h264_vaapi (no libopenh264); QSV fails on a test
+  picture ("Selected ratecontrol mode is unsupported"), the plan's "QSV"
+  was wrong for this machine. VAAPI works on `/dev/dri/renderD128` (the
+  UHD 750) and not on renderD129. Probing all five took 0.69 s; `auto`
+  stops at the first that works (0.06 s).
+- **The recording**: 3308 frames in 30 s, 385 MB, every frame Mutter
+  painted (about 110 a second on the busy monitor). Decoding it in order
+  (`export-frames` at 30 fps, 901 pictures, to `/dev/null`) took 2.7 s of
+  one core.
+- **The encoders on it** (1920x1080, 30 s; PSNR of the MP4 against the
+  lossless frames, both converted to 4:2:0, so it is the codec's own loss):
+
+  | encoder (settings) | fps | wall | CPU | size | luma PSNR |
+  |---|---|---|---|---|---|
+  | h264_nvenc (p4, VBR, cq 23) | 30 | 5.8 s | 15.6 s | 6.0 MB | 51.3 dB |
+  | h264_nvenc | 60 | 8.1 s | 27.6 s | 12.2 MB | 52.6 dB |
+  | libx264 (veryfast, crf 23) | 30 | 6.3 s | 29.4 s | 4.9 MB | 41.5 dB |
+  | libx264 | 60 | 9.7 s | 56.1 s | 7.6 MB | 38.7 dB |
+  | libx264 crf 20 / crf 18 | 30 | 6.3 s | 24.8 s | 6.3 / 7.0 MB | 44.5 / 46.4 dB |
+  | h264_vaapi (qp 23) | 30 | 5.6 s | 17.2 s | 10.2 MB | 43.4 dB |
+  | h264_vaapi | 60 | 8.4 s | 32.0 s | 16.7 MB | 44.2 dB |
+
+  In RGB, so with the color subsampling counted, the average PSNR was
+  37.8 (NVENC), 36.4 (VAAPI) and 35.6 dB (x264). The monospace text stayed
+  readable with all three in a crop at full size.
+- **What this decides**: `auto` tries **NVENC first**, then x264, VAAPI,
+  QSV and OpenH264. NVENC gave 10 dB more luma PSNR than x264 for a fifth
+  more bytes and half the CPU, at the same speed; VAAPI took twice x264's
+  bytes for 2 dB more. The speed is set by the pipe and the conversion to
+  4:2:0, not the encoder: all three took 5.6-6.3 s for 30 s (about five
+  times real time) on the heaviest content measured. A 30-minute recording
+  at 30 fps is about 54000 pictures, minutes of work: hence the job.
+- **Ordinary content costs little**: the history's last 10 s (179 frames on
+  the busy monitor, the scroll window gone) became 1.6 MB with x264 in
+  1.2 s (2.1 MB with NVENC in 1.6 s).
+- **Through MCP**: the whole recording at 30 fps answered in 6.9 s with the
+  file and a link (x264 was the encoder then; the order was decided after
+  this run); the link, fetched from 127.0.0.1, gave 5172637 bytes whose
+  SHA-256 matched the file's, in 0.02 s. The same call again answered in
+  0.07 s with the same file and no new job. A crop of 1482x998 at 60 fps,
+  embedded: 10.2 s, 8.3 MB, an embedded `video/mp4` resource of 8716623
+  bytes. The history's last 10 s: 1.6 s, as `clip-...`. Every file of an
+  export is mode 600 in the recording's directory.
+- **Clients**: Gemini CLI 0.43.0 turns an embedded resource with a blob
+  into `inlineData` with its MIME type (`transformResourceBlock` in its
+  bundle), so a Gemini model receives the MP4. Claude's models take no
+  video, so Claude Code and Claude Desktop cannot pass it on. Codex,
+  OpenCode and the others were not checked. Gemini CLI also reads each MCP
+  tool's `readOnlyHint` into its own `isReadOnly`; `screen_frames` lost
+  that hint with this mode.
+
+Not measured: a machine without NVIDIA (x264 would be chosen), a 4K monitor
+(scaled to 1920), GPU load during NVENC, and exports longer than 30 s of
+recording (only estimated above).
+
 ## Accessibility (AT-SPI)
 
 - **Password fields have role `password text` and nothing else** (no state

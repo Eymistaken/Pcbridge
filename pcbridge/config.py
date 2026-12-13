@@ -193,6 +193,13 @@ class DesktopSpec:
     recording_fps: int = 0
     # The rate of a longer one, and of one that runs until stopped.
     recording_long_fps: int = 30
+    # MP4 exports of recordings (`screen_frames(mode='export')`, stage V4):
+    # the H.264 encoder, `auto` for the first that works (EXPORT_ENCODERS).
+    export_encoder: str = "auto"
+    # The most one MP4 may take; a longer export stops there, shorter.
+    export_max_mb: int = 512
+    # The most an MP4 may take to be returned inside the answer (`embed`).
+    export_embed_max_mb: int = 16
     # `find_text` / `wait_for_text` (Adim 8.6) icin tesseract dilleri, `+` ile.
     # Her dilin verisi ayri paket: `tesseract-ocr-tur`, `tesseract-ocr-eng`.
     ocr_languages: str = "eng"
@@ -804,6 +811,9 @@ def load_config_hardened(explicit: str | None = None) -> tuple[Config, list[str]
 
 
 TOOL_PROFILES = ("full", "core", "desktop", "readonly")
+# `[desktop] export_encoder`: `auto`, or one H.264 encoder of ffmpeg's
+# (pcbridge/desktop/export.py tries them in this order).
+EXPORT_ENCODERS = ("auto", "h264_nvenc", "libx264", "h264_vaapi", "h264_qsv", "libopenh264")
 REMOTE_TOOL_PROFILES = ("same",) + TOOL_PROFILES
 
 
@@ -1090,6 +1100,9 @@ def _load_config(explicit: str | None = None, *, check_state: bool = True) -> Co
         recording_min_free_mb=int(desktop_raw.get("recording_min_free_mb", 2048)),
         recording_fps=int(desktop_raw.get("recording_fps", 0)),
         recording_long_fps=int(desktop_raw.get("recording_long_fps", 30)),
+        export_encoder=str(desktop_raw.get("export_encoder", "auto")).strip(),
+        export_max_mb=int(desktop_raw.get("export_max_mb", 512)),
+        export_embed_max_mb=int(desktop_raw.get("export_embed_max_mb", 16)),
         # Bu uc satir E bolumunde ATLANMISTI: alanlar DesktopSpec'te vardi ve
         # config.example.toml'da belgeliydi ama buradan okunmuyordu, yani
         # config.toml'a yazilan deger hicbir sey yapmiyordu. F0 sirasinda
@@ -1143,12 +1156,19 @@ def _load_config(explicit: str | None = None, *, check_state: bool = True) -> Co
         ("recording_min_free_mb", 128, 1048576),
         ("recording_fps", 0, 60),
         ("recording_long_fps", 1, 60),
+        ("export_max_mb", 16, 16384),
+        ("export_embed_max_mb", 1, 64),
     ):
         value = getattr(desktop, key)
         if not low <= value <= high:
             raise SystemExit(
                 f"[desktop] ({path}): `{key}` ({value}) must be between {low} and {high}."
             )
+    if desktop.export_encoder not in EXPORT_ENCODERS:
+        raise SystemExit(
+            f"[desktop] ({path}): `export_encoder` ({desktop.export_encoder!r}) must be "
+            f"one of: {', '.join(EXPORT_ENCODERS)}."
+        )
     if desktop.unlock_default_minutes > desktop.unlock_max_minutes:
         raise SystemExit(
             f"[desktop] ({path}): `unlock_default_minutes` "

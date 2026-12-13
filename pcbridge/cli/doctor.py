@@ -619,6 +619,35 @@ class Doctor:
                      f"{recordinglib.human_bytes(free)} free, the floor is "
                      f"{recordinglib.human_bytes(floor)} (`recording_min_free_mb`)",
                      "screen_record refuses new recordings until there is more" if low else "")
+        self.export_encoder(g, cfg)
+
+    def export_encoder(self, g: str, cfg: object) -> None:
+        """Which H.264 encoder `screen_frames(mode='export')` would use; each is
+        tried on a test picture, because a listed one may not work."""
+        from ..desktop import export as exportlib
+
+        found = exportlib.detect_every()
+        setting = str(getattr(cfg.desktop, "export_encoder", "auto"))
+        if found.ffmpeg is None:
+            self.add(g, "MP4 export", "warn", "ffmpeg is not installed: recordings cannot be "
+                     "exported as MP4 (their frames can still be read)",
+                     f"install it: {exportlib.install_hint()}")
+            return
+        failed = "; ".join(f"{name}: {why}" for name, why in found.failed.items()
+                           if why != "not in this ffmpeg")
+        works = ", ".join(found.working) or "none"
+        if setting != "auto" and setting not in found.working:
+            self.add(g, "MP4 export", "warn",
+                     f"`export_encoder = \"{setting}\"` does not work here (working: {works})",
+                     "set export_encoder to \"auto\" or one that works")
+        elif not found.working:
+            self.add(g, "MP4 export", "warn",
+                     f"{found.ffmpeg} has no working H.264 encoder" + (f" ({failed})" if failed else ""),
+                     "install an ffmpeg with libx264: " + exportlib.install_hint())
+        else:
+            chosen = setting if setting != "auto" else found.chosen
+            self.add(g, "MP4 export", "ok",
+                     f"{chosen} (working: {works})" + (f"; not working: {failed}" if failed else ""))
 
     def run_all(self) -> list[Check]:
         for step in (self.install, self.config, self.daemon, self.power, self.clients, self.readiness,

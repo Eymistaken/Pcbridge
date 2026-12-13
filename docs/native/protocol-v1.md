@@ -292,6 +292,20 @@ PipeWire or the state directory, and both exit `0`:
 - `--build-info`: one JSON object with `name`, `version`, `build_id`,
   `protocol {major, minor}`, `target`, `profile`, `test_harness`.
 
+One subcommand reads a recording on disk without starting the protocol:
+
+- `export-frames <dir> <track> <fps> <start_ms|-> <end_ms|->`: the frames
+  of `track` of the recording in `<dir>`, decoded in order, as raw `rgb24`
+  pictures on stdout at a constant `fps` (1-60), from `start_ms` (`-`: 0) to
+  `end_ms` (`-`: the track's last frame), each the frame on the screen at
+  that moment. It needs no grant and touches no session bus, PipeWire or
+  state directory. When it ends it writes one JSON line to stderr (`width`,
+  `height`, `pictures`, `planned`, `decoded`, `stopped_early`) and exits
+  `0`, also when the reader closed the pipe early (`stopped_early`); a
+  recording it cannot read exits `1` with the reason, wrong arguments exit
+  `2`. The daemon pipes it into ffmpeg for `screen_frames(mode="export")`
+  ([capture.md](capture.md#exporting-a-recording-as-mp4-export-frames)).
+
 Any other argument prints `unsupported command-line arguments` to stderr and
 exits `2`. A helper built with the `test-harness` feature also accepts
 `--test-mode` and reports `"test_harness": true`: a deterministic fake that

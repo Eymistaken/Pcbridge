@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import math
 import os
 import shlex
 import shutil
@@ -25,7 +26,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.skills import SkillProvider
 from fastmcp.tools.base import ToolResult
-from mcp.types import ContentBlock, ImageContent, TextContent
+from mcp.types import BlobResourceContents, ContentBlock, EmbeddedResource, ImageContent, TextContent
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -47,6 +48,7 @@ from .desktop import batch as batchlib
 from .desktop import capture as capturelib
 from .desktop import compositor as compositorlib
 from .desktop import execution as executionlib
+from .desktop import export as exportlib
 from .desktop import frames as framelib
 from .desktop import grantnotice as grantnoticelib
 from .desktop import input as inputlib
@@ -60,6 +62,7 @@ from .desktop import recording as recordinglib
 from .desktop import safety as safetylib
 from .desktop import uitree as uitreelib
 from .desktop.errors import DesktopError, ErrorCategory, ErrorCode
+from .desktop.backends import rust as rustbackend
 from .desktop.runtime import DesktopRuntime, create_runtime
 
 logger = logging.getLogger("pcbridge.tools")
@@ -355,8 +358,9 @@ TOOL_HINTS: dict[str, tuple[bool, bool, bool, bool]] = {
     "screen_capture":       (True,  False, False, True),
     # Writes files (and deletes old ones in the sweep), shows the screen.
     "screen_record":        (False, False, False, True),
-    # Reads frames the helper kept; writes nothing.
-    "screen_frames":        (True,  False, False, True),
+    # Reads frames the helper kept; mode='export' writes an MP4 next to the
+    # recording (and may clip the history first), so it is not read-only.
+    "screen_frames":        (False, False, False, True),
     "find_text":            (True,  False, False, True),
     "wait_for_text":        (True,  False, False, True),
     "ui_dump":              (True,  False, False, True),
@@ -3289,7 +3293,7 @@ def register(
             )),
         ] = "history",
         mode: Annotated[
-            Literal["timeline", "changes", "frames", "sheet", "wait"],
+            Literal["timeline", "changes", "frames", "sheet", "wait", "export"],
             Field(description=(
                 "'timeline' (default, text only, cheapest): when and where the screen "
                 "changed, one line per burst. 'changes': the frames where something "
@@ -3297,7 +3301,9 @@ def register(
                 "settled). 'frames': frames at `at_ms`, or spread evenly over the "
                 "range. 'sheet': many frames in ONE picture, each labeled with its "
                 "time (at `at_ms`, else the changes, else spread evenly). 'wait' (the "
-                "history only): block until `region` starts or stops changing."
+                "history only): block until `region` starts or stops changing. "
+                "'export': an MP4 video of the range (and crop) with a download link, "
+                "for a person to watch or a client that passes video to its model."
             )),
         ] = "timeline",
         at_ms: Annotated[
@@ -3369,6 +3375,21 @@ def register(
                 "wait with until='stop': how long without a change counts as stopped."
             )),
         ] = framelib.QUIET_MS,
+        fps: Annotated[
+            int | None,
+            Field(ge=1, le=exportlib.MAX_FPS, description=(
+                "export: frames a second of the MP4 (default 30, at most 60). Each "
+                "picture is the frame on the screen at that moment."
+            )),
+        ] = None,
+        embed: Annotated[
+            bool,
+            Field(description=(
+                "export: also return the MP4 inside the answer as a video/mp4 "
+                "resource (up to `export_embed_max_mb`), for a client that passes "
+                "video on to its model. Most clients do not; the link always works."
+            )),
+        ] = False,
     ) -> list[ContentBlock] | ToolResult:
         """Look at what the screen did over time, frame by frame, with each frame's
         time in milliseconds. Use it after screen_record (pass the recording id), or
@@ -3377,7 +3398,10 @@ def register(
         changed, then ask for 'changes', 'frames' at chosen times, or a 'sheet' (many
         small frames in one picture) to look closer; give `region` to crop to the
         part that matters and to count only its changes. mode='wait' blocks until a
-        region starts or stops changing, e.g. until a spinner stops. These frames
+        region starts or stops changing, e.g. until a spinner stops. mode='export'
+        makes an MP4 of a recording (or of the history's last seconds) with a
+        one-time download link, when the user wants to watch it or a client can
+        hand video to its model; the frames above stay the exact record. These frames
         show the past and carry no shot id: never click from them; take a fresh
         screen_capture to act."""
         denied = _guard("screen_frames", write=False, needs_input=False)
@@ -3397,6 +3421,8 @@ def register(
             return [_text("⛔ `end_ms` is before `start_ms`.")]
         if at_ms and mode not in ("frames", "sheet"):
             return [_text("⛔ `at_ms` belongs to mode='frames' or 'sheet'.")]
+        if (fps is not None or embed) and mode != "export":
+            return [_text("⛔ `fps` and `embed` belong to mode='export'.")]
 
         # One coordinate space: `monitor=` and `shot=` are read only by
         # capture.to_global (through resolve_region), never here.
@@ -3411,6 +3437,10 @@ def register(
                 wanted_monitor = int(monitorslib.resolve(spec, monitorslib.list_monitors()).index)
             except monitorslib.MonitorError as exc:
                 return [_text(f"⛔ {exc}")]
+
+        if mode == "export":
+            return _export(source, area_rect, wanted_monitor, start_ms=start_ms,
+                           end_ms=end_ms, last_s=last_s, fps=fps, embed=embed)
 
         try:
             loaded = (_history_source(with_index=mode != "wait") if source == "history"
@@ -3475,6 +3505,273 @@ def register(
         if not _inline_images():
             text += "\nImage blocks are OFF (`inline_images`); only the text above is returned."
         return [_text(text), *blocks]
+
+    # ------------------------------------------------ export (stage V4)
+    # The plan, the encoder and the pipeline are `desktop/export.py`; the
+    # helper decodes (`pcbridge-native export-frames`) and ffmpeg encodes, as a
+    # job. The MP4 goes into the recording's directory and is swept with it.
+    def _export_refusal(code: ErrorCode, message: str, action: str) -> ToolResult:
+        gate.audit("screen_frames_export_refused", error=code.value)
+        error = DesktopError(
+            code=code,
+            message=message,
+            category=(ErrorCategory.CAPABILITY if code is ErrorCode.DEPENDENCY_MISSING
+                      else ErrorCategory.CAPTURE),
+            retryable=code not in (ErrorCode.UNSUPPORTED, ErrorCode.DEPENDENCY_MISSING),
+            suggested_action=action,
+            permission_scope="os.capture",
+            backend=capture_provider.backend_name(),
+        )
+        return presentationlib.desktop_error_result(error, text=f"⛔ {message}")
+
+    def _export(source: str, area_rect: Any, wanted_monitor: int | None, *,
+                start_ms: float | None, end_ms: float | None, last_s: float | None,
+                fps: int | None, embed: bool) -> list[ContentBlock] | ToolResult:
+        found = exportlib.detect(cfg.desktop.export_encoder)
+        problem = found.problem()
+        if problem:
+            install = (f" Ask the user to install it: {exportlib.install_hint()}."
+                       if found.ffmpeg is None else "")
+            return _export_refusal(
+                ErrorCode.DEPENDENCY_MISSING,
+                f"No MP4 can be made: {problem}.{install}",
+                "Look at the frames with mode='sheet' or 'changes' instead; "
+                "`pcbridge doctor` lists the encoders it found."
+                + ("" if found.ffmpeg is None else
+                   " An ffmpeg with libx264 (or a working hardware encoder) is needed."))
+        try:
+            helper = str(rustbackend.native_binary(cfg))
+        except DesktopError as exc:
+            return _frames_error(exc, "The native helper is missing")
+
+        clipped = None
+        if source == "history":
+            if start_ms is not None or end_ms is not None:
+                return [_text("⛔ From the history, give `last_s` (or nothing, for all of it): "
+                              "its clock moves. For exact times, keep it first with "
+                              "screen_record(action='clip') and export that clip.")]
+            history = int(cfg.desktop.screen_buffer_seconds or 0)
+            if history <= 0:
+                return _export_refusal(
+                    ErrorCode.UNSUPPORTED,
+                    "The screen history is off (`screen_buffer_seconds = 0`).",
+                    "Record with screen_record(action='start'), then export that recording.")
+            room = recordinglib.space(cfg)
+            if room.refusal:
+                return _export_refusal(
+                    ErrorCode.RECORDING_LIMIT, f"No room to keep the history: {room.refusal}.",
+                    "Delete old recordings; see screen_record(action='list').")
+            span = min(history, max(1, math.ceil(last_s or history)))
+            try:
+                result = capture_provider.buffer_clip(span, room.params())
+            except DesktopError as exc:
+                return _frames_error(exc, "The screen history could not be kept for the export")
+            source = clipped = str(result.get("id") or "")
+            gate.audit("screen_record_clip", id=clipped, seconds=span,
+                       frames=result.get("frames"), bytes=result.get("bytes"), export=True)
+            last_s = None
+
+        loaded = _recording_source(source)
+        if not isinstance(loaded, _FrameSource):
+            return loaded
+        on_disk = _summary_on_disk(source)
+        if on_disk is None:
+            return _export_refusal(ErrorCode.RECORDING_NOT_FOUND,
+                                   f"There is no recording `{source}`.",
+                                   "List them with screen_record(action='list').")
+        summary, directory = on_disk
+        if summary.get("state") == "recording":
+            return [_text(f"⛔ `{source}` is still recording. Stop it with "
+                          "screen_record(action='stop'), or wait for it to end, then export.")]
+        try:
+            scope = framelib.scope_for(loaded.areas, area_rect, wanted_monitor)
+        except ValueError as exc:
+            return [_text(f"⛔ {exc}")]
+        index = recordinglib.read_index(directory)
+        tracks = [t for t in summary.get("tracks") or [] if isinstance(t, dict)]
+        monitor = next(iter(scope.monitors)) if scope.monitors else None
+        try:
+            track, monitor, which = exportlib.choose_track(tracks, index, monitor)
+        except exportlib.ExportError as exc:
+            return [_text(f"⛔ {exc}")]
+        lines = [line for line in index if int(line.get("track") or 0) == track]
+        if not lines:
+            return [_text(f"⛔ Monitor {monitor} has no frame in `{source}`.")]
+        source_size = (int(lines[0].get("w") or 0), int(lines[0].get("h") or 0))
+        rect = next((t.get("desktop_rect") for t in tracks
+                     if int(t.get("track", -1)) == track), None) or tracks[track].get("desktop_rect")
+        crop = None
+        if area_rect is not None:
+            try:
+                crop = framelib.crop_box({"desktop_rect": rect}, area_rect, source_size)
+            except ValueError as exc:
+                return [_text(f"⛔ {exc}")]
+        picture = ((crop[2] - crop[0], crop[3] - crop[1]) if crop else source_size)
+        newest = max((framelib.ms(line) for line in lines), default=0.0)
+        end = (float(end_ms) if end_ms is not None
+               else exportlib.default_end_ms(summary, lines, track))
+        start = (max(0.0, end - float(last_s) * 1000) if last_s is not None
+                 else max(0.0, float(start_ms or 0.0)))
+        if end < start:
+            return [_text(f"⛔ Nothing to export: the range ends ({end / 1000:.3f} s) before it "
+                          f"starts ({start / 1000:.3f} s); the last frame is at "
+                          f"{newest / 1000:.3f} s.")]
+        maximum = int(cfg.desktop.recording_max_minutes) * 60_000
+        if end - start > maximum:
+            end = start + maximum
+        used = recordinglib.total_bytes(cfg)
+        room = exportlib.room_bytes(cfg, used, recordinglib.free_bytes(cfg))
+        if room < exportlib.MIN_BYTES:
+            return _export_refusal(
+                ErrorCode.RECORDING_LIMIT,
+                "No room for an MP4: the recordings take "
+                f"{recordinglib.human_bytes(used)} of `recording_total_max_mb`, or the disk "
+                "is at `recording_min_free_mb`.",
+                "Delete old recordings; see screen_record(action='list').")
+        plan = exportlib.Plan(
+            recording=source, directory=str(directory), track=track, monitor=monitor,
+            start_ms=round(start, 3), end_ms=round(end, 3),
+            fps=int(fps or exportlib.DEFAULT_FPS), source_size=source_size, crop=crop,
+            size=exportlib.out_size(*picture), encoder=str(found.chosen),
+            device=found.device, max_bytes=room, helper=helper, ffmpeg=str(found.ffmpeg))
+        return _export_run(plan, summary, which, region=area_rect, clipped=clipped,
+                           embed=embed)
+
+    def _export_job_running(plan: Any) -> str | None:
+        try:
+            job_id = plan.path(".job").read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        try:
+            if jm.status(job_id).get("status") == "running":
+                return job_id
+        except (OSError, ValueError, KeyError):
+            pass
+        return None
+
+    def _export_run(plan: Any, summary: dict[str, Any], which: str, *, region: Any,
+                    clipped: str | None, embed: bool) -> list[ContentBlock] | ToolResult:
+        result = exportlib.finished(plan)
+        if result and result.get("state") == "failed":
+            exportlib.forget(plan)  # the next call tries again
+            gate.audit("screen_frames_export", id=plan.recording, result="failed",
+                       encoder=plan.encoder)
+            return _export_refusal(
+                ErrorCode.RECORDING_FILES,
+                f"The MP4 could not be made ({plan.encoder}): {result.get('error')}",
+                "Call again to retry, or set `[desktop] export_encoder` to another encoder.")
+        job_id = None
+        if result is None:
+            job_id = _export_job_running(plan)
+            if job_id is None:
+                exportlib.write_private(plan.path(".plan.json"), plan.to_json())
+                try:
+                    job_id = jm.start(
+                        kind="export",
+                        argv=[sys.executable, "-m", "pcbridge.desktop.export", "run",
+                              str(plan.path(".plan.json"))],
+                        cwd=Path(plan.directory),
+                        label=f"MP4 of {plan.recording}",
+                        timeout=3600,
+                        # The job runs in the recording's directory: import the
+                        # package this daemon runs, a git checkout included.
+                        env={"PYTHONPATH": str(Path(exportlib.__file__).resolve().parents[2])},
+                    )
+                except jobslib.JobStartError as exc:
+                    return _export_refusal(ErrorCode.RECORDING_FILES,
+                                           f"The export could not start: {exc}",
+                                           "See `pcbridge doctor`.")
+                exportlib.write_private(plan.path(".job"), job_id)
+                gate.audit("screen_frames_export_start", id=plan.recording, job=job_id,
+                           encoder=plan.encoder, fps=plan.fps,
+                           seconds=round(plan.seconds, 1), region=bool(region) or None,
+                           clip=bool(clipped) or None)
+            deadline = time.monotonic() + exportlib.WAIT_SECONDS
+            while time.monotonic() < deadline:
+                result = exportlib.finished(plan)
+                if result is not None:
+                    break
+                if jm.status(job_id).get("status") not in ("running",):
+                    time.sleep(0.3)
+                    result = exportlib.finished(plan) or {
+                        "state": "failed", "error": "the export job ended without a result "
+                        f"(job_output('{job_id}') shows why)"}
+                    break
+                time.sleep(0.25)
+            if result is None:
+                again = (f"screen_frames(source='{plan.recording}', mode='export', …)"
+                         " with the same range, region and fps")
+                return [_text(
+                    f"⏳ The MP4 of `{plan.recording}` ({plan.seconds:.1f} s at {plan.fps} fps) "
+                    f"is still being encoded as job `{job_id}`. Call {again} again in a "
+                    "while: it returns the finished file. job_status shows how it goes.")]
+            if result.get("state") == "failed":
+                exportlib.forget(plan)
+                gate.audit("screen_frames_export", id=plan.recording, result="failed",
+                           encoder=plan.encoder, job=job_id)
+                return _export_refusal(
+                    ErrorCode.RECORDING_FILES,
+                    f"The MP4 could not be made ({plan.encoder}): {result.get('error')}",
+                    "Call again to retry, or set `[desktop] export_encoder` to another "
+                    "encoder.")
+
+        output = plan.output
+        size = int(result.get("bytes") or output.stat().st_size)
+        crop = f", cropped to [{', '.join(str(v) for v in region)}]" if region else ""
+        lines = [
+            f"🎞 MP4 of `{plan.recording}`"
+            + (f" (the history's last {plan.seconds:.0f} s, kept as this clip)" if clipped else "")
+            + f": {which}{crop}.",
+            f"  {plan.start_ms / 1000:.3f}-{plan.end_ms / 1000:.3f} s on the recording's clock · "
+            f"{plan.fps} fps · {plan.size[0]}x{plan.size[1]} · H.264 4:2:0 ({plan.encoder}) · "
+            f"{recordinglib.human_bytes(size)}"
+            + (f" · encoded in {result['seconds']} s" if result.get("seconds") else ""),
+            f"  file: {output}",
+        ]
+        if result.get("truncated"):
+            lines.append(
+                f"  ⚠ It stopped at {recordinglib.human_bytes(plan.max_bytes)} (`export_max_mb`, "
+                "or the room left for recordings): it covers "
+                f"{int(result.get('pictures') or 0) / plan.fps:.1f} s, not all of the range. "
+                "Export a shorter range, a region or a lower fps.")
+        lines.append(f"  It is deleted with the recording, {cfg.desktop.shot_keep_hours} h after "
+                     "the recording started (`shot_keep_hours`).")
+        link_note = _link_refusal("screen_frames")
+        link_id = None
+        if link_note is None:
+            try:
+                link, token = link_store.create_download(output)
+                link_id = link.id
+                lines.append("")
+                lines.append(f"Download link ({recordinglib.human_bytes(link.size)}, sha256 "
+                             f"{link.sha256}).\n" + _link_footer(link_store.url(link, token)))
+            except filelinkslib.LinkError as exc:
+                link_note = f"No link: {exc}"
+        if link_note:
+            lines.append(f"  {link_note}")
+        blocks: list[ContentBlock] = []
+        if embed:
+            cap = int(cfg.desktop.export_embed_max_mb) * 1024 * 1024
+            if size > cap:
+                lines.append(
+                    f"  Not embedded: {recordinglib.human_bytes(size)} is above "
+                    f"`export_embed_max_mb` ({cfg.desktop.export_embed_max_mb} MB). Export a "
+                    "shorter range, a region or a lower fps.")
+            else:
+                data = base64.b64encode(output.read_bytes()).decode("ascii")
+                blocks.append(EmbeddedResource(
+                    type="resource",
+                    resource=BlobResourceContents(uri=output.as_uri(), mimeType="video/mp4",
+                                                  blob=data)))
+                lines.append("  The MP4 is embedded below as a video/mp4 resource; whether "
+                             "your model sees it depends on your client.")
+        lines.append("The MP4 is 4:2:0 H.264: for pixel-exact detail, read the lossless "
+                     "frames with mode='frames' or 'sheet'.")
+        gate.audit("screen_frames_export", id=plan.recording, result="done", bytes=size,
+                   seconds=round(plan.seconds, 1), fps=plan.fps, encoder=plan.encoder,
+                   truncated=bool(result.get("truncated")) or None, link=link_id,
+                   embedded=bool(blocks) or None, job=job_id)
+        return [_text("\n".join(lines)), *blocks]
 
     def _source_kind(source: str) -> str:
         return "history" if source == "history" else (

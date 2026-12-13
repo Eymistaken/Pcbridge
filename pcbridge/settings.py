@@ -168,6 +168,8 @@ BOUNDS: dict[str, tuple[int, int | None, bool, str]] = {
     "desktop.recording_min_free_mb": (128, 1048576, False, "MB"),
     "desktop.recording_fps": (0, 60, False, "fps"),
     "desktop.recording_long_fps": (1, 60, False, "fps"),
+    "desktop.export_max_mb": (16, 16384, False, "MB"),
+    "desktop.export_embed_max_mb": (1, 64, False, "MB"),
 }
 
 # Units of int settings without a checked range, for the number input.
@@ -205,9 +207,10 @@ def in_bounds(key: str, value: int) -> bool:
     return value >= low and (high is None or value <= high)
 
 
-# [desktop] keys whose value is one of a fixed list; none since
-# `capture_backend` went with the Python capture paths after 2.8.
-_DESKTOP_CHOICES: dict[str, tuple[str, ...]] = {}
+# [desktop] keys whose value is one of a fixed list.
+_DESKTOP_CHOICES: dict[str, tuple[str, ...]] = {
+    "export_encoder": configlib.EXPORT_ENCODERS,
+}
 
 _SECRETS = {"auth.password", "auth.static_token"}
 

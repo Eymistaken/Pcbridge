@@ -21,6 +21,7 @@
 //! moment finds no history to go into.
 
 mod buffer;
+pub mod export;
 #[cfg(feature = "test-harness")]
 pub mod fixture;
 mod layout;

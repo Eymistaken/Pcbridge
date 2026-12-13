@@ -66,6 +66,26 @@
   the clicks after it are recorded with no model turn in between; the call
   returns when the recording ended, with its id and motion timeline. One
   per list, up to 60 s, counted against the batch's time budget.
+- **MP4 export of a recording (GNOME).** `screen_frames(mode="export")`
+  turns a recording, a range of it or a cropped region into an H.264 MP4
+  that a person can watch on a phone or in a browser, with a one-time
+  download link (the `fs_download_link` machinery), and from the screen
+  history it keeps the last seconds as a clip first. Each picture is the
+  frame that was on the screen at that moment, at a constant rate (`fps`,
+  30 by default, at most 60). The native helper decodes the recording in
+  order (`pcbridge-native export-frames`) straight into ffmpeg, as a
+  pcbridge job: the call waits up to 85 s, and the same call again returns
+  the finished file. The encoder is detected, not assumed: NVENC, libx264,
+  VAAPI, QSV or OpenH264, the first that encodes a test picture on the
+  machine (`[desktop] export_encoder`). Without ffmpeg the export is refused with
+  what to install, and `pcbridge doctor` reports the encoders. With
+  `embed=true` the MP4 also comes inside the answer as a `video/mp4`
+  resource, up to `export_embed_max_mb`; MCP has no video type, so only a
+  client that passes it on lets its model see it (Gemini CLI does; Claude's
+  models take no video). The file goes into the recording's directory,
+  counts towards `recording_total_max_mb`, stops at `export_max_mb`, and is
+  deleted with the recording. `screen_frames` is no longer marked
+  read-only, since this mode writes a file.
 
 ### Fixed
 

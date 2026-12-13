@@ -176,6 +176,14 @@ duration or a limit; the daemon only asks, waits within the 110 s rule and
 reads the finished files and their index
 ([native/capture.md](native/capture.md#recordings-on-disk)).
 
+An MP4 of a recording (`screen_frames(mode="export")`, stage V4) is a
+pcbridge job of two processes: `pcbridge-native export-frames` decodes the
+recording's files in order and writes raw pictures into a pipe, and ffmpeg
+encodes them with the H.264 encoder the daemon found working on the
+machine. The helper carries no encoder; the MP4 goes next to the recording
+and is swept with it
+([native/capture.md](native/capture.md#exporting-a-recording-as-mp4-export-frames)).
+
 ## Where things live
 
 | What | Where |

@@ -574,6 +574,38 @@ is picked, cropped and scaled is decided in Python
   100 ms and never a picture until it returns. "Stopped" is counted on the
   wall clock from the last change, since a still screen sends no frames.
 
+## Exporting a recording as MP4 (`export-frames`)
+
+Stage V4 of [the recording plan](../dev/screen-recording-plan.md).
+`screen_frames(mode="export")` needs an encoder that the helper does not
+have and should not carry, so the helper only decodes:
+`pcbridge-native export-frames <dir> <track> <fps> <start_ms|-> <end_ms|->`
+([protocol](protocol-v1.md#command-line)) reads one track of a recording on
+disk and writes raw RGB pictures to its stdout, which is ffmpeg's stdin.
+The daemon runs the pair as a job (`pcbridge/desktop/export.py`); the
+pictures never pass through Python.
+
+- **A constant rate.** One picture every `1000 / fps` ms from `start_ms`
+  to `end_ms`, each the frame on the screen at that moment: the last one at
+  or before it, or the first one for a moment before any. A still screen
+  repeats one picture, which the encoder makes almost free, and the
+  recording's own timing is kept.
+- **In order, once.** Decoding starts at the last full picture at or before
+  `start_ms` and applies each stored frame once (`Rebuilder` in
+  `pcbridge-core`). `capture.record_frame` rebuilds a frame from its full
+  picture every time, up to a 10 s segment per frame, and encodes a PNG.
+- **No grant, no screen.** It reads files on disk and shows them to no one;
+  the daemon asks for the grant before it starts an export. It opens no
+  session bus, PipeWire stream or state directory.
+- **The reader may stop.** When ffmpeg closes the pipe (its `-fs` size
+  limit, or a failure), the helper stops writing and still exits 0; its
+  summary on stderr, one JSON line (`width`, `height`, `pictures`,
+  `planned`, `decoded`, `stopped_early`), says how far it got.
+
+Cropping, scaling (to 1920 pixels at most, both sides even) and the
+conversion to 4:2:0 are ffmpeg's filters. Which encoder runs is decided in
+Python, by encoding a test picture with each candidate.
+
 ## Deliberately not done
 
 - A RemoteDesktop pointer grant: `cursor-mode` 0 (hidden) and 1 (embedded) are
