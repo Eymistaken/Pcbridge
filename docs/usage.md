@@ -1,6 +1,6 @@
 # Using pcbridge
 
-pcbridge offers 40 MCP tools. This page lists them, says which ones need the
+pcbridge offers 41 MCP tools. This page lists them, says which ones need the
 desktop grant, and shows the usual ways to use them. Every tool's own
 description (what a client sees) says when to use it; this is the overview.
 
