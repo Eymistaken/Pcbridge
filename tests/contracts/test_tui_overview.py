@@ -48,7 +48,7 @@ class OverviewTests(unittest.TestCase):
             self.assertIn("Daemon ● running · 9.9 · pid 42 Restart r", text)
             self.assertIn("Desktop ◆ locked · desktop control enabled Unlock ▾", text)
             self.assertIn("Remote ○ tunnel closed · 2 apps hold tokens Remote ›", text)
-            self.assertIn("Tools core · 24 of 40 offered · remote: core, 24", text)
+            self.assertIn("Tools core · 24 of 41 offered · remote: core, 24", text)
             self.assertIn("/nowhere/config.toml", text)
             self.assertEqual(app.query_one(Logo).glyph, "word")
             self.assertIn("idle · listening, nothing running · click the logo for the reason", text)

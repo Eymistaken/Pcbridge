@@ -579,9 +579,51 @@ class Doctor:
                      f"{count} job(s), {total / 1_000_000:.1f} MB in {jobs}",
                      f"move finished jobs you no longer need to the trash: gio trash {jobs}/<job-id>" if big else "")
 
+    def recordings(self) -> None:
+        """Where `screen_record` writes: private, within its limits, room on the disk."""
+        g = "recordings"
+        cfg = getattr(self, "cfg", None)
+        if cfg is None:
+            return
+        from ..desktop import recording as recordinglib
+
+        root = recordinglib.recordings_dir(cfg)
+        if not root.exists():
+            self.add(g, "recordings", "info", f"none yet ({root} is made by the first one)")
+        else:
+            mode = root.stat().st_mode & 0o777
+            if mode & 0o077:
+                c = self.add(g, "privacy", "fail",
+                             f"{root} is mode {mode:o}: others can read the recordings",
+                             f"chmod 700 {root}")
+                if self.fixing(c):
+                    root.chmod(0o700)
+                    c.fixed = (root.stat().st_mode & 0o077) == 0
+            items = recordinglib.list_recordings(cfg)
+            used = sum(item.bytes_on_disk for item in items)
+            total = recordinglib.mb(cfg.desktop.recording_total_max_mb)
+            full = used >= total
+            self.add(g, "recordings", "warn" if full else "ok",
+                     f"{len(items)} in {root}, {recordinglib.human_bytes(used)} of "
+                     f"{recordinglib.human_bytes(total)} (`recording_total_max_mb`); "
+                     f"deleted after {cfg.desktop.shot_keep_hours} h",
+                     "screen_record refuses new ones: move old recordings to the trash "
+                     f"(gio trash {root}/<id>) or raise recording_total_max_mb" if full else "")
+        free = recordinglib.free_bytes(cfg)
+        floor = recordinglib.mb(cfg.desktop.recording_min_free_mb)
+        if free is None:
+            self.add(g, "free space", "info", "unknown")
+        else:
+            low = free <= floor
+            self.add(g, "free space", "warn" if low else "ok",
+                     f"{recordinglib.human_bytes(free)} free, the floor is "
+                     f"{recordinglib.human_bytes(floor)} (`recording_min_free_mb`)",
+                     "screen_record refuses new recordings until there is more" if low else "")
+
     def run_all(self) -> list[Check]:
         for step in (self.install, self.config, self.daemon, self.power, self.clients, self.readiness,
-                     self.agents, self.desktop, self.native, self.remote, self.logs):
+                     self.agents, self.desktop, self.recordings, self.native, self.remote,
+                     self.logs):
             try:
                 step()
             except Exception as exc:  # noqa: BLE001 - one broken check must not hide the rest

@@ -190,6 +190,12 @@ class CapabilityContractTests(unittest.TestCase):
                 "CANCELLED",
                 "EXECUTION_UNKNOWN",
                 "BUSY",
+                # Stage V2: recordings and the screen history they clip.
+                "RECORDING_ACTIVE",
+                "RECORDING_NOT_FOUND",
+                "RECORDING_LIMIT",
+                "RECORDING_FILES",
+                "BUFFER_NOT_OPEN",
                 "NATIVE_NOT_FOUND",
                 "PROTOCOL_MISMATCH",
                 "NATIVE_CRASHED",

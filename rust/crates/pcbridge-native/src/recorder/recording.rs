@@ -91,6 +91,8 @@ pub struct RecordingStatus {
     pub end: Option<EndReason>,
     /// Its files are complete.
     pub finished: bool,
+    /// When it ended (`CLOCK_MONOTONIC`), once it has.
+    pub ended_ns: Option<i64>,
     pub counts: RecorderCounts,
     pub frames: u64,
     pub bytes: u64,
@@ -124,6 +126,8 @@ pub enum RecordingStartError {
     Running(String),
     #[error("the recording files could not be made: {0}")]
     Files(String),
+    #[error("{0}")]
+    Limit(String),
     #[error(transparent)]
     Capture(#[from] BufferError),
 }
@@ -146,6 +150,8 @@ struct Finished {
     done: bool,
     frames: u64,
     bytes: u64,
+    /// When the finisher took it over: within milliseconds of the end.
+    ended_ns: Option<i64>,
 }
 
 struct Current {
@@ -338,6 +344,7 @@ impl<B: ScreenCastBus + Send + 'static, S: ContinuousSource + 'static> ScreenRec
                 let Ok((store, reason)) = ended.recv() else {
                     return;
                 };
+                current.finished().ended_ns = Some(monotonic_ns());
                 let generation = current.generation.load(Ordering::SeqCst);
                 if generation != 0 {
                     source.stop(generation);
@@ -353,6 +360,7 @@ impl<B: ScreenCastBus + Send + 'static, S: ContinuousSource + 'static> ScreenRec
                     done: true,
                     frames,
                     bytes,
+                    ended_ns: finished.ended_ns,
                 };
                 current.finished_signal.notify_all();
             });
@@ -484,6 +492,7 @@ impl<B: ScreenCastBus + Send + 'static, S: ContinuousSource + 'static> Recording
             started: current.started,
             end: current.recorder.end_reason(),
             finished: finished.done,
+            ended_ns: finished.ended_ns,
             counts: current.recorder.counts(),
             frames,
             bytes,
@@ -586,15 +595,17 @@ pub fn clip_to_files(
         Ok((count, bytes)) => Ok((files, count, bytes)),
         Err(reason) => {
             let _ = std::fs::remove_dir_all(&files.dir);
-            Err(RecordingStartError::Files(match reason {
-                EndReason::Size | EndReason::TotalSize => {
-                    "the clip is larger than the room left for recordings".to_owned()
-                }
-                other => end_json(&other)["message"]
-                    .as_str()
-                    .unwrap_or("writing the clip failed")
-                    .to_owned(),
-            }))
+            Err(match reason {
+                EndReason::Size | EndReason::TotalSize => RecordingStartError::Limit(
+                    "the clip is larger than the room left for recordings".to_owned(),
+                ),
+                other => RecordingStartError::Files(
+                    end_json(&other)["message"]
+                        .as_str()
+                        .unwrap_or("writing the clip failed")
+                        .to_owned(),
+                ),
+            })
         }
     }
 }

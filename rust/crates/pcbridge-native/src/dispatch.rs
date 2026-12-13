@@ -58,7 +58,7 @@ use crate::platform::linux::session::{
 use crate::platform::linux::x11::{WindowInfo, X11};
 use crate::recorder::record_requests::{
     BufferClipParams, RecordFrameParams, RecordStartParams, record_frame_reply, record_gone,
-    record_status_json, recording_files, recording_running,
+    record_status_json, recording_files, recording_limit, recording_running,
 };
 use crate::recorder::requests::{
     BufferFrameParams, BufferGrantParams, BufferIndexParams, BufferOpenParams, BufferReadParams,
@@ -1615,6 +1615,9 @@ impl Dispatcher {
             Err(RecordingStartError::Files(message)) => {
                 self.typed_error(id, recording_files(message))
             }
+            Err(RecordingStartError::Limit(message)) => {
+                self.typed_error(id, recording_limit(message))
+            }
             Err(RecordingStartError::Capture(BufferError::Session(error))) => {
                 self.native_capture_error(id, NativeCaptureError::Session(error))
             }
@@ -1749,6 +1752,9 @@ impl Dispatcher {
                 }),
                 None,
             ),
+            Err(RecordingStartError::Limit(message)) => {
+                self.typed_error(id, recording_limit(message))
+            }
             Err(error) => self.typed_error(id, recording_files(error.to_string())),
         }
     }

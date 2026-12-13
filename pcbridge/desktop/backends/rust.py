@@ -106,6 +106,8 @@ BUFFER_UNLOCK_WAIT_SECONDS = 10.0
 BUFFER_FEATURE = "capture.buffer"
 #: The feature of a helper that opens the share before the first capture.
 SESSION_OPEN_FEATURE = "capture.session_open"
+#: What a helper that records to disk names in its handshake (GNOME only).
+RECORD_FEATURE = "capture.record"
 
 BACKEND_NAME = "linux.mutter.pipewire"
 KWIN_BACKEND_NAME = "linux.kwin.screenshot2"
@@ -576,6 +578,90 @@ class NativeScreenCast:
             if unknown:
                 self._buffer_unknown = True
 
+    # --------------------------------------------------------- recordings
+    def _recording_client(self, grant: tuple[str, int] | None) -> NativeClient | None:
+        """The share's own helper: for a start or a frame the grant's (made if
+        needed), for a status or a stop only the one that lives."""
+        if grant is None:
+            return self._helper.client
+        client = self._ensure_client(grant)
+        client.ensure_started()
+        if RECORD_FEATURE not in client.features:
+            raise DesktopError(
+                code=ErrorCode.UNSUPPORTED,
+                message=(
+                    "screen recording is only available on GNOME so far, with a "
+                    "native helper of this version"
+                ),
+                category=ErrorCategory.CAPABILITY,
+                retryable=False,
+                suggested_action="Use screen_capture for single pictures.",
+                permission_scope="os.capture",
+                backend=_backend_name(),
+            )
+        return client
+
+    def record_start(self, params: dict[str, Any]) -> dict:
+        """Start a recording in the helper (`capture.record_start`)."""
+        grant_id, revoke_epoch = self._grant()
+        client = self._recording_client((grant_id, revoke_epoch))
+        table = monitorslib.list_monitors()
+        response = client.request(
+            "capture.record_start",
+            {
+                **params,
+                "topology_id": monitorslib.topology_id(table),
+                "grant_id": grant_id,
+                "revoke_epoch": revoke_epoch,
+                "include_pointer": bool(params.get("include_pointer", self._cursor)),
+            },
+            # A session of its own, as for the screen history.
+            timeout=45.0,
+        )
+        return response.result if isinstance(response.result, dict) else {}
+
+    def record_status(self) -> dict | None:
+        """The running recording or the last one of this helper; None without one."""
+        client = self._recording_client(None)
+        if client is None:
+            return None
+        response = client.request("capture.record_status", {}, timeout=10.0)
+        return response.result if isinstance(response.result, dict) else None
+
+    def record_stop(self) -> dict | None:
+        """Stop the running recording; answers once its files are complete."""
+        client = self._recording_client(None)
+        if client is None:
+            return None
+        response = client.request("capture.record_stop", {}, timeout=15.0)
+        return response.result if isinstance(response.result, dict) else None
+
+    def record_frame(self, recording_id: str, number: int) -> tuple[dict, bytes]:
+        """One frame of a recording on disk, as PNG bytes."""
+        grant_id, revoke_epoch = self._grant()
+        client = self._recording_client((grant_id, revoke_epoch))
+        response = client.request(
+            "capture.record_frame",
+            {"grant_id": grant_id, "revoke_epoch": revoke_epoch,
+             "id": recording_id, "number": int(number)},
+            timeout=20.0,
+        )
+        result = response.result if isinstance(response.result, dict) else {}
+        return result, bytes(response.binary or b"")
+
+    def buffer_clip(self, seconds: int, space: dict[str, int]) -> dict:
+        """Freeze the last `seconds` of the screen history into a recording."""
+        grant_id, revoke_epoch = self._grant()
+        client = self._recording_client((grant_id, revoke_epoch))
+        table = monitorslib.list_monitors()
+        response = client.request(
+            "capture.buffer_clip",
+            {"topology_id": monitorslib.topology_id(table), "grant_id": grant_id,
+             "revoke_epoch": revoke_epoch, "seconds": int(seconds), **space},
+            timeout=30.0,
+        )
+        return response.result if isinstance(response.result, dict) else {}
+
     def ensure_cursor(self, cursor: bool) -> bool:
         """Record the pointer mode; the native session recreates itself for it."""
         changed = bool(cursor) != self._cursor
@@ -747,6 +833,51 @@ class RustCaptureProvider:
         """The screen history, under the open share; see `NativeScreenCast`."""
         keep = getattr(self.screencast, "keep_buffer", None)
         return keep(force=force) if callable(keep) else None
+
+    # The recordings of `screen_record` (stage V2); see `NativeScreenCast`.
+    # A typed refusal comes back as DesktopError, like `start`.
+    def _recording(self, name: str, *args: Any) -> Any:
+        method = getattr(self.screencast, name, None)
+        if not callable(method):
+            raise DesktopError(
+                code=ErrorCode.UNSUPPORTED,
+                message="this capture backend does not record",
+                category=ErrorCategory.CAPABILITY,
+                retryable=False,
+                suggested_action="Use screen_capture for single pictures.",
+                permission_scope="os.capture",
+                backend=_backend_name(),
+            )
+        try:
+            return method(*args)
+        except DesktopError:
+            raise
+        except NativeCaptureError as exc:
+            if exc.desktop_error is not None:
+                raise exc.desktop_error from exc
+            raise _desktop_error(
+                exc,
+                code=ErrorCode.BACKEND_UNAVAILABLE,
+                category=ErrorCategory.CAPABILITY,
+                backend=_backend_name(),
+                retryable=True,
+                suggested_action="Check the native capture helper and the desktop grant.",
+            ) from exc
+
+    def record_start(self, params: dict[str, Any]) -> dict:
+        return self._recording("record_start", params)
+
+    def record_status(self) -> dict | None:
+        return self._recording("record_status")
+
+    def record_stop(self) -> dict | None:
+        return self._recording("record_stop")
+
+    def record_frame(self, recording_id: str, number: int) -> tuple[dict, bytes]:
+        return self._recording("record_frame", recording_id, number)
+
+    def buffer_clip(self, seconds: int, space: dict[str, int]) -> dict:
+        return self._recording("buffer_clip", seconds, space)
 
     def is_open(self) -> bool:
         return self.screencast.is_open()

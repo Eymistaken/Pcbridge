@@ -395,6 +395,36 @@ screen_buffer_fps = 15
 # 8 MB history.
 screen_buffer_max_mb = 256
 
+# Recordings (`screen_record`): the agent records the screen for a while, or
+# freezes the last seconds of the screen history. The native helper writes
+# them lossless to `state_dir/recordings/` (mode 700); they are deleted with
+# the screenshots, `shot_keep_hours` after they started. GNOME only so far.
+# A recording stops by itself at the first of these limits and says which.
+#
+# The longest a recording may run, in minutes (1-30): `duration_s` is capped
+# by it, and one without a duration stops at it.
+recording_max_minutes = 30
+# The most one recording may take on disk, in MB (64-16384). Ordinary work
+# fills 2 GB in about 18 minutes at every frame, constant scrolling in about
+# 2, full-screen video in about 12 seconds; a region or a lower rate lasts
+# longer.
+recording_max_mb = 2048
+# The most all recordings together may take, in MB (256-1048576). A new one
+# is refused once they reach it, and one that runs stops there.
+recording_total_max_mb = 10240
+# Keep at least this much of the disk free, in MB (128-1048576): a new
+# recording is refused below it, and one that runs stops there.
+recording_min_free_mb = 2048
+# Frames a second of a recording of at most 2 minutes when the agent gives no
+# `fps`: 0 = every frame the compositor paints (0-60). These are the ones for
+# frame-by-frame animation work, and a fixed rate beats against an animation
+# and hides its changes.
+recording_fps = 0
+# Frames a second of a longer recording, and of one that runs until stopped,
+# when the agent gives no `fps` (1-60). Mutter delivers less than it is
+# asked for, so pcbridge asks for what delivers this.
+recording_long_fps = 30
+
 # `find_text` / `wait_for_text` read on-screen text with tesseract. Languages
 # joined with `+`; every language is a separate package. `pcbridge setup`
 # offers tesseract with English and the locale's language (where desktop

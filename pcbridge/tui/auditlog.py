@@ -133,6 +133,13 @@ def summary_of(event: str, d: dict[str, Any]) -> str:
     if event == "screen_capture":
         return " · ".join(str(b) for b in (f"monitor {d['monitor']}" if d.get("monitor") is not None else "",
                                             d.get("backend")) if b)
+    if event.startswith("screen_record") and d.get("id"):
+        # What was recorded, how long and how big; never what it showed.
+        bits = [str(d["id"]), str(d.get("reason") or ""),
+                f"{d['seconds']} s" if d.get("seconds") is not None else
+                (f"{d['duration_s']} s" if d.get("duration_s") else ""),
+                f"{int(d['bytes']) / 1_000_000:.1f} MB" if d.get("bytes") else ""]
+        return _short(" · ".join(b for b in bits if b))
     if event in ("computer_batch", "pcb_do"):
         return f"{d.get('done', '?')} of {d.get('total', '?')} steps"
     if event == "computer_batch_start":

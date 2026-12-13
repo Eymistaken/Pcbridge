@@ -109,6 +109,8 @@ class ShotStore:
     def sweep(self) -> int:
         """Suresi gecmis token'lari dusur, eski PNG ve cekim kayitlarini sil.
 
+        Recordings older than `shot_keep_hours` go here too (stage V2).
+
         -> silinen dosya sayisi (tani icin; cagiranlarin cogu yok sayiyor).
 
         `<id>.json` kayitlari PNG ile ayni yasa tabi: kayit tek basina kalirsa
@@ -131,6 +133,11 @@ class ShotStore:
         keep = max(0, int(self.cfg.desktop.shot_keep_hours)) * 3600
         if keep <= 0:
             return removed
+        # Recordings (`screen_record`) go with the screenshots, by the same
+        # setting: one that runs is never this old.
+        from .desktop import recording as recordinglib
+
+        removed += recordinglib.sweep(self.cfg, now=now)
         cutoff = now - keep
         try:
             for f in (*self.dir.glob("*.png"), *self.dir.glob("*.json")):

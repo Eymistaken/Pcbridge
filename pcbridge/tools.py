@@ -55,6 +55,7 @@ from .desktop import ops as opslib
 from .desktop import panelicon as paneliconlib
 from .desktop import policy
 from .desktop import presentation as presentationlib
+from .desktop import recording as recordinglib
 from .desktop import safety as safetylib
 from .desktop import uitree as uitreelib
 from .desktop.errors import DesktopError, ErrorCategory, ErrorCode
@@ -351,6 +352,8 @@ TOOL_HINTS: dict[str, tuple[bool, bool, bool, bool]] = {
     "desktop_lock":         (False, False, True,  False),
     "screen_info":          (True,  False, True,  False),
     "screen_capture":       (True,  False, False, True),
+    # Writes files (and deletes old ones in the sweep), shows the screen.
+    "screen_record":        (False, False, False, True),
     "find_text":            (True,  False, False, True),
     "wait_for_text":        (True,  False, False, True),
     "ui_dump":              (True,  False, False, True),
@@ -369,7 +372,7 @@ TOOL_HINTS: dict[str, tuple[bool, bool, bool, bool]] = {
 # "core" drops them.
 DESKTOP_TOOLS = frozenset({
     "desktop_unlock", "desktop_lock", "system_capabilities", "screen_info",
-    "screen_capture", "find_text", "wait_for_text", "ui_dump", "window_list",
+    "screen_capture", "screen_record", "find_text", "wait_for_text", "ui_dump", "window_list",
     "ui_click", "ui_set_text", "window_focus", "keyboard", "mouse",
     "computer_batch", "computer_task",
 })
@@ -2665,6 +2668,424 @@ def register(
         # istemci ikinci monitore 1920 piksel sasarak tiklar ve hata hicbir
         # yerde gorunmez.
         return [_text("\n".join(out)), *images]
+
+    # ------------------------------------------------ recordings (stage V2)
+    # The helper records, writes the files and ends a recording by itself at
+    # a limit; this tool asks, waits within the 110 s rule, and reads what it
+    # wrote (`desktop/recording.py`). A frame of a recording shows the past:
+    # it never gets a `shot=` id.
+    _recordings_audited: set[str] = set()
+
+    def _recording_error(exc: Exception, text: str) -> ToolResult:
+        gate.audit("screen_record_error", error=str(exc)[:160])
+        return _exception_result(
+            exc,
+            text=f"⛔ {text}: {exc}",
+            category=ErrorCategory.CAPTURE,
+            scope="os.capture",
+            backend_name=capture_provider.backend_name(),
+        )
+
+    def _recording_refusal(code: ErrorCode, message: str, action: str) -> ToolResult:
+        gate.audit("screen_record_refused", error=code.value)
+        error = DesktopError(
+            code=code,
+            message=message,
+            category=ErrorCategory.CAPTURE,
+            retryable=code is not ErrorCode.UNSUPPORTED,
+            suggested_action=action,
+            permission_scope="os.capture",
+            backend=capture_provider.backend_name(),
+        )
+        return presentationlib.desktop_error_result(error, text=f"⛔ {message}")
+
+    def _audit_recording_end(summary: dict[str, Any]) -> None:
+        """Once per recording: how it ended, how long and how big; never what."""
+        rid = str(summary.get("id") or "")
+        end = summary.get("end")
+        if not rid or not isinstance(end, dict) or rid in _recordings_audited:
+            return
+        if summary.get("state") not in ("finished", None):
+            return
+        _recordings_audited.add(rid)
+        elapsed = summary.get("elapsed_ms")
+        if elapsed is None and summary.get("ended_wall_ms") and summary.get("started_wall_ms"):
+            elapsed = int(summary["ended_wall_ms"]) - int(summary["started_wall_ms"])
+        gate.audit(
+            "screen_record_end",
+            id=rid,
+            reason=str(end.get("code") or ""),
+            seconds=round(int(elapsed) / 1000, 1) if elapsed is not None else None,
+            frames=summary.get("frames"),
+            bytes=summary.get("bytes"),
+        )
+
+    def _helper_recording() -> dict[str, Any] | None:
+        """The helper's running or last recording, or None (no helper, an
+        older one, or none recorded under this grant)."""
+        status = getattr(capture_provider, "record_status", None)
+        if not callable(status):
+            return None
+        try:
+            answer = status()
+        except DesktopError:
+            return None
+        recording = answer.get("recording") if isinstance(answer, dict) else None
+        return recording if isinstance(recording, dict) else None
+
+    def _recording_text(summary: dict[str, Any], directory: Path | None,
+                        *, with_timeline: bool) -> str:
+        lines = [recordinglib.describe(summary)]
+        if directory is not None:
+            lines.append(f"  files: {directory}")
+        if with_timeline and directory is not None:
+            index = recordinglib.read_index(directory)
+            lines.append("")
+            lines.append("**Motion** (bursts of change; boxes are global [x, y, w, h]):")
+            lines.append(recordinglib.timeline(index))
+        return "\n".join(lines)
+
+    def _summary_on_disk(rid: str) -> tuple[dict[str, Any], Path] | None:
+        found = recordinglib.find(cfg, rid)
+        if found is None:
+            return None
+        summary = dict(found.summary)
+        summary.setdefault("id", rid)
+        live = _helper_recording()
+        if summary.get("state") == "recording" and (not live or live.get("id") != rid):
+            # Its helper ended without completing it (a crash, a kill).
+            summary["state"] = "interrupted"
+            summary["end"] = {"code": "INTERRUPTED",
+                              "message": "the helper ended without completing it"}
+            summary["frames"] = len(recordinglib.read_index(found.directory))
+        summary["bytes"] = found.bytes_on_disk
+        return summary, found.directory
+
+    def _key_frame_blocks(rid: str, directory: Path) -> tuple[list[str], list[ContentBlock]]:
+        """A few frames of a finished recording as images, scaled like a
+        screenshot; never with a `shot=` id."""
+        index = recordinglib.read_index(directory)
+        numbers = recordinglib.key_frames(index)
+        by_number = {int(line.get("n") or 0): line for line in index}
+        notes: list[str] = []
+        blocks: list[ContentBlock] = []
+        frame = getattr(capture_provider, "record_frame", None)
+        if not callable(frame) or not numbers:
+            return notes, blocks
+        for number in numbers:
+            try:
+                _meta, png = frame(rid, number)
+                data, size = recordinglib.scaled_png(
+                    png, cfg.desktop.screenshot_scale_long_edge,
+                    cfg.desktop.screenshot_max_pixels,
+                )
+            except (DesktopError, OSError, ValueError) as exc:
+                notes.append(f"frame {number}: not returned ({exc})")
+                continue
+            line = by_number.get(number, {})
+            notes.append(
+                f"frame {number} · {float(line.get('ms') or 0) / 1000:.3f} s · monitor "
+                f"{line.get('monitor')} · {size[0]}x{size[1]}"
+            )
+            if _inline_images():
+                blocks.append(ImageContent(
+                    type="image", data=base64.b64encode(data).decode("ascii"),
+                    mimeType="image/png"))
+        return notes, blocks
+
+    @mcp.tool(
+        output_schema=None,
+        annotations={"title": "Record the screen"},
+    )
+    def screen_record(
+        action: Annotated[
+            Literal["start", "stop", "status", "list", "clip"],
+            Field(description=(
+                "'start' a recording; 'stop' the one that runs; 'status' of the "
+                "running or last one (or of `recording_id`), with its motion "
+                "timeline once it ended; 'list' the recordings on disk; 'clip' "
+                "freezes the last `seconds` of the screen history (kept while the "
+                "grant is open) into a recording."
+            )),
+        ] = "status",
+        duration_s: Annotated[
+            int | None,
+            Field(ge=1, le=1800, description=(
+                "start: seconds to record, then it stops by itself. Leave empty to "
+                "record until 'stop' (30 minutes at most). With wait=true at most 95."
+            )),
+        ] = None,
+        monitor: Annotated[
+            str,
+            Field(description=(
+                "start: 'all' (default), a monitor number like '1', a connector name "
+                "like 'DP-1', or 'primary'. With region, the space the region is in."
+            )),
+        ] = "all",
+        region: Annotated[
+            list[int] | None,
+            Field(min_length=4, max_length=4, description=(
+                "start: record only [x, y, width, height], inside one monitor, in the "
+                "same spaces as screen_capture's region (with shot: pixels of that "
+                "screenshot; with a monitor number: inside that monitor; otherwise "
+                "global). Smaller is cheaper and lasts longer under the size limit."
+            )),
+        ] = None,
+        shot: Annotated[
+            str | None,
+            Field(description="start, with region: the screenshot the region was read off."),
+        ] = None,
+        fps: Annotated[
+            int | None,
+            Field(ge=0, le=60, description=(
+                "start: frames a second at most; 0 = every frame the compositor "
+                "paints. Default: every frame up to 2 minutes, about 30 for longer "
+                "recordings and until stopped."
+            )),
+        ] = None,
+        wait: Annotated[
+            bool,
+            Field(description=(
+                "start: block until the recording ends (duration_s at most 95) and "
+                "return the motion timeline and a few key frames in the same call. "
+                "For things that happen by themselves: a loading animation, a "
+                "transition. Leave false to start, then act (click, hover), then "
+                "look with 'status'."
+            )),
+        ] = False,
+        include_pointer: Annotated[
+            bool | None,
+            Field(description="start: draw the mouse pointer into the frames."),
+        ] = None,
+        seconds: Annotated[
+            int | None,
+            Field(ge=1, le=300, description=(
+                "clip: how many seconds back, up to the screen history's length "
+                "(default 10)."
+            )),
+        ] = None,
+        recording_id: Annotated[
+            str | None,
+            Field(description="status: a recording from 'list' instead of the latest."),
+        ] = None,
+    ) -> list[ContentBlock] | ToolResult:
+        """Record the screen over time, so you can see motion a single screenshot
+        misses: an animation that stutters, a transition that flashes for 80 ms, a
+        hover state that comes and goes. Use 'start' with a short duration_s (say
+        5-15 s), then act (click, hover, scroll), and the recording stops by
+        itself; 'status' then shows when and where the screen changed. Use
+        wait=true for something that happens by itself, to get the timeline and a
+        few key frames in one call. Use 'clip' right after you missed something:
+        it keeps the last seconds the server already held. Frames are lossless and
+        timed to the millisecond. They show the past: to click, take a fresh
+        screen_capture; frames from a recording carry no shot id. Recordings are
+        deleted with the screenshots after `shot_keep_hours`."""
+        if action == "list":
+            swept = recordinglib.sweep(cfg)
+            items = recordinglib.list_recordings(cfg)
+            live = _helper_recording()
+            used = sum(item.bytes_on_disk for item in items)
+            lines = [f"**Recordings** in {recordinglib.recordings_dir(cfg)}: {len(items)}, "
+                     f"{recordinglib.human_bytes(used)} of "
+                     f"{recordinglib.human_bytes(recordinglib.mb(cfg.desktop.recording_total_max_mb))}"]
+            for item in items[:30]:
+                summary = dict(item.summary)
+                summary.setdefault("id", item.id)
+                if live and live.get("id") == item.id:
+                    summary.update(live)
+                elif summary.get("state") == "recording":
+                    summary["state"] = "interrupted"
+                lines.append(recordinglib.describe(summary, bytes_on_disk=item.bytes_on_disk))
+            if len(items) > 30:
+                lines.append(f"… {len(items) - 30} older ones")
+            lines.append(f"They are deleted {cfg.desktop.shot_keep_hours} h after they "
+                         "started (`shot_keep_hours`), with the screenshots.")
+            gate.audit("screen_record_list", recordings=len(items), swept=swept or None)
+            return [_text("\n\n".join(lines))]
+
+        if action == "status":
+            if recording_id:
+                if not recordinglib.valid_id(recording_id):
+                    return [_text(f"⛔ `{recording_id}` is not a recording id; "
+                                  "`action='list'` shows them.")]
+                found = _summary_on_disk(recording_id)
+                if found is None:
+                    return _recording_refusal(
+                        ErrorCode.RECORDING_NOT_FOUND,
+                        f"There is no recording `{recording_id}` (deleted after "
+                        f"{cfg.desktop.shot_keep_hours} h, or never made).",
+                        "List the recordings with screen_record(action='list').")
+                summary, directory = found
+            else:
+                live = _helper_recording()
+                if live is not None:
+                    summary = live
+                    directory = Path(str(live["dir"])) if live.get("dir") else None
+                else:
+                    items = recordinglib.list_recordings(cfg)
+                    if not items:
+                        return [_text("No recording yet. Start one with "
+                                      "`screen_record(action='start', duration_s=10)`.")]
+                    found = _summary_on_disk(items[0].id)
+                    if found is None:
+                        return [_text("No recording yet.")]
+                    summary, directory = found
+            _audit_recording_end(summary)
+            ended = summary.get("state") in ("finished", "interrupted")
+            text = _recording_text(summary, directory, with_timeline=ended)
+            if not ended:
+                text += "\n\nIt is still recording; ask again when it ended, or stop it."
+            return [_text(text)]
+
+        if action == "stop":
+            stop = getattr(capture_provider, "record_stop", None)
+            answer = None
+            if callable(stop):
+                try:
+                    answer = stop()
+                except DesktopError as exc:
+                    return _recording_error(exc, "The recording could not be stopped")
+            recording = (answer or {}).get("recording") if isinstance(answer, dict) else None
+            if not isinstance(recording, dict) or not answer.get("stopped"):
+                return [_text("No recording was running.")]
+            _audit_recording_end(recording)
+            directory = Path(str(recording.get("dir") or ""))
+            return [_text("⏹ Stopped.\n" + _recording_text(recording, directory,
+                                                          with_timeline=True))]
+
+        # start and clip read the screen: the grant, the lock and the policy
+        # apply as for screen_capture.
+        denied = _guard("screen_record", write=False, needs_input=False)
+        if denied:
+            return denied
+        if compositorlib.current().kind != "gnome":
+            return _recording_refusal(
+                ErrorCode.UNSUPPORTED,
+                "Screen recording is only available on GNOME so far.",
+                "Use screen_capture for single pictures.")
+        swept = recordinglib.sweep(cfg)
+        room = recordinglib.space(cfg)
+        if room.refusal:
+            return _recording_refusal(
+                ErrorCode.RECORDING_LIMIT, f"No room for a recording: {room.refusal}.",
+                "Delete old recordings or lower the use; see screen_record(action='list').")
+
+        if action == "clip":
+            history = int(cfg.desktop.screen_buffer_seconds or 0)
+            if history <= 0:
+                return _recording_refusal(
+                    ErrorCode.UNSUPPORTED,
+                    "The screen history is off (`screen_buffer_seconds = 0`), so there "
+                    "is nothing to clip.",
+                    "Start a recording instead: screen_record(action='start').")
+            span = min(int(seconds or 10), history)
+            try:
+                result = capture_provider.buffer_clip(span, room.params())
+            except DesktopError as exc:
+                return _recording_error(exc, "The clip could not be made")
+            rid = str(result.get("id") or "")
+            directory = Path(str(result.get("dir") or ""))
+            gate.audit("screen_record_clip", id=rid, seconds=span,
+                       frames=result.get("frames"), bytes=result.get("bytes"),
+                       swept=swept or None)
+            found = _summary_on_disk(rid)
+            summary = found[0] if found else {"id": rid, "kind": "clip"}
+            text = (f"📼 The last {span} s of the screen history are kept as `{rid}`.\n"
+                    + _recording_text(summary, directory, with_timeline=True))
+            return [_text(text)]
+
+        # ---------------------------------------------------------- start
+        if wait and (duration_s is None or duration_s > recordinglib.WAIT_MAX_SECONDS):
+            return [_text(
+                f"⛔ wait=true needs duration_s of at most {recordinglib.WAIT_MAX_SECONDS}: "
+                "the call blocks until the recording ends, and no call may take "
+                "longer than 110 s. Record longer without wait, then use 'status'.")]
+        params: dict[str, Any] = {}
+        if region:
+            target = _capture_target("screen_record", monitor, region, shot)
+            if isinstance(target, str):
+                return [_text(target)]
+            if isinstance(target, ToolResult):
+                return target
+            _spec, area = target
+            params["region"] = [int(v) for v in area[0]]
+        elif shot:
+            return [_text("⛔ `shot` only means something together with `region`.")]
+        else:
+            spec = monitor.strip() if isinstance(monitor, str) else monitor
+            if isinstance(spec, str) and spec.lower() == "window":
+                return [_text("⛔ A recording covers a monitor or a region, not a window: "
+                              "give the window's box as `region`.")]
+            if not (isinstance(spec, str) and spec.lower() in ("all", "hepsi")):
+                try:
+                    mon = monitorslib.resolve(int(spec) if str(spec).isdigit() else spec,
+                                              monitorslib.list_monitors())
+                except monitorslib.MonitorError as exc:
+                    return [_text(f"⛔ {exc}")]
+                params["monitors"] = [int(mon.index)]
+        ceiling = int(cfg.desktop.recording_max_minutes) * 60
+        if duration_s is not None and duration_s > ceiling:
+            return [_text(f"⛔ duration_s is at most {ceiling} here "
+                          f"(`recording_max_minutes = {cfg.desktop.recording_max_minutes}`).")]
+        rate = recordinglib.default_fps(cfg, duration_s) if fps is None else int(fps)
+        params.update(
+            fps=rate,
+            max_seconds=int(duration_s or ceiling),
+            duration=duration_s is not None,
+            include_pointer=(cfg.desktop.include_pointer if include_pointer is None
+                             else bool(include_pointer)),
+            **room.params(),
+        )
+        try:
+            started = capture_provider.record_start(params)
+        except (DesktopError, monitorslib.MonitorError) as exc:
+            if isinstance(exc, DesktopError) and exc.code is ErrorCode.RECORDING_ACTIVE:
+                return _recording_refusal(
+                    ErrorCode.RECORDING_ACTIVE, str(exc),
+                    "Stop it with screen_record(action='stop'), or wait for it to end.")
+            return _recording_error(exc, "The recording could not start")
+        rid = str(started.get("id") or "")
+        directory = Path(str(started.get("dir") or ""))
+        gate.audit("screen_record_start", id=rid, duration_s=duration_s,
+                   fps=rate, monitors=len(started.get("tracks") or []),
+                   region=bool(region) or None, wait=wait or None,
+                   max_mb=cfg.desktop.recording_max_mb, swept=swept or None)
+        what = (f"for {duration_s} s" if duration_s is not None else
+                f"until you stop it (at most {ceiling // 60} min)")
+        rate_text = "every frame the compositor paints" if rate == 0 else f"about {rate} fps"
+        if not wait:
+            return [_text(
+                f"⏺ Recording `{rid}` {what}, {rate_text}. Act now; it stops by itself"
+                + ("" if duration_s is not None else " at the ceiling or with "
+                   "`screen_record(action='stop')`")
+                + ". Then `screen_record(action='status')` shows when and where the "
+                "screen changed.\n"
+                f"  files: {directory}")]
+
+        deadline = time.monotonic() + int(duration_s) + recordinglib.WAIT_GRACE_SECONDS
+        summary: dict[str, Any] | None = None
+        while time.monotonic() < deadline:
+            summary = _helper_recording()
+            if summary is None or summary.get("id") != rid or summary.get("state") == "finished":
+                break
+            time.sleep(0.25)
+        found = _summary_on_disk(rid)
+        if found is not None:
+            summary = found[0]
+        if not summary or summary.get("state") not in ("finished", "interrupted"):
+            return [_text(f"⏺ `{rid}` has not ended yet; ask with "
+                          "`screen_record(action='status')`.")]
+        _audit_recording_end(summary)
+        text = _recording_text(summary, directory, with_timeline=True)
+        notes, blocks = _key_frame_blocks(rid, directory)
+        if notes:
+            text += ("\n\n**Key frames** (they show the past: no shot id, do not click "
+                     "from them; take a fresh screen_capture to act):\n- "
+                     + "\n- ".join(notes))
+        if notes and not _inline_images():
+            text += ("\nImage blocks are OFF (`inline_images`); only the text above is "
+                     "returned.")
+        return [_text(text), *blocks]
 
     # ------------------------------------------------ ekrandan metin (OCR)
     # Adim 8.6. Erisilebilirlik agaci olmayan pencerelerde (oyun, bazi

@@ -162,6 +162,12 @@ BOUNDS: dict[str, tuple[int, int | None, bool, str]] = {
     "desktop.screen_buffer_seconds": (5, 300, True, "s"),
     "desktop.screen_buffer_fps": (1, 30, False, "fps"),
     "desktop.screen_buffer_max_mb": (16, 2048, False, "MB"),
+    "desktop.recording_max_minutes": (1, 30, False, "min"),
+    "desktop.recording_max_mb": (64, 16384, False, "MB"),
+    "desktop.recording_total_max_mb": (256, 1048576, False, "MB"),
+    "desktop.recording_min_free_mb": (128, 1048576, False, "MB"),
+    "desktop.recording_fps": (0, 60, False, "fps"),
+    "desktop.recording_long_fps": (1, 60, False, "fps"),
 }
 
 # Units of int settings without a checked range, for the number input.

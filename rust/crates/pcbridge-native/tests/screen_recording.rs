@@ -481,6 +481,10 @@ fn the_duration_ends_it_by_itself_even_on_a_still_screen() {
     assert!(took >= Duration::from_millis(950), "{took:?}");
     assert!(took < Duration::from_millis(1800), "{took:?}");
     assert_finished(&recorder, &bus, &source, "DURATION");
+    // Its length stays what it was once it is over.
+    let ended = recorder.status().expect("status").ended_ns.expect("ended");
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(recorder.status().expect("status").ended_ns, Some(ended));
 }
 
 #[test]
@@ -763,7 +767,10 @@ fn a_clip_freezes_the_last_seconds_of_the_history() {
     // A clip that does not fit leaves nothing behind.
     let mut tight = limits(10);
     tight.room_bytes = 10;
-    assert!(clip_to_files(&state, &status, &frames, 10, tight, now).is_err());
+    assert!(matches!(
+        clip_to_files(&state, &status, &frames, 10, tight, now),
+        Err(RecordingStartError::Limit(_))
+    ));
     assert_eq!(
         fs::read_dir(state.join("recordings"))
             .expect("root")

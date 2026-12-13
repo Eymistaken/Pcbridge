@@ -211,7 +211,7 @@ class ToolsPane(Pane):
         self.quiet = False
 
     def _show_labels(self) -> None:
-        """`All 40 | Offered 24 | Hidden 16`; without the counts at 80 columns."""
+        """`All 41 | Offered 24 | Hidden 17`; without the counts at 80 columns."""
         offered = sum(1 for t in self.catalog if t.active)
         counts = not self.has_class("narrow")
         self.query_one("#tools-show", Segmented).set_options(

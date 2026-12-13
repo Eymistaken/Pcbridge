@@ -260,7 +260,7 @@ fn a_recording_starts_writes_returns_a_frame_and_stops() {
     assert_eq!(frame["result"]["number"], 3, "{frame}");
     assert!(!png.is_empty());
     let (gone, _) = native.call("capture.record_frame", json!({"id": id, "number": 99}));
-    assert_eq!(code(&gone), "FRAME_GONE");
+    assert_eq!(code(&gone), "RECORDING_NOT_FOUND");
     let (stopped, _) = native.request("capture.record_stop", json!({}));
     assert_eq!(stopped["result"]["stopped"], false);
 

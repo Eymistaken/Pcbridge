@@ -235,6 +235,7 @@ def _test_stdio() -> None:
             "keyboard", "mouse", "screen_capture", "screen_info",
             "system_capabilities", "ui_click", "ui_dump", "ui_set_text",
             "window_focus", "window_list", "find_text", "wait_for_text",
+            "screen_record",
         ):
             tool = next((t for t in tools if t["name"] == name), {})
             check(f"{name} sema uretmiyor (dinamik sonuc donebilsin)",
@@ -547,6 +548,7 @@ def _main() -> int:
         "computer_task",
         "find_text",
         "wait_for_text",
+        "screen_record",
     ):
         check(f"arac mevcut: {expected}", expected in names, str(sorted(names)))
 

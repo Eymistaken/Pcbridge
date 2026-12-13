@@ -178,6 +178,21 @@ class DesktopSpec:
     # Byte ceiling of the history. Ordinary work for 60 s takes about 40 MB;
     # only full-screen video reaches 256 MB, and then the history is shorter.
     screen_buffer_max_mb: int = 256
+    # Recordings (`screen_record`, stage V2), written by the native helper to
+    # `state_dir/recordings/` and swept with the shots (`shot_keep_hours`).
+    # The longest one, in minutes; `duration_s` is capped by it.
+    recording_max_minutes: int = 30
+    # The most one recording may take on disk.
+    recording_max_mb: int = 2048
+    # The most all recordings together may take; a start is refused there.
+    recording_total_max_mb: int = 10240
+    # The disk keeps at least this much free; a start is refused below it.
+    recording_min_free_mb: int = 2048
+    # The rate of a recording of at most 2 minutes when the agent gives none:
+    # 0 = every frame the compositor paints.
+    recording_fps: int = 0
+    # The rate of a longer one, and of one that runs until stopped.
+    recording_long_fps: int = 30
     # `find_text` / `wait_for_text` (Adim 8.6) icin tesseract dilleri, `+` ile.
     # Her dilin verisi ayri paket: `tesseract-ocr-tur`, `tesseract-ocr-eng`.
     ocr_languages: str = "eng"
@@ -1069,6 +1084,12 @@ def _load_config(explicit: str | None = None, *, check_state: bool = True) -> Co
         screen_buffer_seconds=int(desktop_raw.get("screen_buffer_seconds", 60)),
         screen_buffer_fps=int(desktop_raw.get("screen_buffer_fps", 15)),
         screen_buffer_max_mb=int(desktop_raw.get("screen_buffer_max_mb", 256)),
+        recording_max_minutes=int(desktop_raw.get("recording_max_minutes", 30)),
+        recording_max_mb=int(desktop_raw.get("recording_max_mb", 2048)),
+        recording_total_max_mb=int(desktop_raw.get("recording_total_max_mb", 10240)),
+        recording_min_free_mb=int(desktop_raw.get("recording_min_free_mb", 2048)),
+        recording_fps=int(desktop_raw.get("recording_fps", 0)),
+        recording_long_fps=int(desktop_raw.get("recording_long_fps", 30)),
         # Bu uc satir E bolumunde ATLANMISTI: alanlar DesktopSpec'te vardi ve
         # config.example.toml'da belgeliydi ama buradan okunmuyordu, yani
         # config.toml'a yazilan deger hicbir sey yapmiyordu. F0 sirasinda
@@ -1113,6 +1134,21 @@ def _load_config(explicit: str | None = None, *, check_state: bool = True) -> Co
             f"[desktop] ({path}): `screen_buffer_max_mb` ({desktop.screen_buffer_max_mb}) "
             "must be between 16 and 2048."
         )
+    # Recordings: 30 minutes is the maintainer's ceiling (2026-12-12), and the
+    # helper refuses more than 60 fps.
+    for key, low, high in (
+        ("recording_max_minutes", 1, 30),
+        ("recording_max_mb", 64, 16384),
+        ("recording_total_max_mb", 256, 1048576),
+        ("recording_min_free_mb", 128, 1048576),
+        ("recording_fps", 0, 60),
+        ("recording_long_fps", 1, 60),
+    ):
+        value = getattr(desktop, key)
+        if not low <= value <= high:
+            raise SystemExit(
+                f"[desktop] ({path}): `{key}` ({value}) must be between {low} and {high}."
+            )
     if desktop.unlock_default_minutes > desktop.unlock_max_minutes:
         raise SystemExit(
             f"[desktop] ({path}): `unlock_default_minutes` "

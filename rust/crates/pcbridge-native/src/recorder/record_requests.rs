@@ -170,7 +170,9 @@ pub fn record_status_json(status: Option<&RecordingStatus>) -> Value {
             "state": state,
             "end": status.end.as_ref().map(end_json),
             "started_wall_ms": status.started.wall_ms,
-            "elapsed_ms": (monotonic_ns() - status.started.monotonic_ns) / 1_000_000,
+            "elapsed_ms": (status.ended_ns.unwrap_or_else(monotonic_ns)
+                - status.started.monotonic_ns)
+                / 1_000_000,
             "frames": status.frames,
             "bytes": status.bytes,
             "delivered": status.counts.delivered,
@@ -235,7 +237,7 @@ pub fn record_frame_reply(
 #[must_use]
 pub fn record_gone(message: String) -> ErrorBody {
     ErrorBody {
-        code: "FRAME_GONE".to_owned(),
+        code: "RECORDING_NOT_FOUND".to_owned(),
         message,
         retryable: false,
         category: "capture".to_owned(),
@@ -253,7 +255,18 @@ pub fn recording_running(id: &str) -> ErrorBody {
     }
 }
 
-/// The files could not be written, or a clip does not fit.
+/// A clip larger than the room left for recordings.
+#[must_use]
+pub fn recording_limit(message: String) -> ErrorBody {
+    ErrorBody {
+        code: "RECORDING_LIMIT".to_owned(),
+        message,
+        retryable: false,
+        category: "capture".to_owned(),
+    }
+}
+
+/// The files could not be written.
 #[must_use]
 pub fn recording_files(message: String) -> ErrorBody {
     ErrorBody {
