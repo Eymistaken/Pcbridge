@@ -89,6 +89,9 @@ out = args[-1]
 with open(os.path.join(os.path.dirname(out), "ffmpeg-argv.json"), "w") as log:
     json.dump(args, log)
 data = sys.stdin.buffer.read()
+if os.environ.get("FAKE_FFMPEG_SLEEP"):
+    import time
+    time.sleep(float(os.environ["FAKE_FFMPEG_SLEEP"]))
 if os.environ.get("FAKE_FFMPEG_FAIL"):
     sys.stderr.write("[libx264 @ 0x1] something broke\\n")
     sys.exit(1)
@@ -345,6 +348,24 @@ class ExportToolTests(unittest.TestCase):
         self.assertEqual(len(self.run.jobs.list_jobs()), 1)
         self.assertIn(str(first[0]), text(again))
         self.assertEqual(self.argv("helper-argv.json")[2:], ["10", "400.000", "2400.000"])
+
+    def test_a_long_export_answers_with_its_job_and_a_later_call_gets_the_file(self) -> None:
+        with mock.patch.object(exportlib, "WAIT_SECONDS", 0.3), \
+                mock.patch.dict(os.environ, {"FAKE_FFMPEG_SLEEP": "1.5"}):
+            first = self.run(source="rec-1-0001", mode="export")
+            self.assertIn("still being encoded as job", text(first))
+            self.assertIsNone(error_code(first))
+            self.assertEqual(list(self.directory.glob("export-*.mp4")), [])
+            # Asked again while it runs: the same job, not a second one.
+            again = self.run(source="rec-1-0001", mode="export")
+            self.assertIn("still being encoded", text(again))
+            self.assertEqual(len(self.run.jobs.list_jobs()), 1)
+        deadline = time.monotonic() + 20
+        while not list(self.directory.glob("export-*.mp4")) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        done = self.run(source="rec-1-0001", mode="export")
+        self.assertIn("🎞 MP4", text(done))
+        self.assertEqual(len(self.run.jobs.list_jobs()), 1)
 
     def test_a_region_crops_on_its_monitor_and_last_s_counts_back(self) -> None:
         self.run(source="rec-1-0001", mode="export", region=[2000, 100, 320, 240],

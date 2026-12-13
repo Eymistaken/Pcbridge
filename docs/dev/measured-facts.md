@@ -1235,6 +1235,14 @@ helper's decoding and ffmpeg's conversion included.
   embedded: 10.2 s, 8.3 MB, an embedded `video/mp4` resource of 8716623
   bytes. The history's last 10 s: 1.6 s, as `clip-...`. Every file of an
   export is mode 600 in the recording's directory.
+- **Again on the committed code** (d8aa4f8, `auto` now NVENC, a second
+  30 s recording of the same windows: 3227 frames, 394 MB, grant open
+  about 70 s): the whole recording answered in 7.0 s, encoded in 6.1 s by
+  h264_nvenc to 6.0 MB, the link's 6271671 bytes matched the file's
+  SHA-256; the same call again 0.07 s; a 1482x914 crop at 60 fps,
+  embedded, 9.4 s and 12.5 MB; the history's last 10 s 1.8 s and 2.0 MB.
+  The audit lines held the id, the length, the rate, the encoder, the size
+  and the link's id, nothing of the picture.
 - **Clients**: Gemini CLI 0.43.0 turns an embedded resource with a blob
   into `inlineData` with its MIME type (`transformResourceBlock` in its
   bundle), so a Gemini model receives the MP4. Claude's models take no
