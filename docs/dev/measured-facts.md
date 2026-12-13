@@ -1353,9 +1353,26 @@ of the real screen was made: the maintainer's session was active.
 
 Not measured: physical KDE, Hyprland or X11 machines (GPU compositing
 makes the copies far cheaper), monitors larger than 1280x800, a 4K X11
-root, Wayland fractional scaling with recording, and the layout poll's
-own cost on KDE (a `kscreen-doctor -j` process a second while a history
-or recording runs).
+root, and Wayland fractional scaling with recording.
+
+**The KDE layout poll's own cost** (measured afterwards, 2026-12-13, the
+same Arch VM with Plasma 6 and two 1280x800 outputs, the 1bcf1ac helper).
+While a history or a recording runs, the helper reads the layout once a
+second by running `kscreen-doctor -j`. A logging wrapper put first in the
+throwaway daemon's `PATH` timed every call; the grant opened the history
+on a still screen and stayed open 30 s; no input was sent.
+
+- **Rate**: 29 calls in 30 s (0.97 a second). The 2 s KScreen table cache
+  does not apply to the poll. No call came in the 5 s after
+  `desktop_lock`.
+- **One call**: 20.5 ms of wall time and 17.0 ms of CPU (median, max 45.6
+  ms). Run alone 30 times it took 18.9 ms and 16.4 ms (17.2-43.8 ms).
+- **What it costs**: 1.9 % of one core in the `kscreen-doctor` processes,
+  and 0.17 % in KWin, which answers them (KWin was at 0.0 % idle; one call
+  a second without pcbridge). The history itself cost KWin 46 % and the
+  helper 9 % in the same window. The poll is about 4 % of what the history
+  costs. A KScreen D-Bus signal could replace it; at this cost the poll
+  stays as it is.
 
 ## Accessibility (AT-SPI)
 
