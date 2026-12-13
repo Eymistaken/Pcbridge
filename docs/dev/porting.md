@@ -40,6 +40,7 @@ Read [CLAUDE.md](../../CLAUDE.md) first, then the parts of
 | The service units | `systemd/`, looked up by `pcbridge/relay.py` |
 | Install and upgrade | `install.sh`, `pcbridge/upgrade.py` |
 | Finding or fetching the native helper | `pcbridge/native/discovery.py`, `pcbridge/native/fetch.py` |
+| The screen history and recordings | a stream as GNOME has (`continuous.rs`), or a grabber in `rust/crates/pcbridge-native/src/platform/linux/polled.rs` that takes one frame with the desktop's screenshot call; the layout watch in `recorder/layout.rs`; the desktop's name in `RECORDING_DESKTOPS` (`pcbridge/desktop/recording.py`) |
 
 Code for one system stays apart from the shared code. When a shared module
 grows its first system-specific branch, move the system part out in a

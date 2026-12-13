@@ -381,8 +381,9 @@ include_pointer = true
 # last seconds of every monitor in memory, with an index of what changed in
 # each frame. pcbridge never writes it to disk (a crash dump of the helper
 # can hold it, where the system keeps crash dumps), and a revoke, an expiry
-# or a screen lock drops it at once. 0 seconds = off (5-300). GNOME only so
-# far; on other desktops it stays off.
+# or a screen lock drops it at once. 0 seconds = off (5-300). GNOME streams
+# the frames; KDE Plasma, Hyprland and X11 poll them with their screenshot
+# call (at most 30 a second, the setting below applies).
 screen_buffer_seconds = 60
 # Frames a second it keeps (1-30).
 screen_buffer_fps = 15
@@ -398,7 +399,8 @@ screen_buffer_max_mb = 256
 # Recordings (`screen_record`): the agent records the screen for a while, or
 # freezes the last seconds of the screen history. The native helper writes
 # them lossless to `state_dir/recordings/` (mode 700); they are deleted with
-# the screenshots, `shot_keep_hours` after they started. GNOME only so far.
+# the screenshots, `shot_keep_hours` after they started. GNOME, and polled on
+# KDE Plasma, Hyprland and X11.
 # A recording stops by itself at the first of these limits and says which.
 #
 # The longest a recording may run, in minutes (1-30): `duration_s` is capped
@@ -418,7 +420,8 @@ recording_min_free_mb = 2048
 # Frames a second of a recording of at most 2 minutes when the agent gives no
 # `fps`: 0 = every frame the compositor paints (0-60). These are the ones for
 # frame-by-frame animation work, and a fixed rate beats against an animation
-# and hides its changes.
+# and hides its changes. Where frames are polled (KDE Plasma, Hyprland, X11),
+# 0 means 30 a second, and no rate goes above 30.
 recording_fps = 0
 # Frames a second of a longer recording, and of one that runs until stopped,
 # when the agent gives no `fps` (1-60). Mutter delivers less than it is

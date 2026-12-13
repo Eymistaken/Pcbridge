@@ -136,8 +136,8 @@ download links but never upload links. Security details:
 | `window_list` | ro | yes | Open windows and which one has focus |
 | `window_focus` | destructive | yes | Bring an app to the front, launching it if needed |
 | `screen_capture` | ro | yes | A screenshot per monitor, a region, or the focused window |
-| `screen_record` | write | yes (start, clip) | Record the screen for a while, or keep the last seconds of the screen history; the motion timeline and key frames; stop, status and list need no grant (GNOME) |
-| `screen_frames` | write | yes | Frames of a recording or of the screen history, each with its time in ms: the motion timeline, the frames that changed, frames at chosen times, a contact sheet, crops to a region, a wait until a region starts or stops changing, and an MP4 export with a download link (writes the file; GNOME) |
+| `screen_record` | write | yes (start, clip) | Record the screen for a while, or keep the last seconds of the screen history; the motion timeline and key frames; stop, status and list need no grant (GNOME, KDE Plasma, Hyprland, X11) |
+| `screen_frames` | write | yes | Frames of a recording or of the screen history, each with its time in ms: the motion timeline, the frames that changed, frames at chosen times, a contact sheet, crops to a region, a wait until a region starts or stops changing, and an MP4 export with a download link (writes the file; GNOME, KDE Plasma, Hyprland, X11) |
 | `find_text`, `wait_for_text` | ro | yes | OCR as plain text: where a word is, or wait for it (needs `tesseract-ocr`) |
 | `mouse` | destructive | yes | Move, click, drag, scroll, relative motion (`move_by`) |
 | `keyboard` | destructive | yes | Type text (through the clipboard) or press keys |
@@ -179,6 +179,15 @@ the call itself returns the timeline and a few key frames, for things that
 happen by themselves. `action="clip"` keeps the last seconds the server
 already held, for something just missed. Frames from a recording show the
 past: take a fresh `screen_capture` before clicking.
+
+On GNOME a recording keeps every frame Mutter paints, timed by Mutter's own
+presentation time. On KDE Plasma, Hyprland and X11 the frames are polled
+with the screenshot call those desktops have (KWin's ScreenShot2, image
+copy, GetImage), at most 30 a second and timed by when each arrived, so a
+change shorter than the interval can fall between two frames. A slow call
+lowers the rate: in the Hyprland VM, about 15 frames a second on the busy
+monitor of two. `system_capabilities` says which applies
+(`capture.history`, `capture.record`).
 
 To look closer, `screen_frames` reads a recording (`source="rec-..."`) or
 the screen history (`source="history"`, the default):

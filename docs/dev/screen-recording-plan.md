@@ -68,8 +68,8 @@ maintainer changes one, update it here.
   request is set to whatever delivers 30. The shorter ones keep every
   frame, because they are the ones meant for frame-by-frame animation work.
   An explicit `fps` from the agent wins in both cases.
-- **GNOME first.** KDE, Hyprland and X11 report "not supported yet" until
-  V5.
+- **GNOME first.** KDE, Hyprland and X11 reported "not supported yet"
+  until V5, which made them work by polling (below).
 - **No audio in the first version, and never the microphone.** System
   audio is a later, separate decision; MCP does have an audio content type.
 
@@ -297,9 +297,24 @@ Then the implementing session reports and waits (see the rules below).
   the export inside it every `screen_frames` call may now ask there. The
   alternative is a tool of its own (`screen_export`, 43 tools), which keeps
   `screen_frames` read-only.
-- **V5. KDE, Hyprland and X11.** Test each in its VM as before
+- ~~**V5. KDE, Hyprland and X11.** Test each in its VM as before
   (`scripts/dev/arch-vm.sh`, `scripts/dev/hyprland-vm.sh`), or give it a
-  documented "not supported" in `system_capabilities`.
+  documented "not supported" in `system_capabilities`.~~ Done: all four
+  features work on KDE Plasma, Hyprland and X11 (Cinnamon, Xfce). None of
+  them has a stream pcbridge can open without a dialog, so the helper
+  polls each monitor with the call `screen_capture` makes there (KWin
+  ScreenShot2, image copy, GetImage) at the rate asked for, at most 30 a
+  second (`platform/linux/polled.rs`), and the recorder, files and tools
+  are GNOME's. The layout is read every second while one runs. The design
+  is in [capture.md](../native/capture.md#kde-plasma-hyprland-and-x11-polled-frames),
+  the VM numbers in
+  [measured facts](measured-facts.md#kde-plasma-hyprland-and-x11-v5).
+  Measured against the plan: the plan's "every frame the compositor
+  paints" holds only on GNOME. Polled, "every frame" is 30 a second, a
+  frame's time is its arrival, and a slow screenshot call lowers the rate:
+  Hyprland's per-frame image-copy session gave about 15 on the busy
+  monitor of two in the VM. `system_capabilities` states this under
+  `capture.history` and `capture.record`.
 
 At each stage that changes them, update `docs/usage.md` (the tool catalog),
 `docs/configuration.md`, `docs/security.md` (what a recording holds, where,

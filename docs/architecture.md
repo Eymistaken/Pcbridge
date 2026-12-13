@@ -167,7 +167,11 @@ in memory with an index of what changed. The daemon asks for it at
 `desktop_unlock` and on admitted desktop calls, on a thread of its own so
 that no tool waits for it; the helper drops it at once on a revoke, an
 expiry, a screen lock or a layout change
-([native/capture.md](native/capture.md#the-screen-history)).
+([native/capture.md](native/capture.md#the-screen-history)). On KDE
+Plasma, Hyprland and X11 (V5) a polling thread takes the frames instead of
+the PipeWire streams, one screenshot call per monitor and frame, and a
+`LocalBus` stands in for Mutter's session, so everything after the frame
+is the same ([native/capture.md](native/capture.md#kde-plasma-hyprland-and-x11-polled-frames)).
 
 Recordings (`screen_record`, stage V2) take the same path into a file: a
 third Mutter session, the same comparison and format, written by the

@@ -1020,7 +1020,8 @@ its slowest frame (a whole new picture) took 24 ms.
   full rate one scrolling monitor needs most of a core.
 
 Not measured: GNOME with the real grant glow at 165 Hz, a fractional scale,
-a 60 Hz monitor, DMA-BUF buffers, and any other desktop (V5).
+a 60 Hz monitor, DMA-BUF buffers, and any other desktop (V5 measured those in its VMs,
+below).
 
 ### The screen history against the real desktop (V1)
 
@@ -1254,6 +1255,100 @@ helper's decoding and ffmpeg's conversion included.
 Not measured: a machine without NVIDIA (x264 would be chosen), a 4K monitor
 (scaled to 1920), GPU load during NVENC, and exports longer than 30 s of
 recording (only estimated above).
+
+### KDE Plasma, Hyprland and X11 (V5)
+
+Stage V5, run on 2026-12-13 under the maintainer's no-ask rule for that
+night, in the test VMs only; the reference desktop got no input and no
+capture. Each run was `tests/live/check_recording.py` through a throwaway
+daemon inside the VM (its own config, state, socket and port; the VM's
+installed pcbridge stopped for the run), the checkout's release helper
+(1bcf1ac's code), and `motion_window.py` changing a 320x240 box's color 60
+times a second (10 in the first runs). No input was sent. The VMs render in
+software (virtio-gpu without GL), so the compositors' CPU is far above what
+a GPU would cost; the numbers compare the desktops with themselves, before
+and during capture. CPU is in percent of one core, over 5 s.
+
+- **The VMs**: Arch with Plasma 6 (KWin, two 1280x800 outputs), Arch with
+  Hyprland 0.56.2 (two 1280x800 outputs on two virtio GPUs), and Debian 13
+  with Cinnamon 6.4.10 and Xfce 4.20.1 on X11 (one 1280x800 output), the
+  latter on a `fresh` overlay with the checkout's wheel installed by
+  `install.sh --wheel` (42 tools). The motion window needed `python-cairo`
+  (Arch) and `gir1.2-gtk-4.0` with `python3-gi-cairo` (Debian), installed in
+  the VMs; Debian also got ffmpeg. The Hyprland VM has no ffmpeg, so its
+  export was refused with the install line, as designed.
+- **Everything works on all four**: `system_capabilities` names
+  `capture.history` and `capture.record` as supported with the desktop's
+  backend; the history opens with `desktop_unlock`; recordings at "every
+  frame" and at 15 fps, `screen_frames` (changes, contact sheet), a clip of
+  the history, an MP4 export (KDE and X11: libx264, 0.33-0.41 s for 3 s),
+  and a recording that runs until stopped ends with the grant (its files
+  complete, `HELPER_STOPPED` or `REVOKED`). Afterwards `screen_frames` on
+  the history is refused. 0 failures in the last run on each desktop.
+- **Rates delivered** (the busy monitor, 5 s recordings; "every frame" is
+  the poll ceiling, 30):
+
+  | | every frame | asked for 15 | one grab |
+  |---|---|---|---|
+  | KDE Plasma (two monitors) | 150 frames, 30/s | 75, 15/s | under 16 ms (both monitors in one 33 ms tick) |
+  | Hyprland (two monitors) | 72 frames, 14.7/s (median gap 68 ms) | 68 | about 35 ms |
+  | Cinnamon (one monitor) | 150, 30.0/s (33.3 ms) | 75 (66.8 ms) | well under 33 ms |
+  | Xfce (one monitor) | 150, 30.0/s (33.2 ms) | 75 (66.9 ms) | well under 33 ms |
+
+  Hyprland is held back by its grab: a fresh Wayland connection, an
+  image-copy session and a shm buffer per frame, two monitors per tick.
+  With the box changing 10 times a second, 49 of its 55 changes were in
+  the recording. On KDE, when the motion window could not draw (no
+  `python-cairo` yet), a 5 s recording kept 2 frames: identical frames are
+  dropped, so a still screen stores nothing.
+- **What capture costs** (no grant / the history at 15 fps / the history
+  and a recording at every frame):
+
+  | | compositor | helper | X server |
+  |---|---|---|---|
+  | KDE Plasma | KWin 60 / 84 / 116 % | 0 / 11 / 28 % | - |
+  | Hyprland | 108-142 / 200 / 215 % | 0 / 21 / 37-39 % | - |
+  | Cinnamon | 180 / 154 / 145 % (not measurable against the motion window's load) | 0 / 10 / 21 % | 13 / 13 / 16 % |
+  | Xfce | xfwm4 2.4 / 2.4 / 1.9 % | 0 / 35 / 54 % | 7 / 13 / 17 % |
+
+  On X11 the helper also draws the grant's frame windows, which the
+  history's share cannot be told apart from; Xfce's 35 % include it. The
+  history and a recording poll separately, each a grab per monitor and
+  frame, as GNOME's have a share each.
+- **A layout change ends a recording, and the history.** A recording
+  running until stopped, then the layout changed from the VM:
+  - KDE, `kscreen-doctor` moved one output by 100 px (the frame size
+    stays): `DISPLAY_CHANGED`, the last frame 1.91 s after the start, the
+    move at about 1.5 s; the history reopened on the next calls.
+  - Hyprland, `hyprctl eval 'hl.monitor(...)'` moved Virtual-2 by 100 px:
+    `DISPLAY_CHANGED` 0.42 s after the command. In an earlier run the
+    grant's frame proof failed first and the lifecycle ended it
+    (`BACKEND_UNAVAILABLE`); both are fail-closed. Restoring Virtual-2
+    alone made Hyprland push Virtual-1 to x=2560 to avoid an overlap, so
+    the check restores both.
+  - X11, `xrandr --mode 1680x1050` and back: `HELPER_STOPPED` after 0.21,
+    0.42 and 0.63 s, because the resource guard closes the helper when the
+    grant's frame no longer covers the monitor. The history then stays
+    closed until a tool starts a new helper for the grant (after a
+    `screen_capture` it was back, and the clip and export passed). That is
+    the V1 design (the history is asked for only through the grant's live
+    helper), not new in V5.
+- **A screen lock ends a recording**: Xfce's own locker locked the VM
+  during one run, and the recording that was running ended as
+  `SCREEN_LOCKED` after 0.9 s, its 25 frames kept.
+- **What this decides**: the poll ceiling stays at **30 frames a second**:
+  KWin and X11 deliver it in the VM with room to spare, and a higher one
+  would only multiply the compositor's copying. Hyprland is documented as
+  slower (about 15 on the busy one of two monitors here) rather than
+  rebuilt; a persistent image-copy session that waits for damage is the
+  way to every painted frame there, and is not done
+  ([capture.md](../native/capture.md#deliberately-not-done)).
+
+Not measured: physical KDE, Hyprland or X11 machines (GPU compositing
+makes the copies far cheaper), monitors larger than 1280x800, a 4K X11
+root, Wayland fractional scaling with recording, and GNOME on the same
+code (the GNOME path is unchanged; its suites and live checks ran on the
+reference desktop, see the stage's report).
 
 ## Accessibility (AT-SPI)
 

@@ -207,6 +207,50 @@ async def main() -> int:
                                        max_frames=12)
                     check("contact sheet", images_of(sheet) == 1, text_of(sheet)[:200])
 
+            # A monitor that only moves keeps every frame's size: only the
+            # layout watch can end a recording for it. The VM runner passes
+            # the commands (PCBRIDGE_TEST_LAYOUT_CHANGE / _RESTORE).
+            change = os.environ.get("PCBRIDGE_TEST_LAYOUT_CHANGE")
+            if change:
+                begun = text_of(await call("screen_record", action="start"))
+                check("start before a layout change", "⛔" not in begun, begun[:200])
+                time.sleep(1.5)
+                subprocess.run(change, shell=True, check=False, timeout=10)
+                moved, ended_after, code = time.monotonic(), None, None
+                status = ""
+                while time.monotonic() - moved < 6:
+                    status = text_of(await call("screen_record", action="status"))
+                    if "finished" in status.splitlines()[0]:
+                        ended_after = round(time.monotonic() - moved, 2)
+                        found = re.search(r"\(`([A-Z_]+)`\)", status)
+                        code = found.group(1) if found else None
+                        break
+                    time.sleep(0.2)
+                numbers["layout_change"] = {"ended_after_s": ended_after, "code": code}
+                # The layout watch ends it with DISPLAY_CHANGED. Where the
+                # grant's frame must cover every monitor (Hyprland, X11), its
+                # proof may fail first: the lifecycle ends it
+                # (BACKEND_UNAVAILABLE), or the resource guard closes the
+                # helper (HELPER_STOPPED).
+                check("a layout change ends the recording",
+                      code in ("DISPLAY_CHANGED", "BACKEND_UNAVAILABLE", "HELPER_STOPPED"),
+                      status[:400])
+                subprocess.run(os.environ.get("PCBRIDGE_TEST_LAYOUT_RESTORE", "true"),
+                               shell=True, check=False, timeout=10)
+                time.sleep(2)
+                if ended_after is None:
+                    await call("screen_record", action="stop")
+                # The history ended too; an admitted call reopens it, asked
+                # at most every 5 s. A screenshot makes a new helper where
+                # the old one was closed.
+                shot = await call("screen_capture", monitor="1")
+                check("a screenshot after the layout change", images_of(shot) == 1,
+                      text_of(shot)[:200])
+                for _ in range(3):
+                    time.sleep(3)
+                    await call("screen_frames", source="history", mode="timeline", last_s=1)
+                time.sleep(3)
+
             clip = text_of(await call("screen_record", action="clip", seconds=3))
             check("clip of the history", "⛔" not in clip and recording_dir(clip) is not None,
                   clip[:300])
@@ -225,8 +269,9 @@ async def main() -> int:
             check("desktop_lock", "⛔" not in locked, locked[:200])
             time.sleep(1.0)
             status = text_of(await call("screen_record", action="status"))
-            check("the grant ended it", "REVOKED" in status or "grant" in status.lower(),
-                  status[:300])
+            # A screen lock that comes first (a VM's own locker) ends it too.
+            check("the grant ended it", any(code in status for code in (
+                "REVOKED", "HELPER_STOPPED", "SCREEN_LOCKED")), status[:300])
             after_lock = await call("screen_frames", source="history", mode="timeline",
                                     last_s=2)
             check("no history without the grant", "⛔" in text_of(after_lock),

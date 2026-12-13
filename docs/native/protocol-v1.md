@@ -483,9 +483,15 @@ helper keeps the last seconds of every monitor in memory: a Mutter session
 of its own (not the one of `capture.frame`, whose screenshots would time out
 on a node that already streams), one PipeWire stream per monitor with
 `SPA_META_Header` and 4 buffers, and the lossless changed-tile format with
-its change index ([capture.md](capture.md#the-screen-history)). GNOME only
-for now: only there does the handshake name `capture.buffer`, and on other
-desktops `capture.buffer_open` answers `UNSUPPORTED`.
+its change index ([capture.md](capture.md#the-screen-history)). On KDE
+Plasma, Hyprland and X11 (V5) the frames are polled with the call
+`capture.frame` makes there, at most 30 a second, and timed by their
+arrival ([capture.md](capture.md#kde-plasma-hyprland-and-x11-polled-frames));
+the methods, their answers and the files are the same, and `backend` names
+the call (`linux.kwin.screenshot2`, `linux.hyprland.image-copy`,
+`linux.x11.getimage`). The handshake names `capture.buffer` on those four;
+on an unknown desktop it does not, and `capture.buffer_open` answers
+`UNSUPPORTED`.
 
 Every method but `capture.buffer_close` takes `grant_id`, `revoke_epoch`
 and `topology_id`, the layout the caller converts coordinates with, and
@@ -569,8 +575,10 @@ helper records the screen into files: a Mutter session of its own (not the
 history's, which asks for 16 frames a second, nor `capture.frame`'s), one
 PipeWire stream per monitor, the same comparison and lossless format as the
 screen history, and a file instead of memory
-([capture.md](capture.md#recordings-on-disk)). GNOME only for now: only
-there does the handshake name `capture.record`. One recording at a time.
+([capture.md](capture.md#recordings-on-disk)). On KDE Plasma, Hyprland and
+X11 the frames are polled, as for the screen history; the handshake names
+`capture.record` wherever it names `capture.buffer`. One recording at a
+time.
 
 The files go into `<state_dir>/recordings/<id>/` (directories 700, files
 600), where `state_dir` is the one `initialize` named:
@@ -590,7 +598,8 @@ whole line.
   (the live layout, or `DISPLAY_CHANGED`), `include_pointer` (default
   `true`), `monitors` (the numbers `monitor=` uses; all when left out) or
   `region` (`[x, y, width, height]` on the global canvas, wholly inside one
-  monitor), `fps` (0 for every frame the compositor paints, or up to 60;
+  monitor), `fps` (0 for every frame the compositor paints, 30 a second
+  where frames are polled; or up to 60, never above 30 where polled;
   default 0), `max_seconds` (1-1800), `duration` (`max_seconds` is a
   duration the agent asked for, not the ceiling), `max_bytes` (1 MiB-64 GiB,
   this recording, the index included), `room_bytes` (what is left under the

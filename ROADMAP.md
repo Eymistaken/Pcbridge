@@ -53,9 +53,9 @@ here, not by moving sections.
    *Decided against*.
 9. **Screen recording.** So that an agent can see motion and not only
    still screenshots. ~~R: remove Windows~~ (done 2026-12-12), ~~V0:
-   measure~~ (done 2026-12-12). V1, continuous capture and the buffer, is
-   written, tested against fakes and measured live; it waits for the
-   managing session's review. The goal, the state, what was learned and the open
+   measure~~ (done 2026-12-12), V1-V4 (GNOME) reviewed and pushed; V5
+   (KDE, Hyprland and X11, polled) is committed and waits for the managing
+   session's review. The goal, the state, what was learned and the open
    decisions are in
    *Optional: screen recording*; the stages and their rules are in
    [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md).
@@ -384,9 +384,20 @@ at the machine* checks, batched for a session at the machine.
     `export-frames` piped into ffmpeg as a job, the encoder detected on the
     machine, the download link and the embedded `video/mp4` behind
     `embed`): committed with every suite green and its live runs done
-    (measured facts, *MP4 exports (V4)*); waiting for the managing
-    session's review.
-  - Open after that: V5, KDE, Hyprland and X11.
+    (measured facts, *MP4 exports (V4)*); reviewed and pushed.
+  - V5, KDE Plasma, Hyprland and X11: the history, `screen_record`,
+    `screen_frames` and the export work on all of them, with the frames
+    polled through each desktop's screenshot call (KWin ScreenShot2, image
+    copy, GetImage) at most 30 a second, and `system_capabilities` says so
+    (`capture.history`, `capture.record`). Committed with every suite green
+    and checked in the VMs (measured facts, *KDE Plasma, Hyprland and X11
+    (V5)*): 30 frames a second on KDE and X11, about 15 on Hyprland, whose
+    per-frame image-copy session is slow; a layout change and a lock end a
+    recording. Waiting for the managing session's review.
+  - Open: a persistent Hyprland image-copy session that waits for damage
+    (every painted frame there, as on GNOME); and, from V1, a history
+    whose helper was closed (X11's frame guard on a layout change) comes
+    back only when a tool starts a new helper for the grant.
   - ~~A layout that changes and changes back between two reads, and a
     monitor that only moves during a recording, went unnoticed~~: settled
     in V3. Every `MonitorsChanged` ends the history and a running

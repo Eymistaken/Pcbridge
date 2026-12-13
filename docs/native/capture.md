@@ -363,8 +363,9 @@ window is enough).
 Stage V1 of [the recording plan](../dev/screen-recording-plan.md): the last
 seconds of every monitor, kept in the helper's memory while the grant is
 open, with an index of what changed in each frame. The protocol is
-`capture.buffer_*` ([protocol](protocol-v1.md#the-screen-history-capturebuffer_));
-GNOME only until V5. Code: `pcbridge-core::recording` (the format, the
+`capture.buffer_*` ([protocol](protocol-v1.md#the-screen-history-capturebuffer_)).
+GNOME streams its frames; KDE Plasma, Hyprland and X11 poll them
+([below](#kde-plasma-hyprland-and-x11-polled-frames)). Code: `pcbridge-core::recording` (the format, the
 comparison, the history; no I/O, no threads), `pcbridge-native::recorder`
 (threads, the buffer and its requests) and
 `platform/linux/continuous.rs` (the PipeWire streams).
@@ -467,8 +468,8 @@ does not reopen by itself after a lock: the host asks again.
 Stage V2 of [the recording plan](../dev/screen-recording-plan.md):
 recordings the agent starts with `screen_record`, and clips of the screen
 history. The protocol is `capture.record_*` and `capture.buffer_clip`
-([protocol](protocol-v1.md#recordings-capturerecord_-capturebuffer_clip));
-GNOME only until V5. Code: `recorder/recording.rs` (the service, one
+([protocol](protocol-v1.md#recordings-capturerecord_-capturebuffer_clip)),
+on GNOME and, polled, on KDE Plasma, Hyprland and X11. Code: `recorder/recording.rs` (the service, one
 recording at a time), `recorder/store.rs` (the files) and
 `recorder/record_requests.rs`.
 
@@ -606,12 +607,88 @@ Cropping, scaling (to 1920 pixels at most, both sides even) and the
 conversion to 4:2:0 are ffmpeg's filters. Which encoder runs is decided in
 Python, by encoding a test picture with each candidate.
 
+## KDE Plasma, Hyprland and X11: polled frames
+
+Stage V5. GNOME hands the helper a PipeWire stream of what Mutter paints.
+The other desktops have none that pcbridge can use without a dialog: KWin's
+`zkde_screencast_unstable_v1` is not offered to an unauthorized client,
+X11 has no stream at all, and Hyprland's image-copy session is opened per
+frame by the code `screen_capture` uses. So there the history and the
+recordings **poll**: `platform/linux/polled.rs` runs a thread per start
+that takes one frame of every monitor with the call `screen_capture`
+already makes, then sleeps until the next one is due.
+
+| Desktop | One frame | Backend name |
+|---|---|---|
+| KDE Plasma | one `org.kde.KWin.ScreenShot2.CaptureScreen` call (the helper's `.desktop` file authorizes it, as for `screen_capture`) | `linux.kwin.screenshot2` |
+| Hyprland | one `ext_image_copy_capture_v1` session, frame and shm buffer, on a Wayland connection of its own | `linux.hyprland.image-copy` |
+| X11 (Cinnamon, Xfce) | one `GetImage` of the monitor's rectangle of the root window; the rectangles are read once per start | `linux.x11.getimage` |
+
+```text
+polling thread                     worker thread         (as on GNOME)
+grab monitor 1, 2, ...  ─job─►  encode, zstd 1  ─►  History / FileStore
+FrameSink::frame (compare,
+ copy the changed tiles), sleep
+```
+
+Everything after the grab is GNOME's path: `FrameSink::frame` compares
+the frame with the one before and drops it when nothing changed, the
+worker compresses, the history or the file keeps it with its time. Two
+pieces stand in for Mutter:
+
+- **`LocalBus`** implements `ScreenCastBus` without a compositor: its
+  "session" opens nothing and names a node per monitor at once. So
+  `ScreenBuffer`, `ScreenRecorder`, their fail-closed paths and the
+  protocol are the same on every desktop.
+- **`PolledSource`** implements `ContinuousSource`: it maps each node back
+  to its connector and pointer mode, and makes the grabber (the KWin bus
+  connection, the X11 connection) on the caller's thread, so a desktop that
+  refuses (KWin without the `.desktop` authorization) fails the start, not
+  the first frame. One polling thread at a time per source; a new start
+  stops the one before, and every stop names its start.
+
+What this gives, against a stream:
+
+- **A fixed rate.** The interval is the one Mutter would deliver for the
+  rate the host asks for (`ask_for` adds about 4 ms for Mutter's lag, and
+  the poller waits the same), so `screen_buffer_fps = 15` gives about 15
+  on every desktop. "Every frame" (`recording_fps = 0`) means
+  `POLL_CEILING_FPS`, 30. A frame that is late moves the next one: no
+  burst to catch up. A change shorter than the interval can fall between
+  two frames.
+- **The arrival time.** No presentation time exists, so a frame's time is
+  when its call returned (`frame_time` with no PTS).
+- **A still screen still costs a call a monitor per interval**, which the
+  compositor answers by copying the whole monitor. Nothing is stored for
+  it, but the compositor works. What that costs per desktop is in
+  [measured facts](../dev/measured-facts.md#kde-plasma-hyprland-and-x11-v5).
+- **Grabs are serial.** With two monitors a tick takes two calls; where one
+  call is slow (Hyprland in the VM: about 35 ms), the rate falls below the
+  one asked for, and the index shows the real times.
+- **A revoke** ends the recorder first (the frames are freed or the files
+  completed, as on GNOME), then raises the start's stop flag: the thread
+  stops at its next look (at most 20 ms while it sleeps; a Hyprland grab
+  also checks the flag at its checkpoints, a KWin or X11 call finishes
+  first, and its frame goes nowhere).
+
+**Layout changes** have no signal here that the helper listens to, so
+`LayoutWatch::polling` reads the layout id (the host's own: `kscreen-doctor`,
+`hyprctl monitors`, RANDR) **every second while a polling thread runs**,
+and nothing while none does. A change ends the history and a running
+recording exactly as `MonitorsChanged` does on GNOME; an unreadable layout
+counts as one. A layout that changes and changes back within the second is
+missed; a recording still ends on the new frame size such a change brings.
+
 ## Deliberately not done
 
 - A RemoteDesktop pointer grant: `cursor-mode` 0 (hidden) and 1 (embedded) are
   used; mode 2 (pointer as metadata) needs a door this helper does not open.
 - Portal persistence. Continuous capture exists only for the screen history
   and the recordings above; `capture.frame` still attaches for one frame.
+- A persistent Hyprland image-copy session. It could stay open between
+  frames and wait for damage, which would make Hyprland's recordings follow
+  what it paints, as GNOME's do; V5 polls with the per-frame session
+  instead, and measured what that costs.
 
 ## No rolling back
 

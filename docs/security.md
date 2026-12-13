@@ -156,7 +156,8 @@ commands does:
   (no flash, no sound), and for exactly that reason GNOME's sharing indicator
   stays on while the grant is open. The indicator disappears when the grant
   closes; sharing lives in a helper process, so it ends if pcbridge dies.
-- **On GNOME the grant keeps a screen history.** While the grant is open the
+- **The grant keeps a screen history** (GNOME below; the other desktops
+  after the recordings). While the grant is open the
   native helper keeps the last `screen_buffer_seconds` (60 s) of every
   monitor, everything a screenshot would show, in its own memory. pcbridge
   writes it to no file and no log. The compressed frames are capped at
@@ -180,7 +181,8 @@ commands does:
   open grant. Any change of the display layout ends it at once, also one
   that changes back (GNOME's "Keep changes?" revert), so a crop can never
   cut a frame by another layout's boxes.
-- **On GNOME an agent can record the screen to disk** (`screen_record`).
+- **An agent can record the screen to disk** (`screen_record`; GNOME here,
+  the other desktops below).
   A recording holds everything a screenshot would show, every frame the
   compositor paints (about 30 a second beyond 2 minutes), lossless, for as
   long as it runs: at most `recording_max_minutes` (30), `recording_max_mb`
@@ -199,6 +201,14 @@ commands does:
   ended, never the content. `recording_total_max_mb` caps all of them
   together and `recording_min_free_mb` keeps the disk from filling. A
   layout change ends a running recording (`DISPLAY_CHANGED`).
+- **On KDE Plasma, Hyprland and X11 the history and recordings are the
+  same, polled.** The helper takes their frames with the screenshot call
+  `screen_capture` uses there (KWin's ScreenShot2, image copy, GetImage),
+  at most 30 a second, under the same grant, limits, files, sweep and
+  audit. These desktops show no sharing indicator of their own: the
+  grant's frame and its notification are the signal that the screen is
+  being read, as for screenshots there. The layout is read every second
+  while one runs, and a change ends both.
 - **`screen_frames` reads frames back** from a recording or from the screen
   history, and needs the open grant for every mode, the text-only timeline
   included. Every mode but `export` writes nothing: the frames are rebuilt

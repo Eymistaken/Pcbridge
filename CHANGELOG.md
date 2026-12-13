@@ -20,7 +20,8 @@
   frame is not counted as a change. Settings: `[desktop]
   screen_buffer_seconds` (0 turns it off), `screen_buffer_fps` and
   `screen_buffer_max_mb`. `screen_record` can clip it (below);
-  `screen_frames` comes next. Other desktops keep it off for now.
+  `screen_frames` comes next. KDE Plasma, Hyprland and X11 have it too
+  (below).
 - **`screen_record`: recordings of the screen (GNOME).** An agent can now
   record the screen over time and see motion a single screenshot misses:
   an animation that stutters, a transition that flashes for a few frames, a
@@ -44,8 +45,8 @@
   what was recorded, for how long and how big, never what it shows. New
   `[desktop]` settings: `recording_max_minutes`, `recording_max_mb`,
   `recording_total_max_mb`, `recording_min_free_mb`, `recording_fps` and
-  `recording_long_fps`; `pcbridge doctor` checks the recordings' room. Other
-  desktops answer "not supported yet".
+  `recording_long_fps`; `pcbridge doctor` checks the recordings' room. KDE
+  Plasma, Hyprland and X11 record too (below).
 - **`screen_frames`: recorded frames for every model (GNOME).** An agent
   can now look at a recording, or at the screen history, frame by frame,
   each frame with its time to the millisecond. `timeline` is the cheapest
@@ -86,6 +87,21 @@
   counts towards `recording_total_max_mb`, stops at `export_max_mb`, and is
   deleted with the recording. `screen_frames` is no longer marked
   read-only, since this mode writes a file.
+- **The screen history, `screen_record` and `screen_frames` on KDE
+  Plasma, Hyprland and X11.** These desktops have no screen stream
+  pcbridge can open without a dialog, so the native helper polls their
+  frames with the call `screen_capture` already makes there (KWin's
+  ScreenShot2, Hyprland's image copy, X11's GetImage), at the rate asked
+  for and at most 30 frames a second, and keeps them exactly as on GNOME:
+  the same lossless format, change index, limits, files, sweep, audit,
+  clips and MP4 export. Two differences, which `system_capabilities` now
+  states under `capture.history` and `capture.record`: a change shorter
+  than the interval can fall between two frames, and a frame's time is
+  when it arrived. A slow screenshot call lowers the rate (about 15 frames
+  a second on the busy monitor of two in the Hyprland test VM). The
+  display layout is read every second while a history or recording runs,
+  and a change ends them, as on GNOME. An unknown desktop answers
+  `UNSUPPORTED`.
 
 ### Fixed
 
