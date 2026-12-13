@@ -371,8 +371,17 @@ at the machine* checks, batched for a session at the machine.
     desktop*): a stored frame equals an on-demand capture, a share stopped
     from outside ends the history in 4 ms, the glow is not a change, and
     two monitors under the grant cost 13 % of a core.
-  - Open after that: V2, `screen_record`; V3, `screen_frames`; V4, the MP4
-    export and video for clients; V5, KDE, Hyprland and X11.
+  - V2, `screen_record` (recordings on disk, clips of the history, the
+    limits and stop reasons, the sweep, `doctor`, the audit): committed
+    with every suite green and its live runs done (measured facts,
+    *Recordings against the real desktop*); waiting for the managing
+    session's review.
+  - Open after that: V3, `screen_frames`; V4, the MP4 export and video for
+    clients; V5, KDE, Hyprland and X11.
+  - Open in V2: a recording's boxes are converted with the layout it started
+    with, and a monitor that only moves during a recording is not noticed
+    (a new mode or scale ends it). Settle with the history's layout item
+    below.
   - Open in V1's history: a layout that changes and changes back between
     two reads (GNOME's "Keep changes?" revert) is not noticed, so the
     frames from the layout in between keep the original monitors' boxes.

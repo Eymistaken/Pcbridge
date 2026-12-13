@@ -1081,6 +1081,58 @@ debug run again without a grant and the release run under a grant.
   7 of 90 frames to a slow worker (their changes were kept, see `lost`): a
   debug build says nothing about the cost.
 
+### Recordings against the real desktop (V2)
+
+Stage V2, run on 2026-12-12 at night under the maintainer's standing yes
+for that night: the same machine, two 1920x1080 monitors at 165 Hz, a
+**release** build. `capture_record_live.rs` (`PCBRIDGE_TEST_CAPTURE=1`, no
+grant, no input) recorded while `tests/live/motion_window.py` changed a
+320x240 box's color 60 times a second on DP-3; three runs. Then the whole
+path through MCP: a throwaway daemon from the checkout (own config, state,
+socket and port 18932, the checkout's release helper), its own
+`desktop_unlock` for 2 minutes, `screen_record` called over HTTP, and
+`desktop_lock` (the grant was open about 15 s; no input was sent).
+
+- **A frame read back from the file is what was on the screen**: the last
+  stored frame of DP-4, rebuilt from `frames.bin` through the index,
+  matched an on-demand `capture.frame` taken right after in **100.00 %** of
+  the pixels (1920x1080). The file path is as lossless as the history.
+- **The duration ends it on time**: a 5 s recording ended 5.008-5.041 s
+  after the start (the worker checks every 100 ms while no frame comes),
+  and its files were complete 40-41 ms after that. Opening its own Mutter
+  session and two streams took 17-20 ms.
+- **Every frame of an animation, nearly**: with no cap, Mutter delivered
+  300-301 frames in 5 s for the 301-303 colors the window showed; 267, 273
+  and 281 of them differed from the frame before (89-93 %). The others
+  repeated the previous frame, and the frame after them held two of the
+  window's steps. V0's probe saw 589 of 599 (98 %) with a window of its own;
+  this test counts the window's own steps, not what it presented, so the
+  gap is not looked into further here. Nothing was lost to the worker
+  (`lost` 0).
+- **"About 30 fps" on a 60 Hz animation**: asked for 34 (`ask_for(30)`),
+  Mutter delivered 230 frames in 5 s (46 a second, repeats included), of
+  which 114-119 differed (23-24 a second). The cap and the animation beat
+  against each other, as V0 found; for the storage goal of the 30-fps
+  default (2 GB lasting the 30 minutes) what counts is what is written,
+  23 frames a second here.
+- **Cost**: 12.6-21.3 % of one core for capture, comparison, compression
+  and writing, both monitors, the box changing every frame; 15.3-16.0 MB
+  in 5 s (about 3.1 MB/s, 190 MB a minute: 2 GB in about 11 minutes for
+  this one small box at every frame).
+- **A revoke** (`close_fail_closed`) returned in 8.1 ms (it ends the
+  recording without waiting and stops the session), and the files were
+  complete 48 ms later with the 88 frames recorded before it.
+- **Through MCP**: `screen_record(action="start", duration_s=5,
+  wait=true)` returned after 6.25 s with the timeline (one burst on
+  monitor 2, 221 frames, the window's box at [2720, 472, 320, 204]) and
+  three key frames scaled to 1536x864, without shot ids. In that run the
+  history (16 fps) and the share of `capture.frame` were open as well, and
+  the recording kept 221 changed frames in 5 s (44 a second, against 53-56
+  without them). A 3 s recording ended by itself; `stop` on one that ran
+  until stopped (about 30 fps, 1.6 s, 37 frames) answered in 0.12 s with
+  its files complete; `clip` of 5 s wrote 158 frames (11.1 MB) in 0.06 s;
+  `list` showed all four; `desktop_lock` closed the grant and the shares.
+
 ## Accessibility (AT-SPI)
 
 - **Password fields have role `password text` and nothing else** (no state

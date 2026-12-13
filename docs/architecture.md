@@ -64,7 +64,7 @@
 | MCP clients | `cli/connect.py` | Registers `pcbridge stdio` with eight local clients, switches it off or removes it, backs up every file it changes |
 | Terminal UI | `tui/` | `pcbridge` alone in a terminal (Textual): the grant bar, Overview, Settings, Tools, Commands; everything through `tui/backend.py` |
 | Authentication | `auth.py` | A small OAuth 2.1 server (DCR, PKCE, refresh) and consent page, SQLite |
-| Tools | `tools.py` | All 40 MCP tools and their hints (`TOOL_HINTS`); `[tools] profile` |
+| Tools | `tools.py` | All 41 MCP tools and their hints (`TOOL_HINTS`); `[tools] profile` |
 | File links | `filelinks.py` | One-time download and upload links: the in-memory link store, `/dl/<token>` and `/ul/<token>`, the access-log filter that hides their tokens |
 | Session context | `sessionctx.py` | Per-session maps and context variables |
 | Jobs | `jobs.py` | Background processes and agent output parsers (`plain`, `claude_stream_json`, `agy_json`) |
@@ -168,6 +168,13 @@ in memory with an index of what changed. The daemon asks for it at
 that no tool waits for it; the helper drops it at once on a revoke, an
 expiry, a screen lock or a layout change
 ([native/capture.md](native/capture.md#the-screen-history)).
+
+Recordings (`screen_record`, stage V2) take the same path into a file: a
+third Mutter session, the same comparison and format, written by the
+helper to `state_dir/recordings/<id>/` and ended by the helper itself at a
+duration or a limit; the daemon only asks, waits within the 110 s rule and
+reads the finished files and their index
+([native/capture.md](native/capture.md#recordings-on-disk)).
 
 ## Where things live
 

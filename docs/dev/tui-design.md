@@ -245,7 +245,7 @@ Under the logo, two columns (about 60 : 52), then two more.
   - Desktop: `◆ locked · desktop control enabled` with `Unlock ▾`, or
     `◇ OPEN · agents may use keyboard, pointer, screen` with `Lock now`.
   - Remote: `○ tunnel closed · 2 apps hold tokens`, `Remote ›`.
-  - Keep awake, Tools (`full · 40 of 40 offered · remote: readonly, 13`),
+  - Keep awake, Tools (`full · 41 of 41 offered · remote: readonly, 13`),
     Clients (`3 of 8 connected · Claude Code, Codex, Claude Desktop`),
     Config (the path, dim).
 - **HEALTH** (`pcbridge doctor · 40 s ago`): `✓ 46 ok  ▲ 4 warnings
@@ -366,10 +366,10 @@ Footer: `t Tunnel on/off  y Copy address  p Password  x Revoke`.
 
 - `Search` input (`/` focuses it), then `Profile` as a segmented picker
   `full | core | desktop | readonly` with `local · remote: readonly`, and
-  at the right `All 40 | Offered N | Hidden N`. Changing the profile saves
+  at the right `All 41 | Offered N | Hidden N`. Changing the profile saves
   it and raises the restart notice (daemon + clients).
 - Left: the list (✓ offered or `·` hidden, TOOL bold or dim, GROUP short,
-  TITLE muted), scrolling; under it `N shown · N of 40 offered locally ·
+  TITLE muted), scrolling; under it `N shown · N of 41 offered locally ·
   name matches first`.
 - Right: the selected tool's name as the section title, its title and
   group, the four hints as tags (`read-only` green tint, `destructive` red

@@ -136,6 +136,7 @@ download links but never upload links. Security details:
 | `window_list` | ro | yes | Open windows and which one has focus |
 | `window_focus` | destructive | yes | Bring an app to the front, launching it if needed |
 | `screen_capture` | ro | yes | A screenshot per monitor, a region, or the focused window |
+| `screen_record` | write | yes (start, clip) | Record the screen for a while, or keep the last seconds of the screen history; the motion timeline and key frames; stop, status and list need no grant (GNOME) |
 | `find_text`, `wait_for_text` | ro | yes | OCR as plain text: where a word is, or wait for it (needs `tesseract-ocr`) |
 | `mouse` | destructive | yes | Move, click, drag, scroll, relative motion (`move_by`) |
 | `keyboard` | destructive | yes | Type text (through the clipboard) or press keys |
@@ -168,6 +169,15 @@ Code's `~/.claude/skills/`. It drives the screen through `pcb-shot` and
 
 `find_text` / `wait_for_text` return coordinates without an image and are
 the cheapest way to find a known label in an app with no accessibility tree.
+
+To see motion rather than a moment (an animation that stutters, a
+transition, a hover state), record: `screen_record(action="start",
+duration_s=10)`, act, then `screen_record(action="status")` shows when and
+where the screen changed, to the millisecond. With `wait=true` (up to 95 s)
+the call itself returns the timeline and a few key frames, for things that
+happen by themselves. `action="clip"` keeps the last seconds the server
+already held, for something just missed. Frames from a recording show the
+past: take a fresh `screen_capture` before clicking.
 
 ## Profiles
 
@@ -266,7 +276,7 @@ from a script, `pcbridge` alone prints the help as before. It is laid out for
   checks; a box, ticked by default, also signs out the apps that hold
   tokens. A generated password is shown once and stays on screen until "I
   saved it in a password manager" is ticked.
-- **6 Tools**: all 40 tools, a search box (`/`), the profile as a picker
+- **6 Tools**: all 41 tools, a search box (`/`), the profile as a picker
   that saves `tools.profile`, All / Offered / Hidden, and the selected
   tool's hints as tags, whether the profile offers it, its description and
   parameters.

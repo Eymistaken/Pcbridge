@@ -542,6 +542,90 @@ change ends it at the next read, or when a `capture.buffer_open` for the
 new layout rebuilds it; until then it keeps running. It never reopens by
 itself: the host asks again with `capture.buffer_open`.
 
+## Recordings (`capture.record_*`, `capture.buffer_clip`)
+
+Stage V2 of [the recording plan](../dev/screen-recording-plan.md). The
+helper records the screen into files: a Mutter session of its own (not the
+history's, which asks for 16 frames a second, nor `capture.frame`'s), one
+PipeWire stream per monitor, the same comparison and lossless format as the
+screen history, and a file instead of memory
+([capture.md](capture.md#recordings-on-disk)). GNOME only for now: only
+there does the handshake name `capture.record`. One recording at a time.
+
+The files go into `<state_dir>/recordings/<id>/` (directories 700, files
+600), where `state_dir` is the one `initialize` named:
+
+| File | What it holds |
+|---|---|
+| `recording.json` | the summary: `format` (1), `id`, `kind` (`recording` or `clip`), `state` (`recording`, then `finished`), `started_wall_ms`, `fps`, `asked_fps`, `max_seconds`, `duration_s`, `max_bytes`, `include_pointer`, `topology_id`, `tracks` (per stream: `track`, `monitor`, `connector`, `desktop_rect` of what it covers, `region`), `end`; once finished also `ended_wall_ms`, `frames`, `bytes`, `last_ms`, `delivered`, `lost`, `unkept` |
+| `index.jsonl` | one line per frame, as the history's index plus where the frame is: `n`, `ms`, `wall_ms`, `monitor`, `track`, `key`, `first`, `lost`, `pixels`, `step`, `boxes` (global canvas), `bytes`, `offset`, `w`, `h`; a clip's lines from before the clip carry `before: true` (kept to rebuild the frames after them, never shown) |
+| `frames.bin` | the compressed frames back to back; a full picture every 10 s per stream |
+
+`ms` counts from the start of the recording (of a clip: `seconds` before it
+was taken). A summary still `recording` whose helper is gone was not
+completed (the helper was killed); its index is readable up to the last
+whole line.
+
+- **`capture.record_start`**: `grant_id`, `revoke_epoch`, `topology_id`
+  (the live layout, or `DISPLAY_CHANGED`), `include_pointer` (default
+  `true`), `monitors` (the numbers `monitor=` uses; all when left out) or
+  `region` (`[x, y, width, height]` on the global canvas, wholly inside one
+  monitor), `fps` (0 for every frame the compositor paints, or up to 60;
+  default 0), `max_seconds` (1-1800), `duration` (`max_seconds` is a
+  duration the agent asked for, not the ceiling), `max_bytes` (1 MiB-64 GiB,
+  this recording, the index included), `room_bytes` (what is left under the
+  limit of all recordings) and `min_free_bytes` (the disk's floor, default
+  0). The answer: `id`, `dir`, `fps`, `asked_fps` (0, or what Mutter is
+  asked for to deliver `fps`), `max_seconds`, `duration_s`, `max_bytes`,
+  `include_pointer`, `tracks` and `backend`. A recording that runs already
+  is `RECORDING_ACTIVE`; files that cannot be made, `RECORDING_FILES`.
+- **`capture.record_status`**: no parameters, no grant: it shows no pixels.
+  `{"active": false, "recording": null}` before the first recording;
+  otherwise `active` and `recording`: `id`, `dir`, `kind`, `state`
+  (`recording`, `finishing`, `finished`), `end` (`null` while it runs),
+  `started_wall_ms`, `elapsed_ms`, `frames`, `bytes`, `delivered`, `lost`,
+  `unkept`, `fps`, `asked_fps`, `max_seconds`, `duration_s`, `max_bytes`
+  and `tracks`. What it counts is in the files when it answers.
+- **`capture.record_stop`**: no parameters, no grant: stopping is always
+  allowed. Answers once the files are complete (5 s at most), with the
+  status above and `stopped` (`true` when one was running). The frames
+  already taken are written first.
+- **`capture.record_frame`**: `grant_id`, `revoke_epoch`, `id` and
+  `number`. That frame of a recording on disk (this helper's or an earlier
+  one's) as a PNG in the payload, with `number`, `ms`, `wall_ms`,
+  `monitor`, `desktop_rect`, `pixel_size`, `key` and `mime_type`. A
+  recording or a frame its index does not show is `RECORDING_NOT_FOUND`.
+  These pictures show the past: the host never turns them into click
+  targets.
+- **`capture.buffer_clip`**: `grant_id`, `revoke_epoch`, `topology_id`,
+  `seconds` (1-600) and the `max_bytes`, `room_bytes` and `min_free_bytes`
+  of a start. Freezes the last `seconds` of the running screen history into
+  a recording of kind `clip` (`end.code` `CLIP`), written before it
+  answers: `id`, `dir`, `seconds`, `frames` (shown), `written` (with the
+  ones before it), `bytes` and `monitors`. Without a history,
+  `BUFFER_NOT_OPEN`; with no frame in it, `RECORDING_NOT_FOUND`; a clip
+  larger than `room_bytes` or `max_bytes`, `RECORDING_LIMIT` (nothing is
+  left behind).
+
+How a recording ends, in `end.code`:
+
+| Code | Why |
+|---|---|
+| `DURATION` | the duration asked for ran out (checked by the frames' own time, and every 100 ms while none come) |
+| `CEILING` | a recording without a duration reached `max_seconds` |
+| `SIZE_LIMIT` | the next frame would have taken it past `max_bytes`; that frame is not written |
+| `TOTAL_LIMIT` | the next frame would have taken all recordings past their limit (`room_bytes`) |
+| `DISK_FLOOR` | the disk had less than `min_free_bytes` free (asked once a second) |
+| `REQUESTED` | `capture.record_stop` |
+| `REVOKED`, `SCREEN_LOCKED`, `LOCK_STATE_UNKNOWN`, ... | the lifecycle ended it fail-closed, like the history; what was recorded is kept |
+| `HELPER_STOPPED` | `shutdown` or the end of the host's pipe: the grant closed or the server stopped |
+| `STREAM_ENDED` | the share was stopped from outside, or a stream broke |
+| `DISPLAY_CHANGED` | a frame came at another size than the first (a new mode or scale) |
+
+At any end, a thread of the recording's own stops its streams, completes
+the files and stops its Mutter session, so the sharing indicator goes with
+it; the watchdog that ends it on a revoke never waits for that.
+
 ## Matching and the error envelope
 
 Every response carries its request's string `id`. A client may send several

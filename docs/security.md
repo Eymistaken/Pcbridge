@@ -174,9 +174,28 @@ commands does:
   after a lock. It is a second Mutter screen share, opened with the grant
   and closed with it.
   The audit log records that it opened, with its settings, never what it
-  holds. `screen_buffer_seconds = 0` turns it off. No tool reads it yet
-  (V3 adds `screen_frames`); the helper gives it only to requests that carry
-  the open grant.
+  holds. `screen_buffer_seconds = 0` turns it off. Only `screen_record`
+  reads it, to clip its last seconds into a recording (below; V3 adds
+  `screen_frames`); the helper gives it only to requests that carry the
+  open grant.
+- **On GNOME an agent can record the screen to disk** (`screen_record`).
+  A recording holds everything a screenshot would show, every frame the
+  compositor paints (about 30 a second beyond 2 minutes), lossless, for as
+  long as it runs: at most `recording_max_minutes` (30), `recording_max_mb`
+  (2 GB) each. It needs the open grant to start, and it stops when the grant
+  closes or the screen locks; what it recorded until then is kept. It has a
+  Mutter screen share of its own, so GNOME's sharing indicator shows while
+  it runs. The files go to `state_dir/recordings/<id>/` (directory mode 700,
+  files 600), are never sent anywhere by pcbridge, and are deleted with the
+  screenshots `shot_keep_hours` (24 h) after they started; `screen_record
+  (action="clip")` writes the last seconds of the screen history there the
+  same way. Reading a frame back needs the grant again; the list, the status
+  and the motion timeline (when and where the screen changed, never what it
+  showed) do not, and neither does stopping. Frames from a recording carry no
+  `shot=` id, so a click can never be aimed from one. The audit log records
+  each start, clip and end: which monitors, how long, how big and why it
+  ended, never the content. `recording_total_max_mb` caps all of them
+  together and `recording_min_free_mb` keeps the disk from filling.
 - **On KDE Plasma capture shows no sharing indicator.** KWin's screenshot
   interface (`org.kde.KWin.ScreenShot2`) is silent and leaves nothing on
   screen, so pcbridge shows the grant itself: a critical notification that

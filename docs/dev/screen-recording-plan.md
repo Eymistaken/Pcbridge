@@ -245,10 +245,20 @@ Then the implementing session reports and waits (see the rules below).
   The daemon asks for it at `desktop_unlock` and on admitted desktop calls
   (at most every 5 s); `capture.buffer_close` needs no grant. GNOME's grant
   notification now closes with the grant.
-- **V2. Explicit recordings and `screen_record`:**
+- ~~**V2. Explicit recordings and `screen_record`:**
   - start, stop, status, list and clip, plus the wait mode;
   - the caps and the stop reasons;
-  - the sweep, the settings, `doctor` and the audit.
+  - the sweep, the settings, `doctor` and the audit.~~
+  Done: the protocol is `capture.record_*` and `capture.buffer_clip`
+  ([protocol](../native/protocol-v1.md#recordings-capturerecord_-capturebuffer_clip)),
+  the design is in [capture.md](../native/capture.md#recordings-on-disk),
+  the settings are `[desktop] recording_*`, and the live numbers are in
+  [measured facts](measured-facts.md#recordings-against-the-real-desktop-v2).
+  A recording has a Mutter session of its own (a third), one at a time;
+  the helper ends it by itself at every limit. Measured against the plan:
+  "about 30 fps" (asked for 34) gave 46 frames a second from Mutter,
+  repeats included, and 23 that differed on a 60 Hz animation; kept as
+  decided, since what is written is what the 30-fps default is for.
 - **V3. `screen_frames`:** extraction, cropping, the `changes` mode, the
   contact sheet, the timeline and the wait-for-change mode, plus the
   recording step in `computer_batch`.

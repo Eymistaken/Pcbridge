@@ -438,12 +438,89 @@ arrives after a rebuild leaves the new streams running, and the streams do
 not reconnect to another node (`node.dont-reconnect`). Like the session of `capture.frame`, the history
 does not reopen by itself after a lock: the host asks again.
 
+## Recordings on disk
+
+Stage V2 of [the recording plan](../dev/screen-recording-plan.md):
+recordings the agent starts with `screen_record`, and clips of the screen
+history. The protocol is `capture.record_*` and `capture.buffer_clip`
+([protocol](protocol-v1.md#recordings-capturerecord_-capturebuffer_clip));
+GNOME only until V5. Code: `recorder/recording.rs` (the service, one
+recording at a time), `recorder/store.rs` (the files) and
+`recorder/record_requests.rs`.
+
+```text
+PipeWire loop thread         worker thread             finisher thread
+FrameSink::frame  ─job─►  encode, zstd 1  ─►  FileStore  ──end──►  stop streams,
+(compare, crop, copy      (no lock held)      frames.bin           complete the files,
+ the changed tiles)                           index.jsonl          stop the session
+```
+
+- **The same path as the history, into a file.** `Recorder` is generic
+  over where the frames go (`FrameStore`): the history keeps them in memory
+  within its limits, `FileStore` appends them to `frames.bin` and their
+  index line to `index.jsonl`. The format is the history's: lossless, the
+  64x64 tiles that changed, zstd level 1, a full picture every 10 s per
+  monitor so that a frame is rebuilt from at most 10 s of blocks.
+- **A session of its own.** A recording asks for every frame the
+  compositor paints (or a rate), the history for 16 a second; one session
+  cannot do both, and a second consumer on a node that already streams gets
+  no frame while the screen is still (V0). So a recording opens a third
+  Mutter session, besides the one of `capture.frame` and the history's.
+- **A region** is a part of one monitor on the global canvas. The sink
+  crops each frame to it before the comparison (scaled to the frame's
+  pixels, rounded outwards), so only that part is compared, stored and
+  indexed, and its boxes are written on the global canvas. The glow rule
+  applies only when the region reaches into the glow's strips.
+- **Boxes are written as they come**, converted with the layout the
+  recording started with, so a frame of another size (a new mode or scale)
+  ends it with `DISPLAY_CHANGED`. A monitor that only moves is not seen by
+  the stream; the host checks the layout at the start.
+- **Time** is the history's: Mutter's PTS, milliseconds since the start.
+  The duration is checked against the frames' own time and, while none
+  come, every 100 ms, so a recording on a still screen still ends on time.
+- **The limits are checked before a frame is written**: the byte limit of
+  the recording, the room left under the limit of all recordings (the host
+  computes it from what is on disk) and, once a second, the disk's free
+  space. A frame that would cross one is not written, and the recording
+  ends saying which.
+- **Writing**: buffered, handed to the kernel every 100 ms and before
+  `capture.record_status` or `capture.record_frame` answer, so the files
+  show what the status counts. At the end both files are synced and the
+  summary is replaced in one rename. A helper that is killed leaves a
+  summary that still says `recording` and an index readable to its last
+  whole line.
+- **Ending.** From outside (a stop, a revoke), the worker first writes the
+  frames already taken (at most 8), then lets go; at a limit it lets go at
+  once. Either way the store goes to the finisher thread, which stops the
+  streams of this start only, completes the files and stops the Mutter
+  session, so the sharing indicator goes with the recording. The PipeWire
+  thread, the worker and the lifecycle watchdog all end recordings, and
+  none of them waits for a file or a D-Bus call. `capture.record_stop`,
+  `shutdown` and the end of the process wait for the files, 5 s at most.
+- **A clip** takes the history's frames of the last `seconds`, per
+  monitor back to the full picture they build on (`History::clip`; the
+  blocks are shared, not copied), and writes them in the same format, the
+  ones from before the clip marked `before`. It is written while the
+  request waits, and nothing is left behind when it does not fit.
+
+**What ends a recording**:
+
+| Trigger | `end.code` |
+|---|---|
+| its duration, the ceiling | `DURATION`, `CEILING` |
+| its byte limit, the limit of all recordings, the disk's floor | `SIZE_LIMIT`, `TOTAL_LIMIT`, `DISK_FLOOR` |
+| revoke, expiry, screen lock, unknown lock state | the lifecycle's code (`REVOKED`, `SCREEN_LOCKED`, ...); what it recorded is kept |
+| `capture.record_stop` | `REQUESTED` |
+| `shutdown`, host EOF, `Drop` | `HELPER_STOPPED` |
+| the share stopped from outside, a broken stream | `STREAM_ENDED` |
+| a frame of another size | `DISPLAY_CHANGED` |
+
 ## Deliberately not done
 
 - A RemoteDesktop pointer grant: `cursor-mode` 0 (hidden) and 1 (embedded) are
   used; mode 2 (pointer as metadata) needs a door this helper does not open.
 - Portal persistence. Continuous capture exists only for the screen history
-  above; `capture.frame` still attaches for one frame.
+  and the recordings above; `capture.frame` still attaches for one frame.
 
 ## No rolling back
 

@@ -24,7 +24,7 @@ there by [AGENTS.md](../AGENTS.md)); it holds the rules and links here.
 |---|---|
 | [README.md](../README.md) | The product page: what pcbridge does, the supported systems |
 | [install.md](install.md) | Installing, upgrading and removing it, per system |
-| [usage.md](usage.md) | The 40 tools, which need the grant, the terminal UI and every command |
+| [usage.md](usage.md) | The 41 tools, which need the grant, the terminal UI and every command |
 | [configuration.md](configuration.md) | The config file and `pcbridge set`; the reference is [config.example.toml](../config.example.toml) |
 | [security.md](security.md) | What protects the machine, and what does not |
 | [troubleshooting.md](troubleshooting.md) | Symptoms and fixes |

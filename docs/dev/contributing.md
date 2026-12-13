@@ -50,7 +50,7 @@ Real devices are opt-in, one flag per risk:
 
 | Flag | Enables |
 |---|---|
-| `PCBRIDGE_TEST_CAPTURE=1` | real screenshots (writes images, briefly opens screen sharing) |
+| `PCBRIDGE_TEST_CAPTURE=1` | real screenshots (writes images, briefly opens screen sharing); in `capture_record_live.rs` also real recordings into a temporary directory, deleted afterwards, while `tests/live/motion_window.py` animates a small window (it only draws) |
 | `PCBRIDGE_TEST_INPUT=1` | real uinput keyboard and pointer |
 | `PCBRIDGE_TEST_ATSPI=1` | real accessibility reads (and, with INPUT, actions on the test's own windows) |
 | `PCBRIDGE_TEST_BATCH=1` | a real batch; needs INPUT too |

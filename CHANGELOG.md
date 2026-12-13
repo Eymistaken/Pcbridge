@@ -17,8 +17,33 @@
   comes back exactly as it was on the screen, and the grant's breathing
   frame is not counted as a change. Settings: `[desktop]
   screen_buffer_seconds` (0 turns it off), `screen_buffer_fps` and
-  `screen_buffer_max_mb`. No tool reads it yet: `screen_record` and
-  `screen_frames` come next. Other desktops keep it off for now.
+  `screen_buffer_max_mb`. `screen_record` can clip it (below);
+  `screen_frames` comes next. Other desktops keep it off for now.
+- **`screen_record`: recordings of the screen (GNOME).** An agent can now
+  record the screen over time and see motion a single screenshot misses:
+  an animation that stutters, a transition that flashes for a few frames, a
+  hover state that comes and goes. `start` records for `duration_s` (up to
+  30 minutes) or until `stop`, every monitor, one monitor or a region of
+  one, and returns at once, so the agent can act while it records; with
+  `wait=true` (up to 95 s) the call returns when the recording ended, with a
+  motion timeline (when and where the screen changed, to the millisecond)
+  and a few key frames. `clip` keeps the last seconds of the screen history
+  as a recording, for something the agent just missed. `status` and `list`
+  show what was recorded and how each recording ended. Recordings use the
+  history's lossless format and go to `state_dir/recordings/` (mode 700),
+  written by the native helper under a Mutter screen share of their own;
+  they are deleted with the screenshots after `shot_keep_hours`. A recording
+  takes every frame the compositor paints up to 2 minutes and about 30
+  frames a second beyond that (an explicit `fps` wins), and stops by itself
+  at its duration, at 30 minutes, at 2 GB, at the limit of all recordings
+  together, at the disk's free-space floor, when the grant closes or the
+  screen locks, and says which. Frames from a recording show the past and
+  get no `shot=` id, so they cannot be clicked from. The audit log records
+  what was recorded, for how long and how big, never what it shows. New
+  `[desktop]` settings: `recording_max_minutes`, `recording_max_mb`,
+  `recording_total_max_mb`, `recording_min_free_mb`, `recording_fps` and
+  `recording_long_fps`; `pcbridge doctor` checks the recordings' room. Other
+  desktops answer "not supported yet". 41 tools.
 
 ### Fixed
 
