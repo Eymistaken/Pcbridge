@@ -126,11 +126,16 @@ def state_of(job: dict) -> str:
     return str(job.get("status") or "")
 
 
-def started(ts: float) -> str:
+def started(ts: float, now: float | None = None) -> str:
+    """When a job started: "today HH:MM", or the date for an earlier day.
+
+    "Today" is the local day of `now` (the clock when omitted), read through
+    time.time() so that a test can hold the clock still across midnight.
+    """
     if not ts:
         return ""
     day = time.strftime("%Y-%m-%d", time.localtime(ts))
-    today = time.strftime("%Y-%m-%d")
+    today = time.strftime("%Y-%m-%d", time.localtime(time.time() if now is None else now))
     clock = time.strftime("%H:%M", time.localtime(ts))
     return f"today {clock}" if day == today else f"{day} {clock}"
 

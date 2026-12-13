@@ -13,14 +13,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from pcbridge.tui import auditlog  # noqa: E402
+from pcbridge.tui import auditlog, logo as logo_module, overview_pane  # noqa: E402
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from pcbridge.tui.logo import Logo  # noqa: E402
-from tests.contracts.test_tui import NARROW, SIZE, FakeBackend, flat, screen_text, settle, words_of  # noqa: E402
+from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, frozen_clock, screen_text,  # noqa: E402
+                                     settle, words_of)
 
 
-def entry(seconds_ago: float, **data) -> auditlog.Entry:
-    data.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - seconds_ago)))
+def entry(seconds_ago: float, now: float | None = None, **data) -> auditlog.Entry:
+    now = time.time() if now is None else now
+    data.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - seconds_ago)))
     return auditlog.Entry(json.dumps(data), data)
 
 
@@ -79,14 +81,19 @@ class OverviewTests(unittest.TestCase):
         run(backend, body)
 
     def test_the_logo_follows_jobs_and_errors_and_a_click_shows_the_reason(self) -> None:
+        """The clock is held still: a reaction ends on the monotonic clock
+        after 1.0-1.6 s and the error's age is read from the wall clock, so on
+        a slow runner the reaction had ended (and "12 s ago" had become 15)
+        before the assertions read them (CI, Python 3.13 and the deb job)."""
+        now = float(int(time.time()))   # the audit's ts has whole seconds
         backend = FakeBackend()
-        backend.audit_rows = [entry(12, event="ui_click_denied", client="claude-code",
+        backend.audit_rows = [entry(12, now=now, event="ui_click_denied", client="claude-code",
                                     reason="USER_ACTIVE: the keyboard was used 3 s ago")]
 
         async def body(app, pilot):
             logo = app.query_one(Logo)
             self.assertEqual(logo.state, "error")
-            self.assertRegex(flat(app), r"✕ ui_click refused · 1[2-4] s ago")
+            self.assertIn("✕ ui_click refused · 12 s ago", flat(app))
             logo.click()
             await pilot.pause()
             reason = flat(app)
@@ -100,17 +107,18 @@ class OverviewTests(unittest.TestCase):
             self.assertNotIn("LAST ERROR", flat(app))
             logo.finish()
 
-            backend.audit_rows = [entry(200, event="shell_run", client="codex", cmd="ls", exit=0)]
+            backend.audit_rows = [entry(200, now=now, event="shell_run", client="codex", cmd="ls", exit=0)]
             backend.job_rows = [running_job()]
             app.panes["overview"].poll_activity()
             await settle(app, pilot)
             self.assertEqual(logo.state, "active")
             text = flat(app)
-            self.assertRegex(text, r"● agent_run · claude · 2m 1[4-9]s")   # a slow runner ticks
+            self.assertRegex(text, r"● agent_run · claude · 2m 1[4-9]s")   # the 1 s ticker still runs
             self.assertIn("JOBS 1 running", text)
             self.assertIn("7f3a claude Fix the tests", text)
 
-        run(backend, body)
+        with frozen_clock(now, auditlog, overview_pane, logo_module):
+            run(backend, body)
 
     def test_the_logo_stays_centered_when_the_reason_opens(self) -> None:
         """2.9.2 centered the logo, its state line and the reason box as one

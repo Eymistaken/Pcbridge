@@ -6,10 +6,13 @@ config, grant or daemon.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -153,6 +156,39 @@ async def settle(app, pilot) -> None:
     await pilot.pause()
     await app.workers.wait_for_complete()
     await pilot.pause()
+
+
+class FrozenTime:
+    """The time module with time() and monotonic() held still.
+
+    TUI code reads the clock as `time.time()` and `time.monotonic()`; patching
+    a module's `time` with this one makes ages, "today" and the logo's
+    reactions independent of how slow the runner is or when the run starts.
+    Everything else (localtime, strftime with a value, ...) is the real module.
+    """
+
+    def __init__(self, wall: float, mono: float = 1000.0) -> None:
+        self.wall = wall
+        self.mono = mono
+
+    def time(self) -> float:
+        return self.wall
+
+    def monotonic(self) -> float:
+        return self.mono
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+
+@contextlib.contextmanager
+def frozen_clock(wall: float, *modules, mono: float = 1000.0):
+    """Hold the clock at `wall` (and `mono`) for the given modules."""
+    fake = FrozenTime(wall, mono)
+    with contextlib.ExitStack() as stack:
+        for module in modules:
+            stack.enter_context(mock.patch.object(module, "time", fake))
+        yield fake
 
 
 def text_of(app, selector: str) -> str:

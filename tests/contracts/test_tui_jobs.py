@@ -18,30 +18,34 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from pcbridge.tui import jobs_pane  # noqa: E402
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from pcbridge.tui.dialogs import TextView  # noqa: E402
 from tests.contracts.test_settings import example_config  # noqa: E402
-from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle,  # noqa: E402
-                                     words_of)
+from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, frozen_clock, screen_text,  # noqa: E402
+                                     settle, words_of)
 from tests.contracts.test_tui_desktop import FileBackend  # noqa: E402
 from textual.widgets import DataTable  # noqa: E402
 
-NOW = time.time()
+# The clock the Jobs tab reads is held at NOW (`frozen_clock`): with the real
+# clock a job started 134 s earlier was "yesterday" for the first 134 s after
+# midnight, and a run that crossed midnight failed "Started today".
+NOW = time.mktime((2026, 11, 14, 12, 0, 0, 0, 0, -1))   # local noon, the day of the job ids
 RUNNING = "20261114-021133-7f3a9c"
 DONE = "20261114-013000-81c0aa"
 
 
-def job(job_id: str, status: str, agent: str, exit_code=None, age: float = 60) -> dict:
+def job(job_id: str, status: str, agent: str, exit_code=None, age: float = 60, now: float = NOW) -> dict:
     return {"id": job_id, "kind": f"agent:{agent}", "label": f"prompt of {job_id[-6:]}",
             "status": status, "exit_code": exit_code, "agent": agent, "model": "opus",
-            "effort": "", "cwd": "/home/u/project", "started": NOW - age, "elapsed": age}
+            "effort": "", "cwd": "/home/u/project", "started": now - age, "elapsed": age}
 
 
 class JobsBackend(FakeBackend):
-    def __init__(self) -> None:
+    def __init__(self, now: float = NOW) -> None:
         super().__init__()
-        self.job_rows = [job(RUNNING, "running", "claude", age=134),
-                         job(DONE, "finished", "codex", exit_code=0, age=3000)]
+        self.job_rows = [job(RUNNING, "running", "claude", age=134, now=now),
+                         job(DONE, "finished", "codex", exit_code=0, age=3000, now=now)]
         self.cancelled: list[str] = []
         self.cfg.default_agent = "claude"
         self.cfg.agents = {
@@ -72,7 +76,7 @@ class JobsBackend(FakeBackend):
         return True
 
 
-def run_app(test, backend, body, size=SIZE) -> None:
+def run_app(test, backend, body, size=SIZE, now: float = NOW) -> None:
     async def go():
         app = PcbridgeApp(backend)
         async with app.run_test(size=size) as pilot:
@@ -81,7 +85,8 @@ def run_app(test, backend, body, size=SIZE) -> None:
             await settle(app, pilot)
             await body(app, pilot)
 
-    asyncio.run(go())
+    with frozen_clock(now, jobs_pane):
+        asyncio.run(go())
 
 
 def rows(app) -> list[str]:
@@ -105,6 +110,28 @@ class JobsTabTests(unittest.TestCase):
             self.assertIn("↑↓ Job  c Cancel  o Output  d Default agent", screen_text(app)[-1])
 
         run_app(self, JobsBackend(), body)
+
+    def test_started_names_the_day_from_the_clock_it_is_given(self) -> None:
+        late = time.mktime((2026, 11, 14, 23, 59, 58, 0, 0, -1))
+        self.assertEqual(jobs_pane.started(late, now=late + 1), "today 23:59")       # 23:59:59
+        self.assertEqual(jobs_pane.started(late, now=late + 3), "2026-11-14 23:59")  # 00:00:01
+        self.assertEqual(jobs_pane.started(0, now=late), "")
+
+    def test_a_run_across_midnight_names_the_day_by_the_clock_it_reads(self) -> None:
+        """The run starts at 23:59:59 (the job at 23:57:45, "today"); once the
+        clock reads 00:00:01 the same job started on the date before."""
+        before = time.mktime((2026, 11, 14, 23, 59, 59, 0, 0, -1))
+
+        async def body(app, pilot):
+            detail = words_of(app.query_one("#job-detail"))
+            self.assertIn("Started today 23:57 · by claude.ai", detail)
+            jobs_pane.time.wall = before + 2   # the frozen clock moves past midnight
+            app.panes["jobs"].show_detail()
+            await settle(app, pilot)
+            detail = words_of(app.query_one("#job-detail"))
+            self.assertIn("Started 2026-11-14 23:57 · by claude.ai", detail)
+
+        run_app(self, JobsBackend(now=before), body, now=before)
 
     def test_the_filter_shows_finished_jobs(self) -> None:
         async def body(app, pilot):
