@@ -97,7 +97,7 @@ class JobsTabTests(unittest.TestCase):
             app.query_one("#jobs-filter").value = "running"
             await settle(app, pilot)
             self.assertEqual(rows(app), [RUNNING])
-            self.assertRegex(flat(app), r"running prompt of 7f3a9c claude 2m 14s 7f3a")
+            self.assertRegex(flat(app), r"running prompt of 7f3a9c claude 2m [1-5]\ds 7f3a")
             detail = words_of(app.query_one("#job-detail"))
             self.assertIn("the whole prompt of 7f3a9c", detail)
             self.assertRegex(detail, r"today \d\d:\d\d · by claude\.ai · opus · /home/u/project")

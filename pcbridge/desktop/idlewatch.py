@@ -20,6 +20,7 @@ are UNKNOWN. The shared safety layer decides whether a call may act.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -138,7 +139,8 @@ async def supervise_helper(argv: list[str], name: str, *, on_line: Any = None) -
             except anyio.EndOfStream:
                 stderr = ""
             except BaseException:
-                proc.kill()
+                with contextlib.suppress(ProcessLookupError):   # it just ended by itself
+                    proc.kill()
                 with anyio.CancelScope(shield=True):
                     await proc.wait()
                 raise

@@ -7,6 +7,7 @@ only shows the grant: a frame that cannot be drawn there refuses nothing.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from pathlib import Path
 import subprocess
@@ -206,7 +207,8 @@ async def show_grants(state_dir: Path, binary: Path) -> None:
                 said = (said + chunk)[-300:]
             code = await proc.wait()
         except BaseException:
-            proc.kill()
+            with contextlib.suppress(ProcessLookupError):   # it just ended by itself
+                proc.kill()
             with anyio.CancelScope(shield=True):
                 await proc.wait()
             raise

@@ -78,6 +78,16 @@ class WhereTests(unittest.TestCase):
         self.assertEqual(icons, {session.KDE, session.HYPRLAND, session.XFCE})
 
 
+class _Nothing:
+    """A helper's stderr that is already at its end."""
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> bytes:
+        raise StopAsyncIteration
+
+
 class HelperTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -129,6 +139,28 @@ class HelperTests(unittest.TestCase):
             self.run_until(glowowner.show_grants, self.dir, binary, done=done)
         token = started[0].token()
         self.assertEqual(self.calls()[0], f"glow-watch {self.dir} {token.grant_id} {token.revoke_epoch}")
+
+    def test_stopping_a_helper_that_just_ended_is_no_error(self) -> None:
+        """Seen on a slow CI runner: the daemon stopped between the helper's
+        end and its wait(), and kill() raised ProcessLookupError."""
+        LeaseStore(self.dir).grant(until=time.time() + 60, reason="", granted=time.time(),
+                                   granted_by="desktop_unlock")
+        binary = self.helper("exit 0")
+        for function, args in ((glowowner.show_grants, (self.dir, binary)),
+                               (idlewatch.supervise_helper, ([str(binary)], "tray icon"))):
+            waiting: list = []
+
+            async def wait(self) -> int:
+                waiting.append(self)
+                await anyio.sleep(0 if len(waiting) > 1 else 30)
+                return 0
+
+            process = type("Ended", (), {"stdout": None, "stderr": _Nothing(), "wait": wait,
+                                         "kill": mock.Mock(side_effect=ProcessLookupError)})()
+            with self.subTest(function.__name__), \
+                    mock.patch("anyio.open_process", mock.AsyncMock(return_value=process)):
+                self.run_until(function, *args, done=lambda: bool(waiting))
+                process.kill.assert_called_once_with()
 
     def test_a_frame_that_cannot_be_drawn_keeps_the_grant_and_waits(self) -> None:
         store = LeaseStore(self.dir)
