@@ -1,4 +1,4 @@
-"""The Overview's live logo: bitmaps, colors, glow and the click reactions,
+"""Home's live logo: bitmaps, colors, glow and the click reactions,
 drawn headless without a terminal."""
 
 from __future__ import annotations
@@ -17,35 +17,31 @@ from textual.app import App, ComposeResult  # noqa: E402
 
 
 class BitmapTests(unittest.TestCase):
-    def test_the_wordmark_is_50_by_9_and_takes_56_by_7_cells(self) -> None:
+    def test_the_wordmark_is_50_by_9_and_takes_56_by_8_cells(self) -> None:
         self.assertEqual({len(r) for r in L.WORD}, {50})
         self.assertEqual(len(L.WORD), 9)
-        self.assertEqual(L.Logo("word").cells, (56, 7))
-
-    def test_the_icon_takes_21_by_8_cells(self) -> None:
-        self.assertEqual({len(r) for r in L.ICON}, {15})
-        self.assertEqual(L.Logo("icon").cells, (21, 8))
+        self.assertEqual(L.Logo().cells, (56, 8))
 
     def test_every_row_has_the_logo_width(self) -> None:
-        for glyph in ("word", "icon"):
-            for state in L.STATES:
-                rows = L.Logo(glyph, state).text_rows()
-                self.assertEqual({len(r) for r in rows}, {L.Logo(glyph).cells[0]})
+        for state in L.STATES:
+            rows = L.Logo(state).text_rows()
+            self.assertEqual({len(r) for r in rows}, {L.Logo().cells[0]})
 
 
 class ColorTests(unittest.TestCase):
     def test_idle_is_a_gray_gradient_with_no_glow(self) -> None:
-        logo = L.Logo("word", "idle")
+        logo = L.Logo("idle")
         pix = logo.pixels()
         self.assertEqual(set(pix), logo.on)       # no glow pixel at all
         top_left = min((p for p in logo.on if p[1] == logo.mt + 2), key=lambda p: p[0])
         top_right = max((p for p in logo.on if p[1] == logo.mt + 2), key=lambda p: p[0])
-        self.assertEqual(pix[top_left], L.mix((214, 219, 225), L.BOTTOM, 0.16 * 2 / 8))
+        self.assertEqual(pix[top_left], L.mix(L.STATES["idle"]["left"], L.BOTTOM, 0.16 * 2 / 8))
         self.assertGreater(sum(pix[top_left]), sum(pix[top_right]))
 
     def test_active_and_error_glow_within_three_pixels(self) -> None:
-        for state, glow in (("active", (70, 138, 235)), ("error", (232, 72, 90))):
-            logo = L.Logo("word", state, base=(0, 0, 0))
+        for state in ("active", "error"):
+            glow = L.STATES[state]["glow"]
+            logo = L.Logo(state, base=(0, 0, 0))
             pix = logo.pixels()
             ring = {p for p in pix if p not in logo.on}
             self.assertTrue(ring)
@@ -57,9 +53,9 @@ class ColorTests(unittest.TestCase):
             self.assertEqual(pix[far], L.mix((0, 0, 0), glow, alphas[2]))
 
     def test_the_glow_blends_over_the_given_base(self) -> None:
-        a = L.Logo("icon", "active", base=(14, 18, 22)).pixels()
-        b = L.Logo("icon", "active", base=(30, 60, 40)).pixels()
-        logo = L.Logo("icon", "active")
+        a = L.Logo("active", base=(14, 18, 22)).pixels()
+        b = L.Logo("active", base=(30, 60, 40)).pixels()
+        logo = L.Logo("active")
         ring = next(iter(logo.ring))
         self.assertNotEqual(a[ring], b[ring])
 
@@ -78,7 +74,7 @@ class ColorTests(unittest.TestCase):
 class ReactionTests(unittest.TestCase):
     def test_each_reaction_changes_the_frame_midway_and_ends_where_it_began(self) -> None:
         for reaction in L.REACTIONS:
-            logo = L.Logo("word", "idle", seed=1)
+            logo = L.Logo("idle", seed=1)
             still = logo.pixels()
             logo.reaction, logo.progress = reaction, 0.5
             if reaction == "sparkle":
@@ -91,7 +87,7 @@ class ReactionTests(unittest.TestCase):
     def test_clicks_while_a_reaction_runs_are_ignored_and_never_repeat(self) -> None:
         class Host(App):
             def compose(self) -> ComposeResult:
-                yield L.Logo("word", seed=3, id="logo")
+                yield L.Logo(seed=3, id="logo")
 
         async def go():
             app = Host()
@@ -142,7 +138,7 @@ class GlowTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def logo(self) -> L.Logo:
-        logo = L.Logo("word", "idle", base=(0, 0, 0))
+        logo = L.Logo("idle", base=(0, 0, 0))
         logo._glow_last = self.clock.now
         logo._t0 = self.clock.now
         return logo
@@ -192,7 +188,7 @@ class GlowTests(unittest.TestCase):
         self.assertEqual((call["blue"], call["breathe"]), (L.BLIP, 0.0))
 
     def test_without_motion_the_state_changes_at_once(self) -> None:
-        logo = L.Logo("word", "idle")
+        logo = L.Logo("idle")
         logo.set_state("active", working=True)              # not mounted: no motion
         self.assertEqual(logo.levels, {"blue": 1.0, "red": 0.0, "breathe": 1.0})
         logo.set_state("error")

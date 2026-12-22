@@ -1,5 +1,6 @@
-"""The Overview tab: the logo and its state, service, health with Fix, jobs
-and recent activity, at 120 and 80 columns, with a fake backend."""
+"""The Home tab: the logo and its state, the rows that say whether everything
+is fine, health with Fix, the running jobs and recent activity, with a fake
+backend."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from pcbridge.tui import auditlog, logo as logo_module, overview_pane  # noqa: E
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from pcbridge.tui.logo import Logo  # noqa: E402
 from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, frozen_clock, screen_text,  # noqa: E402
-                                     settle, words_of)
+                                     settle)
 
 
 def entry(seconds_ago: float, now: float | None = None, **data) -> auditlog.Entry:
@@ -43,44 +44,77 @@ def run(backend, body, size=SIZE):
 
 
 class OverviewTests(unittest.TestCase):
-    def test_service_lines_at_120_columns(self) -> None:
+    def test_home_says_what_is_connected_and_nothing_more(self) -> None:
         async def body(app, pilot):
             text = flat(app)
-            self.assertIn("SERVICE", text)
-            self.assertIn("Daemon ● running · 9.9 · pid 42 Restart r", text)
-            self.assertIn("Desktop ◆ locked · desktop control enabled Unlock ▾", text)
-            self.assertIn("Remote ○ tunnel closed · 2 apps hold tokens Remote ›", text)
-            self.assertIn("Tools core · 24 of 42 offered · remote: core, 24", text)
-            self.assertIn("/nowhere/config.toml", text)
-            self.assertEqual(app.query_one(Logo).glyph, "word")
-            self.assertIn("idle · listening, nothing running · click the logo for the reason", text)
-            footer = screen_text(app)[-1]
-            self.assertIn("l Lock/Unlock  r Restart  u Upgrade  f Fix  ^p Commands  1-9 Tabs", footer)
+            self.assertIn("Ready", text)
+            self.assertIn("Apps None connected yet Manage ›", text)
+            self.assertIn("Remote Off · 2 apps signed in Manage ›", text)
+            self.assertIn("Health ▲ 2 warnings Show", text)
+            self.assertIn("Recent Nothing yet.", text)
+            self.assertFalse(app.query_one("#daemon-row").display)     # it runs: nothing to say
+            self.assertFalse(app.query_one("#jobs-box").display)
+            self.assertNotIn("pid", text)
+            self.assertTrue(screen_text(app)[-1].strip().startswith("l Lock/Unlock  ^p Commands"))
+            await pilot.click("#svc-remote-link")
+            await pilot.pause()
+            self.assertEqual(app.active_tab(), "remote")
 
         run(FakeBackend(), body)
 
-    def test_health_counts_and_fixing_one_check(self) -> None:
+    def test_a_daemon_that_needs_something_gets_a_row(self) -> None:
+        cases = [({"daemon": {"reachable": False, "why": "no answer"}}, "✕ Not running: no answer Start"),
+                 ({"daemon": {"version": "1.0", "pid": 4}, "daemon_current": False},
+                  "is installed, 1.0 runs Load it")]
+        for status, expected in cases:
+            backend = FakeBackend()
+            backend.status = lambda status=status: status
+
+            async def body(app, pilot, expected=expected):
+                self.assertIn(expected, flat(app))
+
+            with self.subTest(expected=expected):
+                run(backend, body)
+
+    def test_health_opens_and_fixes_one_check(self) -> None:
         backend = FakeBackend()
 
         async def body(app, pilot):
-            text = flat(app)
-            self.assertIn("✓ 5 ok ▲ 2 warnings ✕ 0 failed", text)
-            self.assertIn("▲ daemon pcbridge.service differs", text)
-            self.assertIn("Fix this check f", text)
+            self.assertNotIn("pcbridge.service differs", flat(app))    # closed until asked
+            await pilot.press("f")                                     # and `f` does nothing yet
+            await settle(app, pilot)
             self.assertEqual(backend.doctor_calls, ["doctor"])
+            await pilot.click("#health-run")
+            await pilot.pause()
+            text = flat(app)
+            self.assertIn("▲ daemon: pcbridge.service differs from this version's unit", text)
+            self.assertIn("Health ▲ 2 warnings Hide", text)
+            self.assertIn("f Fix", screen_text(app)[-1])
             await pilot.press("f")
             await settle(app, pilot)
             self.assertEqual(backend.doctor_calls, ["doctor", "doctor pcbridge.service"])
             text = flat(app)
-            self.assertIn("✓ 6 ok ▲ 1 warning ✕ 0 failed", text)
+            self.assertIn("▲ 1 warning", text)
             self.assertNotIn("pcbridge.service differs", text)
             # The remaining warning has no unattended fix: its hint, no button.
-            self.assertIn("fix: sudo apt install tmux", text)
+            self.assertIn("To fix it: sudo apt install tmux", text)
             self.assertFalse(app.query_one("#health-fix").display)
 
         run(backend, body)
 
-    def test_the_logo_follows_jobs_and_errors_and_a_click_shows_the_reason(self) -> None:
+    def test_no_problem_offers_another_check(self) -> None:
+        backend = FakeBackend()
+        backend.checks = [c for c in backend.checks if c["status"] == "ok"]
+
+        async def body(app, pilot):
+            self.assertIn("Health ✓ Everything works Check again", flat(app))
+            await pilot.click("#health-run")
+            await settle(app, pilot)
+            self.assertEqual(backend.doctor_calls, ["doctor", "doctor"])
+
+        run(backend, body)
+
+    def test_the_logo_follows_jobs_and_errors(self) -> None:
         """The clock is held still: a reaction ends on the monotonic clock
         after 1.0-1.6 s and the error's age is read from the wall clock, so on
         a slow runner the reaction had ended (and "12 s ago" had become 15)
@@ -94,17 +128,8 @@ class OverviewTests(unittest.TestCase):
             logo = app.query_one(Logo)
             self.assertEqual(logo.state, "error")
             self.assertIn("✕ ui_click refused · 12 s ago", flat(app))
-            logo.click()
-            await pilot.pause()
-            reason = flat(app)
-            self.assertIn("LAST ERROR ui_click from claude-code was refused at", reason)
-            self.assertIn("USER_ACTIVE: the keyboard was used 3 s ago.", reason)
-            self.assertIn("Activity ›", reason)
+            self.assertTrue(logo.click())
             self.assertFalse(logo.click())   # a reaction is still playing: ignored
-            logo.finish()
-            logo.click()
-            await pilot.pause()
-            self.assertNotIn("LAST ERROR", flat(app))
             logo.finish()
 
             backend.audit_rows = [entry(200, now=now, event="shell_run", client="codex", cmd="ls", exit=0)]
@@ -113,35 +138,17 @@ class OverviewTests(unittest.TestCase):
             await settle(app, pilot)
             self.assertEqual(logo.state, "active")
             text = flat(app)
-            self.assertRegex(text, r"● agent_run · claude · 2m 1[4-9]s")   # the 1 s ticker still runs
-            self.assertIn("JOBS 1 running", text)
-            self.assertIn("7f3a claude Fix the tests", text)
+            self.assertRegex(text, r"● claude is working · 2m 1[4-9]s")   # the 1 s ticker still runs
+            self.assertRegex(text, r"Running \S 7f3a Fix the tests claude 2m 1[4-9]s")
 
         with frozen_clock(now, auditlog, overview_pane, logo_module):
             run(backend, body)
 
-    def test_the_logo_stays_centered_when_the_reason_opens(self) -> None:
-        """2.9.2 centered the logo, its state line and the reason box as one
-        block, so the logo sat at the block's left edge and moved left when
-        the 84-column reason box opened with a click."""
+    def test_the_logo_is_centered(self) -> None:
         async def body(app, pilot):
-            logo = app.query_one(Logo)
-            area = app.query_one("#logo-area")
-            before = logo.region.x
-            middle = area.region.x + area.region.width / 2
-            if logo.glyph == "word":   # the icon is centered together with its text
-                self.assertLessEqual(abs(logo.region.x + logo.region.width / 2 - middle), 1)
-            logo.click()
-            await pilot.pause()
-            self.assertTrue(app.query_one("#logo-reason").has_class("shown"))
-            self.assertEqual(logo.region.x, before)
-            reason = app.query_one("#logo-reason")
-            self.assertLessEqual(abs(reason.region.x + reason.region.width / 2 - middle), 1)
-            logo.finish()
-            logo.click()
-            await pilot.pause()
-            self.assertEqual(logo.region.x, before)
-            logo.finish()
+            logo, row = app.query_one(Logo), app.query_one("#logo-row")
+            middle = row.region.x + row.region.width / 2
+            self.assertLessEqual(abs(logo.region.x + logo.region.width / 2 - middle), 1)
 
         run(FakeBackend(), body)
         run(FakeBackend(), body, size=NARROW)
@@ -155,42 +162,37 @@ class OverviewTests(unittest.TestCase):
              "fix": "", "fixed": False, "fixable": False} for i in range(3)]
 
         async def body(app, pilot):
+            await pilot.click("#health-run")
+            await pilot.pause()
             text = flat(app)
             for i in range(3):
                 self.assertIn(f"finding {i}", text)
             menu = app.query_one("#health-list")
             menu.highlighted = menu.option_count - 1
             await pilot.pause()
-            self.assertIn("finding 2", words_of(app.query_one("#health-detail")))
+            self.assertEqual(app.panes["overview"].selected_check()["detail"], "finding 2")
             await pilot.press("r")          # anything that redraws the list keeps working
             await pilot.press("escape")
             app.panes["overview"]._render_health()
             await pilot.pause()
-            self.assertIn("finding 2", words_of(app.query_one("#health-detail")))
+            self.assertEqual(app.panes["overview"].selected_check()["detail"], "finding 2")
 
         run(backend, body)
 
-    def test_the_narrow_layout_stacks_and_shows_the_icon(self) -> None:
+    def test_a_small_terminal_drops_the_logo_and_wraps_the_findings(self) -> None:
         backend = FakeBackend()
-        backend.checks = backend.checks + [
-            {"group": "agents", "name": f"tool {i}", "status": "warn", "detail": f"missing {i}",
-             "fix": "", "fixed": False, "fixable": False} for i in range(2)]
+        long = "a finding whose explanation is longer than one line of a small terminal, to the last word"
+        backend.checks = [{"group": "agents", "name": "tool", "status": "warn", "detail": long,
+                           "fix": "", "fixed": False, "fixable": False}]
 
         async def body(app, pilot):
-            rows = screen_text(app)
-            self.assertTrue(all(len(r) == 80 for r in rows))
-            self.assertEqual(app.query_one(Logo).glyph, "icon")
-            self.assertIn("below 96 columns the wordmark gives way to the icon",
-                          words_of(app.query_one("#logo-side")))
-            text = flat(app)
-            self.assertIn("+2 more · Show all warnings ›", text)
-            await pilot.click("#health-more")
+            self.assertFalse(app.query_one("#logo-row").display)
+            await pilot.click("#health-run")
             await pilot.pause()
-            self.assertIn("missing 1", flat(app))
-            self.assertNotIn("1-9 Tabs", rows[-1])
-            self.assertIn("? Help  q Quit", rows[-1])
+            self.assertIn(long, flat(app))
+            self.assertIn("? Help  q Quit", screen_text(app)[-1])
 
-        run(backend, body, size=NARROW)
+        run(backend, body, size=(60, 24))
 
     def test_logo_state_rules(self) -> None:
         now = time.time()

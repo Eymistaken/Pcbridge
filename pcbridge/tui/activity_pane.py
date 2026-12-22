@@ -1,55 +1,48 @@
-"""The Activity tab: what was done through pcbridge, from the audit log.
+"""Activity › Actions: what was done through pcbridge, from the audit log.
 
 Newest first, read from the end of `audit.log` (and its rotated `.1`) a
 page at a time in a worker, so a full log never slows the screen. Nothing
 new is stored: the view only reads what the tools already record, and the
 log never held contents (the command but not its output, the path but not
-the file).
+the file). Enter opens an entry as it was written.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, DataTable, Static
+from textual.containers import Horizontal, Vertical
+from textual.widgets import DataTable, Static
 
 from . import auditlog
 from .pane import Pane, while_mounted
 from .theme import PALETTE
-from .widgets import SectionTitle, Segmented, key_label
+from .widgets import Button, FitTable, Segmented
 
 PAGE = 22
 
 CSS = """
-ActivityPane .filter-row {
-    height: 1;
+ActivityPane .filters {
+    height: auto;
+    margin-bottom: 1;
 }
-ActivityPane .filter-row .label {
-    width: 8;
-    color: $pb-muted;
+ActivityPane #activity-kind {
+    margin-bottom: 1;
 }
-ActivityPane #activity-totals {
-    height: 1;
-    color: $pb-dim;
-    margin: 1 0;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
+.short ActivityPane #activity-kind {
+    margin-bottom: 0;
 }
 ActivityPane #activity-table {
     height: 1fr;
 }
-ActivityPane #activity-entry {
-    height: 9;
-}
-ActivityPane #entry-json {
-    height: 1fr;
-    background: $pb-box;
-    padding: 0 1;
+ActivityPane #activity-error {
+    height: auto;
+    color: $pb-error;
 }
 ActivityPane #entry-nav {
     height: 1;
@@ -60,17 +53,12 @@ ActivityPane #entry-page {
     color: $pb-muted;
     padding: 0 1;
 }
-ActivityPane #entry-fill {
-    width: 1fr;
-}
 """
 
-KIND_TOKENS = {"desktop": "kind-desktop", "shell": "kind-shell", "file": "kind-file",
-               "agent": "kind-agent", "remote": "kind-remote"}
 RESULT_TOKENS = {"refused": "error", "failed": "error", "stopped": "warning"}
 
 
-class ActivityTable(DataTable, inherit_bindings=False):
+class ActivityTable(FitTable, inherit_bindings=False):
     """The table without its own Page Up / Page Down: those page the log."""
 
     BINDINGS = [b for b in DataTable.BINDINGS
@@ -81,20 +69,21 @@ def day_label(ts: str, now: float | None = None) -> str:
     day = ts[:10]
     now = time.time() if now is None else now
     if day == time.strftime("%Y-%m-%d", time.localtime(now)):
-        return "TODAY"
+        return "Today"
     if day == time.strftime("%Y-%m-%d", time.localtime(now - 86400)):
-        return "YESTERDAY"
+        return "Yesterday"
     return day
 
 
 def result_text(result: str) -> Text:
-    return Text(result, style=PALETTE[RESULT_TOKENS.get(result, "ok" if result in ("ok", "exit 0")
-                                                         else "muted")])
+    return Text(result, style=PALETTE[RESULT_TOKENS.get(result, "dim" if result in ("ok", "exit 0")
+                                                         else "text")])
 
 
 class ActivityPane(Pane):
-    FOOTER = [("k", "Kind", "key:k"), ("c", "Client", "key:c"),
-              ("pgup/pgdn", "Newer/Older", "key:pagedown"), ("y", "Copy", "key:y")]
+    FOOTER = [("enter", "Details", "key:enter"), ("pgdn", "Older", "key:pagedown"),
+              ("pgup", "Newer", "key:pageup"), ("k", "Kind", "key:k"), ("c", "App", "key:c"),
+              ("y", "Copy", "key:y")]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -103,41 +92,29 @@ class ActivityPane(Pane):
         self.client = "all"
         self.entries: list[auditlog.Entry] = []
         self.more = False
-        self.totals: auditlog.Totals | None = None
         self.loaded = False
         self._request = 0
 
     def compose(self) -> ComposeResult:
-        with Horizontal(classes="filter-row"):
-            yield Static("Kind", classes="label")
-            yield Segmented([("all", "All")] + [(k, auditlog.KIND_LABELS[k]) for k in auditlog.KINDS],
+        with Vertical(classes="filters"):
+            yield Segmented([("all", "Everything")] + [(k, auditlog.KIND_LABELS[k]) for k in auditlog.KINDS],
                             id="activity-kind")
-        with Horizontal(classes="filter-row"):
-            yield Static("Client", classes="label")
-            yield Segmented([("all", "All")], id="activity-client")
-        yield Static("Reading the audit log…", id="activity-totals")
-        yield ActivityTable(id="activity-table", cursor_type="row")
-        with Vertical(id="activity-entry"):
-            yield SectionTitle("Entry", "as written, one JSON line · contents are never recorded",
-                               id="entry-title")
-            with VerticalScroll(id="entry-json"):
-                yield Static("", id="entry-text")
-            with Horizontal(id="entry-nav"):
-                yield Button("‹ Newer", id="entry-newer", compact=True)
-                yield Static("", id="entry-page")
-                yield Button("Older ›", id="entry-older", compact=True)
-                yield Static("", id="entry-fill")
-                yield Button(key_label("Copy line", "y"), id="entry-copy", compact=True)
+            yield Segmented([("all", "Every app")], id="activity-client")
+        yield Static("", id="activity-error")
+        yield ActivityTable(flex="WHAT", drop=("KIND", "CLIENT"), id="activity-table", show_header=False)
+        with Horizontal(id="entry-nav"):
+            yield Button("‹ Newer", id="entry-newer", compact=True)
+            yield Static("", id="entry-page")
+            yield Button("Older ›", id="entry-older", compact=True)
 
     def on_mount(self) -> None:
-        self.query_one("#activity-table", DataTable).add_columns(
-            "TIME", "CLIENT", "KIND", "EVENT", "WHAT", "RESULT")
+        self.query_one("#activity-error").display = False
+        self.query_one("#activity-table", DataTable).add_columns("TIME", "CLIENT", "KIND", "WHAT", "RESULT")
 
     def shown(self) -> None:
         if not self.loaded:
             self.loaded = True
             self.load()
-            self._totals_worker()
 
     def config_changed(self) -> None:
         if self.loaded:
@@ -158,8 +135,7 @@ class ActivityPane(Pane):
     def load(self) -> None:
         cfg = getattr(self.app, "cfg", None)
         if cfg is None:
-            self.query_one("#activity-totals", Static).update(
-                "The config does not load; the audit log's place is in it.")
+            self._error("The config does not load; the audit log's place is in it.")
             return
         self._request += 1
         self._page_worker(cfg, self.page, self.keep(), self._request)
@@ -173,46 +149,21 @@ class ActivityPane(Pane):
             entries, more, error = [], False, str(exc)
         self.app.post(self._page_loaded, entries, more, error, request)
 
-    @work(thread=True, group="activity-totals")
-    def _totals_worker(self) -> None:
-        cfg = getattr(self.app, "cfg", None)
-        if cfg is None:
-            return
-        try:
-            totals = self.app.backend.audit_totals(cfg)
-        except Exception:  # noqa: BLE001 - the totals are a detail
-            return
-        self.app.post(self._totals_loaded, totals)
-
-    @while_mounted
-    def _totals_loaded(self, totals: auditlog.Totals) -> None:
-        self.totals = totals
-        self._render_totals()
-        self._render_nav()
-
-    def _render_totals(self) -> None:
-        line = "Newest first, read from the end of audit.log"
-        t = self.totals
-        if t is not None:
-            line += f" · {t.entries:,} entries"
-            if t.first:
-                line += f" since {t.first}"
-            limit = int(getattr(self.app.cfg, "audit_max_bytes", 0) or 0) if self.app.cfg else 0
-            if limit:
-                line += f" · {t.size / 1e6:.1f} of {limit / 1e6:.0f} MB before it rotates"
-        self.query_one("#activity-totals", Static).update(line)
+    def _error(self, text: str) -> None:
+        line = self.query_one("#activity-error", Static)
+        line.update(f"✕ {text}" if text else "")
+        line.display = bool(text)
 
     @while_mounted
     def _page_loaded(self, entries: list, more: bool, error: str, request: int) -> None:
         if request != self._request:
             return
         if error:
-            self.query_one("#activity-totals", Static).update(
-                Text(f"✕ The audit log could not be read: {error}", style=PALETTE["error"]))
+            self._error(f"The audit log could not be read: {error}")
             return
+        self._error("")
         self.entries = entries
         self.more = more
-        self._render_totals()
         self._render_clients()
         self.fill()
         self._render_nav()
@@ -226,45 +177,34 @@ class ActivityPane(Pane):
         if self.client != "all" and self.client not in top:
             top.insert(0, self.client)
         self.query_one("#activity-client", Segmented).set_options(
-            [("all", "All")] + [(n, n[:16]) for n in top], self.client)
+            [("all", "Every app")] + [(n, n) for n in top], self.client)
 
     def fill(self) -> None:
-        table = self.query_one("#activity-table", DataTable)
+        table = self.query_one("#activity-table", ActivityTable)
         table.clear()
         day = None
         for i, e in enumerate(self.entries):
             label = day_label(e.ts)
             if label != day:
                 day = label
-                table.add_row(Text(label, style=f"bold {PALETTE['muted']}"), "", "", "", "", "",
-                              key=f"day:{i}")
-            kind = Text(e.kind, style=PALETTE[KIND_TOKENS.get(e.kind, "muted")])
-            table.add_row(e.ts[11:19], Text((e.client or "local")[:18], style=PALETTE["muted"]), kind,
-                          e.event, Text(e.what()[:44], style=PALETTE["dim"]), result_text(e.result),
-                          key=str(i))
+                table.add_row("", "", "", Text(label, style=f"bold {PALETTE['muted']}"), "", key=f"day:{i}")
+            table.add_row(Text(e.ts[11:19], style=PALETTE["dim"]),
+                          Text(e.client or "local", style=PALETTE["muted"]),
+                          Text(e.kind, style=PALETTE["dim"]),
+                          Text(e.event).append(f"  {e.what()}", style=PALETTE["dim"]),
+                          result_text(e.result), key=str(i))
         if not self.entries:
-            table.add_row(Text("Nothing recorded here." if self.page == 0 else "No older entry.",
-                               style=PALETTE["dim"]), "", "", "", "", "")
+            table.add_row("", "", "", Text("Nothing here yet." if self.page == 0 else "No older entry.",
+                                           style=PALETTE["dim"]), "")
+        table.fit()
         first = next((r for r, k in enumerate(table.rows) if not str(k.value).startswith("day:")), 0)
         table.move_cursor(row=first)
-        self.show_entry(0 if self.entries else None)
 
     def _render_nav(self) -> None:
-        shown = len(self.entries)
-        text = f"page {self.page + 1} · {shown} shown"
-        filtered = self.kind != "all" or self.client != "all"
-        if self.totals is not None and not filtered:
-            text = f"page {self.page + 1} · {shown} of {self.totals.entries:,}"
-        self.query_one("#entry-page", Static).update(text)
+        self.query_one("#entry-page", Static).update(f"page {self.page + 1}")
         self.query_one("#entry-newer", Button).disabled = self.page == 0
         self.query_one("#entry-older", Button).disabled = not self.more
-
-    def show_entry(self, index: int | None) -> None:
-        text = self.query_one("#entry-text", Static)
-        if index is None or index >= len(self.entries):
-            text.update("")
-            return
-        text.update(Text(self.entries[index].raw, style=PALETTE["text"]))
+        self.query_one("#entry-nav").display = self.page > 0 or self.more
 
     def selected(self) -> auditlog.Entry | None:
         table = self.query_one("#activity-table", DataTable)
@@ -273,11 +213,14 @@ class ActivityPane(Pane):
         key = str(table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value)
         return self.entries[int(key)] if key.isdigit() and int(key) < len(self.entries) else None
 
-    @on(DataTable.RowHighlighted, "#activity-table")
-    def _row(self, event: DataTable.RowHighlighted) -> None:
-        key = str(event.row_key.value) if event.row_key else ""
-        if key.isdigit():
-            self.show_entry(int(key))
+    @on(DataTable.RowSelected, "#activity-table")
+    def press_enter(self) -> None:
+        e = self.selected()
+        if e is not None:
+            from .dialogs import TextView
+
+            self.app.push_screen(TextView(f"{e.event} · {e.ts.replace('T', ' ')}",
+                                          json.dumps(e.data, indent=2, ensure_ascii=False)))
 
     # -- filters and pages ----------------------------------------------------------
 
@@ -311,7 +254,6 @@ class ActivityPane(Pane):
             self.page -= 1
             self.load()
 
-    @on(Button.Pressed, "#entry-copy")
     def press_y(self) -> None:
         e = self.selected()
         if e is None:

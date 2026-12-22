@@ -1,6 +1,5 @@
-"""The Agents & Jobs tab: the job table and its filter, one job's details
-and output, Cancel asked inline, the full output, and the agents with the
-default agent, which saves at once to a throwaway config."""
+"""The Jobs tab: the job table and its filter, one job's details
+and output, Cancel asked inline, the full output; and Settings › Agents, which saves at once to a throwaway config."""
 
 from __future__ import annotations
 
@@ -23,7 +22,7 @@ from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from pcbridge.tui.dialogs import TextView  # noqa: E402
 from tests.contracts.test_settings import example_config  # noqa: E402
 from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, frozen_clock, screen_text,  # noqa: E402
-                                     settle, words_of)
+                                     settle, show, words_of)
 from tests.contracts.test_tui_desktop import FileBackend  # noqa: E402
 from textual.widgets import DataTable  # noqa: E402
 
@@ -76,13 +75,12 @@ class JobsBackend(FakeBackend):
         return True
 
 
-def run_app(test, backend, body, size=SIZE, now: float = NOW) -> None:
+def run_app(test, backend, body, size=SIZE, now: float = NOW, page: str = "jobs") -> None:
     async def go():
         app = PcbridgeApp(backend)
         async with app.run_test(size=size) as pilot:
             await settle(app, pilot)
-            await pilot.press("3")
-            await settle(app, pilot)
+            await show(app, pilot, page)
             await body(app, pilot)
 
     with frozen_clock(now, jobs_pane):
@@ -96,18 +94,16 @@ def rows(app) -> list[str]:
 class JobsTabTests(unittest.TestCase):
     def test_running_jobs_and_the_selected_one(self) -> None:
         async def body(app, pilot):
+            app.query_one("#jobs-filter").value = "running"
+            await settle(app, pilot)
             self.assertEqual(rows(app), [RUNNING])
-            text = flat(app)
-            self.assertIn("[ Running 1 Recent All ]", text)
-            self.assertIn("7f3a claude opus prompt of 7f3a9c", text)
+            self.assertRegex(flat(app), r"running prompt of 7f3a9c claude 2m 14s 7f3a")
             detail = words_of(app.query_one("#job-detail"))
-            self.assertIn("Prompt the whole prompt of 7f3a9c", detail)
-            self.assertIn("Folder /home/u/project", detail)
-            self.assertRegex(detail, r"Started today \d\d:\d\d · by claude\.ai")
-            self.assertIn("Session sess-1234", detail)
+            self.assertIn("the whole prompt of 7f3a9c", detail)
+            self.assertRegex(detail, r"today \d\d:\d\d · by claude\.ai · opus · /home/u/project")
             self.assertIn("line 39 of 7f3a9c", detail)
             self.assertIn("Cancel c", detail)
-            self.assertIn("↑↓ Job  c Cancel  o Output  d Default agent", screen_text(app)[-1])
+            self.assertIn("c Cancel  o Full output", screen_text(app)[-1])
 
         run_app(self, JobsBackend(), body)
 
@@ -124,12 +120,12 @@ class JobsTabTests(unittest.TestCase):
 
         async def body(app, pilot):
             detail = words_of(app.query_one("#job-detail"))
-            self.assertIn("Started today 23:57 · by claude.ai", detail)
+            self.assertIn("today 23:57 · by claude.ai", detail)
             jobs_pane.time.wall = before + 2   # the frozen clock moves past midnight
             app.panes["jobs"].show_detail()
             await settle(app, pilot)
             detail = words_of(app.query_one("#job-detail"))
-            self.assertIn("Started 2026-11-14 23:57 · by claude.ai", detail)
+            self.assertIn("2026-11-14 23:57 · by claude.ai", detail)
 
         run_app(self, JobsBackend(now=before), body, now=before)
 
@@ -183,20 +179,15 @@ class JobsTabTests(unittest.TestCase):
 
     def test_the_agents_and_their_settings(self) -> None:
         async def body(app, pilot):
-            text = words_of(app.query_one("#agents-col"))
-            self.assertIn("Used by agent_run when a call names neither an agent nor a model", text)
-            menu = app.query_one("#agents-list")
-            agents = [str(menu.get_option_at_index(i).prompt) for i in range(menu.option_count)]
-            self.assertEqual(agents, ["● claude  3 models · default", "○ codex  1 model"])
-            self.assertIn("opus", text)
-            self.assertIn("Every setting of claude in Advanced ›", text)
+            self.assertIn("claude opus, sonnet, haiku", flat(app))
+            switches = {s.name: s.value for s in app.query(".agent-enabled")}
+            self.assertEqual(switches, {"claude": True, "codex": False})
             self.assertEqual(app.query_one("#default-agent").value, "claude")
             await pilot.click("#agent-advanced")
             await settle(app, pilot)
             self.assertEqual(app.active_tab(), "advanced")
 
-
-        run_app(self, JobsBackend(), body)
+        run_app(self, JobsBackend(), body, page="agents")
 
     def test_the_default_agent_saves_at_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,15 +203,19 @@ class JobsTabTests(unittest.TestCase):
                 await settle(app, pilot)
                 self.assertEqual(tomllib.loads(path.read_text())["default_agent"], other)
                 self.assertEqual(app.restart_due, 1)
+                switch = next(s for s in app.query(".agent-enabled") if s.name == other)
+                switch.toggle()
+                await settle(app, pilot)
+                self.assertIs(tomllib.loads(path.read_text())["agents"][other]["enabled"], switch.value)
 
             with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items()
                                               if not k.startswith("PCBRIDGE_")}, clear=True):
-                run_app(self, FileBackend(path), body)
+                run_app(self, FileBackend(path), body, page="agents")
 
     def test_the_tab_at_80_columns(self) -> None:
         async def body(app, pilot):
             self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-            self.assertIn("JOBS", flat(app))
+            self.assertIn("Job 7f3a", flat(app))
 
         run_app(self, JobsBackend(), body, size=NARROW)
 

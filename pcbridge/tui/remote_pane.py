@@ -1,7 +1,7 @@
-"""The Remote tab: the tunnel, the public address, access, and the remote apps
-that hold OAuth tokens.
+"""Connections › Remote: the tunnel, the public address, access, and the remote
+apps that hold OAuth tokens.
 
-Four numbered sections. The tunnel's switch opens Tailscale Funnel (it asks
+The tunnel's switch opens Tailscale Funnel (it asks
 first: that exposes this machine) and closes it at once. A remote app is one
 name (ChatGPT, Gemini, ...) with every registration it made; revoking it
 deletes them all with their tokens, so its next call fails and it has to
@@ -21,120 +21,56 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Input, Static, Switch
+from textual.widgets import DataTable, Input, Static, Switch
 
 from .. import remotepassword as rp
 from .dialogs import Confirm, ShowOnce
 from .pane import ScrollPane, while_mounted
 from .theme import PALETTE
-from .widgets import CheckLine, RestartBanner, SectionTitle, Segmented, key_label
+from .desktop_pane import item_text
+from .widgets import Button, CheckLine, FitTable, SectionTitle, Segmented, key_label
 
 CSS = """
-RemotePane .two {
-    height: auto;
-}
-RemotePane #remote-left {
-    width: 1fr;
-    height: auto;
-}
-RemotePane #remote-right {
-    width: 1fr;
-    height: auto;
-    margin-left: 4;
-}
-RemotePane.narrow .two {
-    layout: vertical;
-}
-RemotePane.narrow #remote-right {
-    margin-left: 0;
-}
-RemotePane #tunnel-row {
-    height: auto;
-}
-RemotePane #tunnel-row Switch {
-    margin-right: 2;
-}
-RemotePane #tunnel-text {
-    width: 1fr;
-}
-RemotePane #address-row {
-    height: 1;
-    margin-top: 1;
-}
 RemotePane #address {
     width: 1fr;
-    background: $pb-input;
-    padding: 0 1;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
-RemotePane #address-row Button {
-    margin-left: 1;
-}
-RemotePane #copied {
-    height: 1;
-}
-RemotePane .kv {
     height: auto;
-    margin-top: 1;
+    color: $pb-accent;
 }
-RemotePane .kv .label {
-    width: 14;
+RemotePane #remote-profile {
+    margin-bottom: 1;
+}
+RemotePane #remote-status {
+    height: auto;
     color: $pb-muted;
 }
-RemotePane .kv .value {
-    width: 1fr;
-}
-RemotePane #password-replace {
-    margin-left: 1;
-}
-RemotePane #profile-notes {
-    padding-left: 14;
-    height: auto;
-}
-RemotePane #remote-apps {
-    height: auto;
-}
-RemotePane #apps-table {
-    height: auto;
-    max-height: 12;
-}
 RemotePane #apps-confirm {
-    height: 1;
+    height: auto;
+    margin-top: 1;
     display: none;
 }
 RemotePane #apps-confirm.shown {
     display: block;
 }
 RemotePane #apps-confirm-text {
-    width: auto;
-    max-width: 30;
-    padding-right: 1;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
+    width: 1fr;
+    height: auto;
 }
 RemotePane #apps-actions {
-    height: 1;
+    height: auto;
     margin-top: 1;
-}
-RemotePane #apps-actions-fill {
-    width: 1fr;
-}
-RemotePane #stale-rule {
-    color: $pb-dim;
 }
 """
 
 PROFILE_NOTES = {
-    "same": "follow the local profile ({local})",
-    "full": "every tool",
-    "core": "no desktop tools: agents, jobs, shell, files, tmux, status",
-    "desktop": "the desktop tools plus job and status tools",
-    "readonly": "only tools that change nothing",
+    "same": "The same tools as on this computer ({local})",
+    "full": "Every tool",
+    "core": "No desktop tools: agents, jobs, shell, files, tmux, status",
+    "desktop": "The desktop tools plus job and status tools",
+    "readonly": "Only tools that change nothing",
 }
 
-CLAUDE_AI = ("In claude.ai: Settings › Connectors › Add custom connector, paste the address, then "
-             "type the remote password on the approval page. ChatGPT and Gemini work the same way.")
+HOW_TO = ("To connect an app, add a custom connector with the address above (in claude.ai: Settings › "
+          "Connectors), then type the remote password on the page that opens.")
 
 
 class LoginScreen(ModalScreen["str | None"]):
@@ -212,7 +148,7 @@ class PasswordScreen(ModalScreen["tuple[str, bool, bool] | None"]):
                              "never use it.", classes="dialog-text")
             yield Button(key_label("Generate a passphrase, six words", "g"), id="pw-generate",
                          classes="primary", compact=True)
-            yield Static(Text("─── or type your own " + "─" * 38, style=PALETTE["rule"]), classes="dialog-row")
+            yield Static(Text("or type your own", style=PALETTE["dim"]), classes="dialog-row")
             with Horizontal(classes="dialog-row"):
                 yield Static("New", classes="label")
                 yield Input(placeholder=f"at least {rp.MIN_LENGTH} characters", password=True,
@@ -297,8 +233,8 @@ def row_id(name: str) -> str:
 
 
 class RemotePane(ScrollPane):
-    FOOTER = [("t", "Tunnel on/off", "key:t"), ("y", "Copy address", "key:y"),
-              ("p", "Password", "key:p"), ("x", "Revoke", "key:x")]
+    FOOTER = [("t", "On/Off", "key:t"), ("y", "Copy address", "key:y"),
+              ("p", "Password", "key:p"), ("x", "Sign out an app", "key:x")]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -311,55 +247,35 @@ class RemotePane(ScrollPane):
         self.quiet = False
 
     def compose(self) -> ComposeResult:
-        yield RestartBanner()
-        with Horizontal(classes="two"):
-            with Vertical(id="remote-left"):
-                yield SectionTitle("1  Tunnel", classes="first")
-                with Horizontal(id="tunnel-row"):
-                    yield Switch(id="tunnel-switch")
-                    yield Static("Reading the tunnel…", id="tunnel-text")
-                yield Static("The tunnel never starts at login: the service listens on 127.0.0.1, the "
-                             "tunnel is what exposes this machine.", classes="hint")
-                yield SectionTitle("2  Address")
-                with Horizontal(id="address-row"):
-                    yield Static("", id="address")
-                    yield Button(key_label("Copy", "y"), id="address-copy", compact=True)
-                yield Static("", id="copied")
-                yield Static(CLAUDE_AI, classes="muted")
-            with Vertical(id="remote-right"):
-                yield SectionTitle("3  Access", classes="first")
-                with Horizontal(classes="kv"):
-                    yield Static("Password", classes="label")
-                    yield Static("", id="password-state", classes="value")
-                    yield Button(key_label("Replace…", "p"), id="password-replace", compact=True)
-                with Horizontal(classes="kv"):
-                    yield Static("Remote tools", classes="label")
-                    yield Segmented([(p, p) for p in ("same", "full", "core", "desktop", "readonly")],
-                                    id="remote-profile")
-                yield Static("", id="profile-notes", classes="muted")
-        with Vertical(id="remote-apps"):
-            yield SectionTitle("4  Connected apps", id="apps-title")
-            yield Static("", id="remote-status", classes="muted")
-            yield DataTable(id="apps-table", cursor_type="row")
+        with Vertical(classes="page"):
+            with Horizontal(classes="item"):
+                yield Static("Reading the tunnel…", id="tunnel-text", classes="item-text")
+                yield Switch(id="tunnel-switch")
+            with Horizontal(classes="item"):
+                yield Static("Address", classes="item-name")
+                yield Static("", id="address")
+                yield Button(key_label("Copy", "y"), id="address-copy", compact=True)
+            with Horizontal(classes="item"):
+                yield Static("Password", classes="item-name")
+                yield Static("", id="password-state", classes="item-text")
+                yield Button(key_label("Replace…", "p"), id="password-replace", compact=True)
+            yield Static("", id="profile-notes")
+            yield Segmented([(p, p) for p in ("same", "full", "core", "desktop", "readonly")],
+                            id="remote-profile")
+            yield SectionTitle("Signed-in apps", id="apps-title")
+            yield Static("", id="remote-status")
+            yield FitTable(flex="NAME", drop=("TOKEN ENDS", "LAST CONNECTED"), least=16, id="apps-table")
             with Horizontal(id="apps-confirm"):
                 yield Static("", id="apps-confirm-text")
-                yield Button("Revoke", id="apps-confirm-yes", classes="danger", compact=True)
+                yield Button("Sign it out", id="apps-confirm-yes", classes="danger", compact=True)
                 yield Button("Keep", id="apps-confirm-no", compact=True)
             with Horizontal(id="apps-actions"):
                 yield Button("Clean up", id="stale-cleanup", compact=True)
-                yield Static("", id="apps-actions-fill")
-                yield Button("Revoke every app…", id="remote-revoke-all", classes="quiet",
-                             compact=True)
-            yield Static("", id="stale-rule")
+                yield Button("Sign out every app…", id="remote-revoke-all", classes="quiet", compact=True)
 
     def on_mount(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
-        self.query_one("#apps-table", DataTable).add_columns(
-            "NAME", "LIVE", "REGISTERED", "LAST CONNECTED", "TOKEN ENDS", " ")
+        self.query_one("#apps-table", DataTable).add_columns("NAME", "LAST CONNECTED", "TOKEN ENDS", " ")
         self.reload()
-
-    def on_resize(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
 
     def config_changed(self) -> None:
         self.reload()
@@ -385,13 +301,12 @@ class RemotePane(ScrollPane):
         self.info = info
         self.has_password = info.get("has_password", True)
         self._render_tunnel(bool(info.get("tunnel")))
-        self.query_one("#address", Static).update(info.get("url") or "not set (public_url)")
+        self.query_one("#address", Static).update(info.get("url") or "Not set: public_url in All settings")
         password = Text()
         if self.has_password:
-            password.append("✓ set", style=PALETTE["ok"])
-            password.append(" · stored as a hash", style=PALETTE["muted"])
+            password.append("✓ Set", style=PALETTE["ok"])
         else:
-            password.append("not set: remote access is off", style=PALETTE["warning"])
+            password.append("Not set. Remote access needs one.", style=PALETTE["warning"])
         self.query_one("#password-state", Static).update(password)
         replace = self.query_one("#password-replace", Button)
         replace.label = key_label("Replace…" if self.has_password else "Create…", "p")
@@ -413,64 +328,52 @@ class RemotePane(ScrollPane):
         switch.value = is_open
         switch.disabled = self.busy
         self.call_after_refresh(self._unquiet)
-        out = Text()
-        if is_open:
-            out.append("◉ Open", style=f"bold {PALETTE['warning']}")
-            out.append("\nTailscale Funnel · reachable from the internet", style=PALETTE["muted"])
-        else:
-            out.append("○ Closed", style=f"bold {PALETTE['muted']}")
-            out.append("\nRemote apps cannot reach pcbridge. Local clients are not affected.",
-                       style=PALETTE["muted"])
-        self.query_one("#tunnel-text", Static).update(out)
+        self.query_one("#tunnel-text", Static).update(item_text(
+            "Remote access",
+            "◉ On. Apps on the internet can reach this computer with the password." if is_open else
+            "Off. Only apps on this computer can use pcbridge. It never turns on by itself."))
 
     def _render_profile_notes(self, setting: str) -> None:
         counts = self.info.get("profile_counts") or {}
         local = getattr(self.app.cfg, "tools_profile", "full") if self.app.cfg is not None else "full"
-        out = Text()
         effective = local if setting == "same" else setting
         note = PROFILE_NOTES.get(setting, "").format(local=local)
-        out.append(f"{setting}: {note}")
-        if effective in counts:
-            out.append(f", {counts[effective]} tools")
-        out.append(". Applies to the static token too.")
-        self.query_one("#profile-notes", Static).update(out)
+        count = f", {counts[effective]} tools" if effective in counts else ""
+        self.query_one("#profile-notes", Static).update(
+            item_text("Tools for remote apps", f"{note}{count}."))
 
     def _render_apps(self, info: dict) -> None:
         from ..remoteclients import describe_expiry
 
         groups = info.get("clients", [])
-        table = self.query_one("#apps-table", DataTable)
+        table = self.query_one("#apps-table", FitTable)
         table.clear()
         self.rows = {}
-        n = len(groups)
-        self.query_one("#apps-title", SectionTitle).set(
-            extra=f"{n} app{'s' if n != 1 else ''} hold{'s' if n == 1 else ''} tokens" if n else "")
         lines = []
-        if not self.has_password:
-            lines.append("No password is set, so the approval page refuses every app and the tunnel "
-                         "does not open. Local clients do not need one.")
-        if info.get("static_token"):
-            lines.append("The static token (auth.static_token) is not an app and is not listed: anyone "
-                         "who has it can call pcbridge. Replace it in Advanced.")
         if not groups:
-            lines.insert(0, "No remote app holds a token.")
-        self.query_one("#remote-status", Static).update("\n".join(lines))
+            lines.append(HOW_TO if self.has_password else "Set a password first, then turn remote access on.")
+        if info.get("static_token"):
+            lines.append("A static token is set too: whoever has it can use pcbridge.")
+        status = self.query_one("#remote-status", Static)
+        status.update("\n\n".join(lines))
+        status.display = bool(lines)
         for g in groups:
             rid = row_id(g["name"])
             self.rows[rid] = g
-            registered = Text(str(g["registrations"]))
-            if g.get("stale"):
-                registered.append(f" ({g['stale']} stale)", style=PALETTE["warning"])
-            table.add_row(Text(g["name"], style="bold"), str(g["connected"]), registered, g["last"],
-                          describe_expiry(g["expires"]), Text("Revoke", style=PALETTE["error"]), key=rid)
+            table.add_row(Text(g["name"], style="bold"), Text(g["last"], style=PALETTE["muted"]),
+                          Text(describe_expiry(g["expires"]), style=PALETTE["muted"]),
+                          Text("Sign out", style=PALETTE["error"]), key=rid)
         table.display = bool(groups)
+        table.fit()
         stale = int(info.get("stale") or 0)
         cleanup = self.query_one("#stale-cleanup", Button)
-        cleanup.label = f"Clean up {stale} stale registration{'s' if stale != 1 else ''}"
-        cleanup.disabled = self.busy or not stale
-        self.query_one("#stale-rule", Static).update(
-            "no token, registered 30 days ago or more; live sessions stay")
-        self.query_one("#remote-revoke-all", Button).disabled = self.busy or not info.get("registrations")
+        cleanup.label = f"Clean up {stale} old registration{'s' if stale != 1 else ''}"
+        cleanup.disabled = self.busy
+        cleanup.display = bool(stale)
+        cleanup.tooltip = "They hold no token and are 30 days old or more."
+        every = self.query_one("#remote-revoke-all", Button)
+        every.disabled = self.busy
+        every.display = bool(info.get("registrations"))
 
     # -- tunnel --------------------------------------------------------------------
 
@@ -512,7 +415,7 @@ class RemotePane(ScrollPane):
         self.busy = True
         self.query_one("#tunnel-switch", Switch).disabled = True
         self.query_one("#tunnel-text", Static).update(
-            Text("Opening the tunnel…" if on else "Closing the tunnel…", style=PALETTE["working"]))
+            item_text("Remote access", "Turning on…" if on else "Turning off…"))
         self._tunnel_worker(on)
 
     @work(thread=True, exclusive=True, group="remote-tunnel")
@@ -537,13 +440,11 @@ class RemotePane(ScrollPane):
         url = self.info.get("url")
         if not url:
             return
-        copied = self.query_one("#copied", Static)
         if self.app.backend.copy_text(url):
-            copied.update(Text("✓ copied to the clipboard", style=PALETTE["ok"]))
+            self.app.notify("Address copied.")
         else:
             self.app.copy_to_clipboard(url)
-            copied.update(Text("Asked the terminal to copy it (OSC 52); check that it arrived.",
-                               style=PALETTE["muted"]))
+            self.app.notify("Asked the terminal to copy it (OSC 52); check that it arrived.")
 
     # -- access --------------------------------------------------------------------
 
@@ -621,7 +522,7 @@ class RemotePane(ScrollPane):
 
     @on(DataTable.CellSelected, "#apps-table")
     def _cell(self, event: DataTable.CellSelected) -> None:
-        if event.coordinate.column == 5:
+        if event.coordinate.column == 3:
             self.ask_revoke(str(event.cell_key.row_key.value))
 
     def press_x(self) -> None:
@@ -635,7 +536,7 @@ class RemotePane(ScrollPane):
             return
         self.revoking = rid
         self.query_one("#apps-confirm-text", Static).update(
-            Text(f"{g['name']}: sign it out?", style=PALETTE["warning"]))
+            Text(f"Sign {g['name']} out?", style=PALETTE["warning"]))
         self.query_one("#apps-confirm").add_class("shown")
         self.query_one("#apps-confirm-no", Button).focus()
 

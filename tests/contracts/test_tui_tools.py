@@ -1,4 +1,4 @@
-"""The Tools tab of the terminal UI with the real catalog of a `core`
+"""Settings › Tools of the terminal UI with the real catalog of a `core`
 profile: search as you type, the offered-only filter, details on click.
 """
 
@@ -16,9 +16,9 @@ sys.path.insert(0, str(ROOT))
 
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from tests.contracts.test_toolcatalog import catalog  # noqa: E402
-from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle,  # noqa: E402
+from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle, show,  # noqa: E402
                                      words_of)
-from textual.widgets import DataTable, TabbedContent  # noqa: E402
+from textual.widgets import DataTable  # noqa: E402
 
 CORE = catalog("core", enabled=True)
 
@@ -38,8 +38,7 @@ class ToolsTabTests(unittest.TestCase):
             app = PcbridgeApp(CatalogBackend())
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                await pilot.click("#--content-tab-tools")
-                await settle(app, pilot)
+                await show(app, pilot, "tools")
                 await body(app, pilot)
 
         asyncio.run(go())
@@ -47,10 +46,8 @@ class ToolsTabTests(unittest.TestCase):
     def test_every_tool_is_listed_with_the_profile_count(self) -> None:
         async def body(app, pilot):
             self.assertEqual(len(rows(app)), 42)
-            self.assertIn("42 shown · 24 of 42 offered locally", str(app.query_one("#tools-count").render()))
-            text = flat(app)
-            self.assertIn("Profile [ full core desktop readonly ] local · remote: core", text)
-            self.assertIn("[ All 42 Offered 24 Hidden 18 ]", text)
+            self.assertIn("24 of 42 tools on", str(app.query_one("#tools-count").render()))
+            self.assertIn("Tool set full core desktop readonly", flat(app))
             self.assertEqual(app.query_one("#tools-profile").value, "core")
 
         self.run_app(body)
@@ -63,7 +60,6 @@ class ToolsTabTests(unittest.TestCase):
             found = rows(app)
             self.assertIn("screen_capture", found)
             self.assertNotIn("job_cancel", found)
-            self.assertIn("name matches first", str(app.query_one("#tools-count").render()))
             self.assertIn(found[0], str(app.query_one("#tool-title").render()))
 
         self.run_app(body)
@@ -89,19 +85,17 @@ class ToolsTabTests(unittest.TestCase):
             await pilot.pause()
             self.assertIn("agent_run", str(app.query_one("#tool-title").render()))
             text = flat(app)
-            self.assertIn("PARAMETERS", text)
-            self.assertIn("required", text)
+            self.assertIn("Parameters", words_of(app.query_one("ToolsPane .split-detail")))
+            self.assertIn("required", words_of(app.query_one("ToolsPane .split-detail")))
             self.assertIn("changes things", text)
-            self.assertIn("Offered by the core profile.", text)
             table.move_cursor(row=rows(app).index("job_list"))
             await pilot.pause()
             self.assertIn("read-only", flat(app))
             # A tool the profile leaves out says why.
             table.move_cursor(row=rows(app).index("mouse"))
             await pilot.pause()
-            self.assertIn("Hidden by the core profile; a call by name is refused and audited.",
-                          words_of(app.query_one("#tools-detail")))
-            self.assertEqual(app.query_one(TabbedContent).active, "tools")
+            self.assertIn("Off: not in the core set.", words_of(app.query_one("ToolsPane .split-detail")))
+            self.assertEqual(app.active_tab(), "tools")
 
         self.run_app(body)
 
@@ -125,13 +119,12 @@ class ToolsTabTests(unittest.TestCase):
                 app = PcbridgeApp(Backend(path))
                 async with app.run_test(size=SIZE) as pilot:
                     await settle(app, pilot)
-                    await pilot.press("6")
-                    await settle(app, pilot)
+                    await show(app, pilot, "tools")
                     self.assertEqual(app.query_one("#tools-profile").value, "full")
                     app.query_one("#tools-profile").value = "readonly"
                     await settle(app, pilot)
                     self.assertEqual(tomllib.loads(path.read_text())["tools"]["profile"], "readonly")
-                    self.assertIn("▲ 1 saved change applies after restarting the daemon and the clients",
+                    self.assertIn("▲ Restart pcbridge to apply your change, then restart your apps",
                                   flat(app))
 
             with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items()
@@ -143,10 +136,9 @@ class ToolsTabTests(unittest.TestCase):
             app = PcbridgeApp(CatalogBackend())
             async with app.run_test(size=NARROW) as pilot:
                 await settle(app, pilot)
-                await pilot.press("6")
-                await settle(app, pilot)
+                await show(app, pilot, "tools")
                 self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-                self.assertIn("TOOL", flat(app))
+                self.assertIn("agent_run", flat(app))
 
         asyncio.run(go())
 

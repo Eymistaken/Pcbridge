@@ -28,7 +28,7 @@ from pcbridge.cli import install as inst  # noqa: E402
 from pcbridge.cli import upgradecmd  # noqa: E402
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from pcbridge.tui.logo import EDGE, GREEN_DIM, Logo  # noqa: E402
-from tests.contracts.test_tui import NARROW, SIZE, FakeBackend, flat, screen_text, settle  # noqa: E402
+from tests.contracts.test_tui import SIZE, FakeBackend, flat, screen_text, settle  # noqa: E402
 
 NEW = "99.0.0"
 
@@ -341,22 +341,21 @@ class CommandTests(Home):
 
 class LogoArrowTests(unittest.TestCase):
     def test_the_arrow_has_a_black_edge_and_fills_from_the_bottom(self) -> None:
-        for glyph in ("word", "icon"):
-            logo = Logo(glyph)
-            logo.upgrade = "arrow"
-            colors = set(logo.pixels().values())
-            self.assertIn(EDGE, colors)
-            logo.upgrade, logo.fill = "fill", 0.3
-            pix = logo.pixels()
-            top = min(y for (_x, y) in pix)
-            bottom = max(y for (_x, y) in pix)
-            self.assertIn(GREEN_DIM, [c for (x, y), c in pix.items() if y < top + 4])
-            self.assertNotIn(GREEN_DIM, [c for (x, y), c in pix.items() if y > bottom - 2])
-            logo.upgrade = "gone"
-            self.assertEqual(logo.pixels(), {})
+        logo = Logo()
+        logo.upgrade = "arrow"
+        colors = set(logo.pixels().values())
+        self.assertIn(EDGE, colors)
+        logo.upgrade, logo.fill = "fill", 0.3
+        pix = logo.pixels()
+        top = min(y for (_x, y) in pix)
+        bottom = max(y for (_x, y) in pix)
+        self.assertIn(GREEN_DIM, [c for (x, y), c in pix.items() if y < top + 4])
+        self.assertNotIn(GREEN_DIM, [c for (x, y), c in pix.items() if y > bottom - 2])
+        logo.upgrade = "gone"
+        self.assertEqual(logo.pixels(), {})
 
     def test_the_morph_starts_as_letters_and_ends_as_the_arrow(self) -> None:
-        logo = Logo("word")
+        logo = Logo()
         letters = set(logo.pixels())
         logo.upgrade, logo.progress = "morph", 0.0
         self.assertEqual(set(logo.pixels()), letters)
@@ -388,11 +387,9 @@ class OverviewArrowTests(unittest.TestCase):
             self.assertEqual(app.upgrade_phase, "available")
             self.assertIn(app.query_one(Logo).upgrade, ("morph", "arrow"))
             text = flat(app)
-            self.assertIn(f"↑ {NEW} available", text)
-            self.assertIn(f"upgrade available · {__version__} → {NEW} · click the arrow or press u", text)
-            footer = screen_text(app)[-1]
-            self.assertIn(f"u Upgrade to {NEW}", footer)
-            self.assertNotIn("u Update", footer)
+            self.assertIn(f"↑ Update to {NEW}", text)
+            self.assertIn(f"Update available · {__version__} → {NEW} · press u", text)
+            self.assertIn(f"u Update to {NEW}", screen_text(app)[-1])
 
         run_app(body)
 
@@ -401,7 +398,7 @@ class OverviewArrowTests(unittest.TestCase):
             self.assertEqual(app.upgrade_phase, "none")
             self.assertIsNone(app.query_one(Logo).upgrade)
             self.assertNotIn("↑", flat(app))
-            self.assertIn("u Upgrade", screen_text(app)[-1])
+            self.assertNotIn("u Update", screen_text(app)[-1])
 
         run_app(body, available=False)
 
@@ -424,9 +421,8 @@ class OverviewArrowTests(unittest.TestCase):
                 self.assertEqual(app.upgrade_phase, "installed")
                 await pilot.pause(1.2)             # the arrow shoots away
                 text = flat(app)
-                self.assertIn("Restart to upgrade", text)
                 self.assertIn(f"✓ {NEW} is installed", text)
-                self.assertIn("↑ restart to upgrade", text)
+                self.assertIn("↑ Restart to update", text)
                 self.assertFalse(app.query_one(Logo).display)
                 await pilot.press("u")
                 await settle(app, pilot)
@@ -442,21 +438,20 @@ class OverviewArrowTests(unittest.TestCase):
                 await pilot.press("u")
                 await settle(app, pilot)
             self.assertEqual(app.upgrade_phase, "failed")
-            self.assertIn("✕ upgrade failed: no space left · press u to try again", flat(app))
+            self.assertIn("✕ update failed: no space left · press u to try again", flat(app))
             self.assertIn(app.query_one(Logo).upgrade, ("morph", "arrow"))
 
         run_app(body)
 
-    def test_the_narrow_overview_shows_the_small_arrow(self) -> None:
+    def test_a_small_terminal_offers_the_update_without_the_logo(self) -> None:
         async def body(app, pilot):
-            logo = app.query_one(Logo)
-            self.assertEqual(logo.glyph, "icon")
-            self.assertIn(logo.upgrade, ("morph", "arrow"))
+            self.assertFalse(app.query_one("#logo-row").display)
             text = flat(app)
-            self.assertIn(f"↑ {NEW}", text)
-            self.assertIn("click the arrow or press u", text)
+            self.assertIn("↑ Update", text)
+            self.assertIn("press u", text)
+            self.assertIn(f"u Update to {NEW}", screen_text(app)[-1])
 
-        run_app(body, size=NARROW)
+        run_app(body, size=(80, 24))
 
     def test_the_new_version_says_it_was_upgraded(self) -> None:
         note = {"from": "2.10.0", "to": __version__, "url": "https://example/rel", "at": time.time()}
@@ -469,7 +464,7 @@ class OverviewArrowTests(unittest.TestCase):
                     await settle(app, pilot)
                     await pilot.pause(1.0)
                     await settle(app, pilot)
-                    self.assertIn(f"✓ upgraded to {__version__} · what's new: https://example/rel", flat(app))
+                    self.assertIn(f"✓ updated to {__version__} · what's new: https://example/rel", flat(app))
                     check.assert_not_called()
 
         asyncio.run(go())

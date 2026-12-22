@@ -1,10 +1,11 @@
-"""The Advanced tab: every setting of config.toml, each with the control its
+"""Settings › All settings: every setting of config.toml, each with the control its
 kind calls for.
 
 The sections on the left (a `●` marks one with unsaved changes), the
 section's keys on the right, one block per key: the mark (`●` unsaved,
-`◦` differs from the default), the key, when it applies, the control, the
-description, the default and the allowed range. Changes are staged in one
+`◦` differs from the default), the key, the control and the description;
+the key in use also shows its default, its range and when a change applies.
+Changes are staged in one
 `ConfigEditor` and written together by Save: one check with the real
 loader, one backup, one atomic write. Secrets are stored as hashes and
 never shown; they can only be replaced.
@@ -19,13 +20,13 @@ from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Input, OptionList, Static, Switch
+from textual.widgets import Input, OptionList, Static, Switch
 from textual.widgets.option_list import Option
 
 from .. import settings as S
 from .pane import Pane
 from .theme import PALETTE
-from .widgets import CheckLine, NumberInput, RestartBanner, Segmented, key_label, restart_tag
+from .widgets import RESTART_NOTES, Button, CheckLine, NumberInput, Segmented, key_label
 
 CSS = """
 SettingsPane #settings-top {
@@ -33,17 +34,16 @@ SettingsPane #settings-top {
     margin-bottom: 1;
 }
 SettingsPane #settings-filter {
-    width: 40;
+    width: 1fr;
+    max-width: 40;
 }
 SettingsPane #settings-changed-only {
     margin-left: 2;
 }
 SettingsPane #settings-message {
-    width: 1fr;
-    text-align: right;
-    color: $pb-dim;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
+    height: auto;
+    color: $pb-error;
+    display: none;
 }
 SettingsPane #settings-body {
     height: 1fr;
@@ -56,8 +56,16 @@ SettingsPane #settings-sections {
     padding: 0;
     margin-right: 2;
 }
-SettingsPane.narrow #settings-sections {
+.narrow SettingsPane #settings-sections {
     width: 18;
+}
+.tiny SettingsPane #settings-body {
+    layout: vertical;
+}
+.tiny SettingsPane #settings-sections {
+    width: 1fr;
+    height: 5;
+    margin: 0 0 1 0;
 }
 SettingsPane #settings-sections > .option-list--option-highlighted {
     background: $pb-selection;
@@ -87,11 +95,15 @@ SettingsPane .key-control {
 SettingsPane .key-secret {
     width: auto;
 }
-SettingsPane .key-control Input {
-    width: 36;
+SettingsPane .key-control.edit-input {
+    width: 1fr;
+    max-width: 36;
 }
-SettingsPane.narrow .key-control Input {
-    width: 24;
+.narrow SettingsPane .key-head {
+    layout: vertical;
+}
+.narrow SettingsPane .key-control {
+    margin-left: 2;
 }
 SettingsPane .key-help {
     color: $pb-muted;
@@ -100,15 +112,19 @@ SettingsPane .key-help {
 SettingsPane .key-meta {
     color: $pb-dim;
     padding-left: 2;
+    display: none;
+}
+SettingsPane .key-block.current .key-meta, SettingsPane .key-meta.env {
+    display: block;
 }
 SettingsPane .key-error {
     color: $pb-error;
     padding-left: 2;
 }
 SettingsPane #settings-actions {
-    height: 2;
-    border-top: solid $pb-rule;
-    padding-top: 0;
+    height: auto;
+    margin-top: 1;
+    display: none;
 }
 SettingsPane #settings-pending {
     width: 1fr;
@@ -133,9 +149,8 @@ def key_of(block_id_: str) -> str:
 
 
 class SettingsPane(Pane):
-    FOOTER = [("/", "Filter", "key:slash"), ("↑↓", "Section", "key:none"),
-              ("space", "Toggle", "key:space"), ("+-", "Number", "key:none"),
-              ("^s", "Save", "key:ctrl_s"), ("^z", "Reset key", "key:ctrl_z")]
+    FOOTER = [("/", "Search", "key:slash"), ("^s", "Save", "key:ctrl_s"),
+              ("^z", "Back to default", "key:ctrl_z")]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -146,11 +161,10 @@ class SettingsPane(Pane):
         self.quiet = False
 
     def compose(self) -> ComposeResult:
-        yield RestartBanner()
         with Horizontal(id="settings-top"):
-            yield Input(placeholder="Filter: key or description", id="settings-filter")
-            yield CheckLine("Changed from default only", id="settings-changed-only")
-            yield Static("", id="settings-message")
+            yield Input(placeholder="Search settings", id="settings-filter")
+            yield CheckLine("Only changed", id="settings-changed-only")
+        yield Static("", id="settings-message")
         with Horizontal(id="settings-body"):
             yield OptionList(id="settings-sections")
             yield VerticalScroll(id="settings-keys")
@@ -160,11 +174,7 @@ class SettingsPane(Pane):
             yield Button(key_label("Save", "^s"), id="settings-save", classes="primary", compact=True)
 
     def on_mount(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
         self.load()
-
-    def on_resize(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
 
     def config_changed(self) -> None:
         # Another tab saved: read the file again unless changes wait here
@@ -175,15 +185,13 @@ class SettingsPane(Pane):
     # -- loading ------------------------------------------------------------------
 
     def load(self) -> None:
+        message = self.query_one("#settings-message", Static)
         try:
             self.ed = self.app.backend.editor()
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - config errors are shown here
             self.ed = None
-            self.query_one("#settings-message", Static).update(
-                Text(f"The settings cannot be read: {getattr(exc, 'message', exc)}",
-                     style=f"bold {PALETTE['error']}"))
-        else:
-            self.query_one("#settings-message", Static).update(str(self.ed.path))
+            message.update(f"✕ The settings cannot be read: {getattr(exc, 'message', exc)}")
+        message.display = self.ed is None
         self.fill_sections()
         self.fill_keys()
         self.update_pending()
@@ -270,8 +278,6 @@ class SettingsPane(Pane):
         else:
             out.append("  ")
         out.append(s.key if filtered or not s.section else s.name, style="bold")
-        out.append("  ")
-        out.append_text(restart_tag(s.restart))
         return out
 
     def _meta(self, s: S.Setting) -> Text:
@@ -287,6 +293,7 @@ class SettingsPane(Pane):
         env = self.ed.env_override(s.key)
         if env:
             bits.append(f"${env} is set and wins over the file")
+        bits.append(RESTART_NOTES.get(s.restart or S.RESTART_NONE, ""))
         return Text(" · ".join(bits))
 
     def _control(self, s: S.Setting) -> Any:
@@ -294,7 +301,7 @@ class SettingsPane(Pane):
         value = self.ed.value(s.key)
         cid = f"ctl-{block_id(s.key)}"
         if s.secret:
-            return Horizontal(Static(Text("✓ set · hashed  " if value else "not set  ",
+            return Horizontal(Static(Text("✓ set  " if value else "not set  ",
                                           style=PALETTE["ok" if value else "dim"]), classes="key-secret"),
                               Button("Replace…", id=cid, classes="edit-replace", compact=True),
                               classes="key-control")
@@ -307,7 +314,7 @@ class SettingsPane(Pane):
             return NumberInput(int(value or 0), S.unit_of(s.key), low=0 if zero else low, high=high,
                                id=cid, classes="edit-number")
         text = S.format_value(s, value) if s.kind in ("list", "table") else str(value)
-        return Input(value=text.strip(), id=cid, classes=f"edit-input edit-{s.kind}",
+        return Input(value=text.strip(), id=cid, classes=f"key-control edit-input edit-{s.kind}",
                      placeholder={"list": '["a", "b"] or a, b', "table": '{ key = "value" }'}.get(s.kind, ""))
 
     def _block(self, s: S.Setting, filtered: bool) -> Vertical:
@@ -317,7 +324,8 @@ class SettingsPane(Pane):
         if s.help:
             parts.append(Static(Text(" ".join(s.help.split()) if "\n" not in s.help else s.help),
                                 classes="key-help"))
-        parts.append(Static(self._meta(s), classes="key-meta"))
+        overridden = bool(self.ed is not None and self.ed.env_override(s.key))
+        parts.append(Static(self._meta(s), classes="key-meta env" if overridden else "key-meta"))
         parts.append(Static("", classes="key-error"))
         return Vertical(*parts, id=block_id(s.key), classes="key-block")
 
@@ -341,17 +349,9 @@ class SettingsPane(Pane):
 
     def update_pending(self) -> None:
         n = len(self.ed.changed) if self.ed else 0
-        pending = self.query_one("#settings-pending", Static)
-        if n:
-            out = Text()
-            out.append(f"● {n} unsaved change{'s' if n != 1 else ''}", style=f"bold {PALETTE['warning']}")
-            out.append(" · checked with the real loader, backed up before writing", style=PALETTE["muted"])
-            pending.update(out)
-        else:
-            pending.update(Text("No unsaved changes. ◦ marks a value that differs from the default.",
-                                style=PALETTE["muted"]))
-        self.query_one("#settings-save", Button).disabled = n == 0
-        self.query_one("#settings-discard", Button).disabled = n == 0
+        self.query_one("#settings-pending", Static).update(
+            Text(f"● {n} unsaved change{'s' if n != 1 else ''}", style=f"bold {PALETTE['warning']}"))
+        self.query_one("#settings-actions").display = n > 0
 
     # -- staging --------------------------------------------------------------------
 
@@ -416,7 +416,7 @@ class SettingsPane(Pane):
     def _replace(self, event: Button.Pressed) -> None:
         key = self._key_from(event.button)
         if key == "auth.password":
-            # One path, with the login-password check: the Remote tab's dialog.
+            # One path, with the login-password check: the Remote page's dialog.
             remote = self.app.panes.get("remote")
             if remote is not None:
                 remote.replace_password()
@@ -486,9 +486,6 @@ class SettingsPane(Pane):
         self.update_pending()
         self.refresh_sections()
         self.app.notify(f"{key} goes back to its default when you save.")
-
-    def press_none(self) -> None:
-        pass
 
     # -- saving -------------------------------------------------------------------------
 

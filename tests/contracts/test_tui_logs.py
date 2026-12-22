@@ -1,4 +1,4 @@
-"""The Logs tab: the journal's last lines, then followed live; pause collects
+"""Activity › Logs: the journal's last lines, then followed live; pause collects
 new lines behind a button; level and Find; the parser of journalctl's JSON.
 The backend is a fake; nothing here runs journalctl."""
 
@@ -68,7 +68,7 @@ def run_app(test, backend, body, size=SIZE) -> None:
         app = PcbridgeApp(backend)
         async with app.run_test(size=size) as pilot:
             await settle(app, pilot)
-            await pilot.press("8")
+            await pilot.press("4", "4")
             await pilot.pause(0.3)
             await body(app, pilot)
             for worker in app.workers:
@@ -86,9 +86,7 @@ class LogsTabTests(unittest.TestCase):
             self.assertIn("INFO  message 0", text)
             self.assertIn("WARN  token store slow", text)
             self.assertIn("ERROR capture failed", text)
-            self.assertIn("4 lines shown", flat(app))
-            self.assertIn("● Following f", flat(app))
-            self.assertIn("journalctl --user -u pcbridge.service · this boot", flat(app))
+            self.assertIn("● Live f", flat(app))
             backend.push(line(4, "INFO", "a new request"))
             await pilot.pause(0.6)
             self.assertIn("a new request", text_of(app))
@@ -105,11 +103,11 @@ class LogsTabTests(unittest.TestCase):
             backend.push(line(5, "INFO", "while paused one"), line(6, "INFO", "while paused two"))
             await pilot.pause(0.6)
             self.assertNotIn("while paused one", text_of(app))
-            self.assertIn("↓ 2 new lines · follow again", flat(app))
+            self.assertIn("↓ 2 new lines", flat(app))
             await pilot.click("#logs-new-button")
             await pilot.pause()
             self.assertIn("while paused two", text_of(app))
-            self.assertIn("● Following f", flat(app))
+            self.assertIn("● Live f", flat(app))
             self.assertFalse(app.query_one("#logs-new").has_class("shown"))
 
         run_app(self, backend, body)
@@ -121,17 +119,17 @@ class LogsTabTests(unittest.TestCase):
             app.query_one("#logs-level").value = "warn"
             await pilot.pause()
             self.assertNotIn("message 0", text_of(app))
-            self.assertIn("2 lines shown", flat(app))
             app.query_one("#logs-level").value = "all"
             app.query_one("#logs-find").value = "capture"
             await pilot.pause()
             self.assertIn("capture failed", text_of(app))   # highlighted, not filtered
             self.assertIn("message 0", text_of(app))
-            await pilot.click("#logs-older")
+            app.set_focus(None)
+            await pilot.press("o")
             await pilot.pause(0.5)   # the follow worker never completes: no settle
             self.assertEqual(backend.befores, ["c0"])
             self.assertTrue(text_of(app).startswith(time.strftime("%H:%M:%S", time.localtime(T0 - 1))))
-            await pilot.click("#logs-copy")
+            await pilot.press("y")
             await pilot.pause()
             self.assertIn("an older line", backend.copied)
 
@@ -140,7 +138,7 @@ class LogsTabTests(unittest.TestCase):
     def test_the_tab_at_80_columns(self) -> None:
         async def body(app, pilot):
             self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-            self.assertIn("Following", flat(app))
+            self.assertIn("Live", flat(app))
 
         run_app(self, JournalBackend(), body, size=NARROW)
 

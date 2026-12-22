@@ -32,7 +32,7 @@ class Backend:
         return unlock(cfg, minutes, "opened in the pcbridge terminal UI", granted_by="pcbridge ui")
 
     def status(self) -> dict:
-        """`pcbridge status` as data, plus what the Overview shows beside it."""
+        """`pcbridge status` as data, plus what Home shows beside it."""
         from ..cli.ops import runs_installed_code, status_data
 
         info = status_data()
@@ -142,14 +142,6 @@ class Backend:
             return 124, f"pcbridge {' '.join(argv)} did not finish within {timeout:.0f} s."
         return res.returncode, (res.stdout + res.stderr).rstrip()
 
-    def native(self, cfg: Any) -> dict:
-        return native_info(cfg)
-
-    def audit_totals(self, cfg: Any) -> Any:
-        from . import auditlog
-
-        return auditlog.totals(cfg.audit_log)
-
     def restart(self, cfg: Any) -> str:
         from ..cli.ops import _restart_when_idle
 
@@ -167,14 +159,8 @@ class Backend:
         unsupported = session.support_note()
         if unsupported:
             return None, unsupported
-        kind = session.desktop_kind()
-        if kind == session.KDE:
-            return None, "KDE Plasma has no pcbridge panel icon."
-        if kind == session.HYPRLAND:
-            return None, ("Hyprland has no pcbridge GNOME panel icon. No panel or tray is required; "
-                          "the native glow signals granted desktop control.")
-        if kind != session.GNOME:
-            return None, "No GNOME session was detected."
+        if session.desktop_kind() != session.GNOME:
+            return None, "Only GNOME's panel icon has this setting."
         try:
             mode = panelicon.get_mode()
         except panelicon.PanelIconError as exc:
@@ -369,32 +355,3 @@ def process_started(pid: int) -> float | None:
     from .. import oscompat
 
     return oscompat.process_started_at(pid)
-
-
-def native_info(cfg: Any) -> dict:
-    """The native helper's diagnostics, the session and the monitors (read-only)."""
-    from ..desktop import monitors, session
-    from ..native.diagnostics import diagnose
-
-    findings = []
-    for f in diagnose(cfg):
-        line = f.line() if hasattr(f, "line") else str(f)
-        level, _, text = line.partition("\t")
-        findings.append((level, text or line))
-    try:
-        kind = session.desktop_kind()
-        note = session.support_note()
-        stype = os.environ.get("XDG_SESSION_TYPE", "") or ("wayland" if os.environ.get("WAYLAND_DISPLAY")
-                                                            else "x11")
-        session_text = f"{kind} · {stype}" + (f" · {note}" if note else "")
-        session_ok = not note
-    except Exception as exc:  # noqa: BLE001
-        session_text, session_ok = str(exc), False
-    try:
-        mons = monitors.list_monitors()
-        names = ", ".join(f"{m.connector} {m.width}×{m.height}" for m in mons)
-        monitor_text = f"{len(mons)} · {names}"
-    except Exception as exc:  # noqa: BLE001
-        monitor_text = f"unknown ({exc})"[:80]
-    return {"findings": findings, "session": session_text, "session_ok": session_ok,
-            "monitors": monitor_text}

@@ -1,4 +1,4 @@
-"""The daemon's journal for the Logs tab: read, parse, follow.
+"""The daemon's journal for the Logs page: read, parse, follow.
 
 `journalctl --user -u pcbridge.service -o json` gives one JSON object per
 line. The daemon logs through Python's logging, which journald stores at

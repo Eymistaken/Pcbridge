@@ -1,4 +1,4 @@
-"""The Connections tab: a switch per client, Update for an old command,
+"""Connections › This computer: a switch per client, Update for an old command,
 changes through the backend in a worker. The backend is a fake; nothing
 here touches a real client's config.
 """
@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle,  # noqa: E402
                                      words_of)
-from textual.widgets import Button, DataTable, TabbedContent  # noqa: E402
+from textual.widgets import Button, DataTable  # noqa: E402
 
 
 class ClientsBackend(FakeBackend):
@@ -51,10 +51,10 @@ def run_app(test, backend, body) -> None:
         app = PcbridgeApp(backend)
         async with app.run_test(size=SIZE) as pilot:
             await settle(app, pilot)
-            await pilot.press("4")
+            await pilot.press("3")
             await settle(app, pilot)
             await pilot.pause(0.2)
-            test.assertEqual(app.query_one(TabbedContent).active, "connections")
+            test.assertEqual(app.active_tab(), "connections")
             await body(app, pilot)
 
     asyncio.run(go())
@@ -70,18 +70,14 @@ async def select(app, pilot, cid: str) -> None:
 
 
 class ConnectionsTabTests(unittest.TestCase):
-    def test_the_table_groups_the_clients_and_shows_each_state(self) -> None:
+    def test_the_table_shows_each_state_with_the_missing_apps_last(self) -> None:
         async def body(app, pilot):
-            self.assertEqual(keys(app), ["group:on this computer", "claude-code", "hermes", "opencode",
-                                         "group:not found", "oh-my-pi"])
+            self.assertEqual(keys(app), ["claude-code", "hermes", "opencode", "oh-my-pi"])
             text = flat(app)
-            self.assertIn("2 of 4 local clients use pcbridge through pcbridge stdio, a relay to the "
-                          "daemon. No network, no password.", text)
+            self.assertIn("2 of 4 connected.", text)
             self.assertIn("● connected", text)
-            self.assertIn("▲ old command", text)
-            self.assertIn("○ off", text)
+            self.assertIn("▲ needs an update", text)
             self.assertIn("not installed", text)
-            self.assertIn("Every file is backed up before it changes.", text)
 
         run_app(self, ClientsBackend(), body)
 
@@ -90,14 +86,14 @@ class ConnectionsTabTests(unittest.TestCase):
 
         async def body(app, pilot):
             await select(app, pilot, "hermes")
-            right = words_of(app.query_one("#conn-right"))
-            self.assertIn("what connect would write", right)
+            right = words_of(app.query_one("ConnectionsPane .split-detail"))
+            self.assertIn("Connect changes this file, after a backup:", right)
             self.assertIn("- /old/python -m x", right)
             self.assertIn("+ /home/u/.local/bin/pcbridge stdio", right)
             self.assertTrue(app.query_one("#conn-update", Button).display)
             await select(app, pilot, "claude-code")
-            right = words_of(app.query_one("#conn-right"))
-            self.assertIn("what disconnect would write", right)
+            right = words_of(app.query_one("ConnectionsPane .split-detail"))
+            self.assertIn("Disconnect changes this file, after a backup:", right)
             self.assertIn("+ (switched off or removed)", right)
             self.assertFalse(app.query_one("#conn-update", Button).display)
             self.assertEqual(backend.changes, [])          # a preview changes nothing
@@ -112,8 +108,8 @@ class ConnectionsTabTests(unittest.TestCase):
             await pilot.press("space")
             await settle(app, pilot)
             self.assertEqual(backend.changes, [("opencode", True)])
-            self.assertIn("▲ restart Opencode to pick this up", words_of(app.query_one("#conn-right")))
-            self.assertIn("/home/u/.local/state/pcbridge/backups/1", words_of(app.query_one("#conn-right")))
+            self.assertIn("▲ Restart Opencode to finish.", words_of(app.query_one("ConnectionsPane .split-detail")))
+            self.assertIn("/home/u/.local/state/pcbridge/backups/1", words_of(app.query_one("ConnectionsPane .split-detail")))
             await select(app, pilot, "claude-code")
             await pilot.click("#conn-toggle")
             await settle(app, pilot)
@@ -138,7 +134,7 @@ class ConnectionsTabTests(unittest.TestCase):
 
         async def body(app, pilot):
             await select(app, pilot, "oh-my-pi")
-            self.assertIn("Install Oh-My-Pi, then press Look again g.", words_of(app.query_one("#conn-right")))
+            self.assertIn("Install Oh-My-Pi, then press g to look again.", words_of(app.query_one("ConnectionsPane .split-detail")))
             await pilot.press("space")
             await settle(app, pilot)
             self.assertEqual(backend.changes, [])
@@ -150,10 +146,10 @@ class ConnectionsTabTests(unittest.TestCase):
             app = PcbridgeApp(ClientsBackend())
             async with app.run_test(size=NARROW) as pilot:
                 await settle(app, pilot)
-                await pilot.press("4")
+                await pilot.press("3")
                 await settle(app, pilot)
                 self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-                self.assertIn("CLIENT", flat(app))
+                self.assertIn("Claude-Code", flat(app))
 
         asyncio.run(go())
 

@@ -1,4 +1,4 @@
-"""The Settings tab of the terminal UI, on a throwaway copy of
+"""Settings › All settings of the terminal UI, on a throwaway copy of
 config.example.toml: clicks and keys stage changes, Save writes them with
 the same checks as `pcbridge set`, secrets never reach the screen.
 """
@@ -28,9 +28,9 @@ from pcbridge.tui.settings_pane import block_id  # noqa: E402
 from pcbridge.tui.widgets import NumberInput, Segmented  # noqa: E402
 from pcbridge.tui.backend import Backend  # noqa: E402
 from tests.contracts.test_settings import PASSWORD, TOKEN, example_config  # noqa: E402
-from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle,  # noqa: E402
+from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle, show,  # noqa: E402
                                      words_of)
-from textual.widgets import Input, OptionList, Switch, TabbedContent, TabPane  # noqa: E402
+from textual.widgets import Input, OptionList, Switch  # noqa: E402
 
 
 class EditorBackend(FakeBackend):
@@ -73,8 +73,8 @@ class UnreadableConfigTests(unittest.TestCase):
                 self.assertIn("Fix the invalid desktop setting",
                               str(app.query_one("#settings-message").render()))
                 self.assertIsNone(app.cfg)
-                self.assertTrue(app.query_one("#grant-button").disabled)
-                self.assertTrue(app.query_one("#settings-save").disabled)
+                self.assertFalse(app.query_one("#grant-button").display)
+                self.assertFalse(app.query_one("#settings-actions").display)
                 self.assertEqual(backend.calls, [])
 
         asyncio.run(go())
@@ -90,23 +90,18 @@ class UnreadableConfigTests(unittest.TestCase):
             app = PcbridgeApp(backend)
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                self.assertEqual({pane.id for pane in app.query(TabPane)},
-                                 {"overview", "desktop", "jobs", "connections", "remote", "tools", "activity", "logs", "advanced"})
+                self.assertEqual(set(app.panes), {"overview", "desktop", "agents", "jobs", "connections",
+                                                  "remote", "tools", "activity", "logs", "advanced"})
                 self.assertIsNone(app.cfg)
-                self.assertTrue(app.query_one("#grant-button").disabled)
+                self.assertFalse(app.query_one("#grant-button").display)
                 self.assertIn("No pcbridge config file found", app.cfg_error)
                 self.assertIn("pcbridge setup", str(app.query_one("#settings-message").render()))
-                for tab in ("overview", "desktop", "jobs", "connections", "remote", "tools", "activity", "logs", "advanced"):
-                    app.query_one(TabbedContent).active = tab
-                    await settle(app, pilot)
-                    self.assertEqual(app.query_one(TabbedContent).active, tab)
-                app.query_one(TabbedContent).active = "advanced"
-                await settle(app, pilot)
-                self.assertTrue(app.query_one("#settings-save").disabled)
-                self.assertTrue(app.query_one("#settings-discard").disabled)
-                app.query_one(TabbedContent).active = "overview"
-                await pilot.pause()
-                await pilot.click("#grant-button")
+                for page in app.panes:
+                    await show(app, pilot, page)
+                    self.assertEqual(app.active_tab(), page)
+                await show(app, pilot, "advanced")
+                self.assertFalse(app.query_one("#settings-actions").display)
+                await show(app, pilot, "overview")
                 await pilot.press("l", "r")
                 await settle(app, pilot)
                 self.assertEqual(backend.calls, [])
@@ -148,8 +143,7 @@ class SettingsTabTests(unittest.TestCase):
             app = PcbridgeApp(backend or EditorBackend(self.path))
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                app.query_one(TabbedContent).active = "advanced"
-                await pilot.pause()
+                await show(app, pilot, "advanced")
                 await body(app, pilot)
 
         asyncio.run(go())
@@ -175,7 +169,7 @@ class SettingsTabTests(unittest.TestCase):
                       for i in range(sections.option_count)]
             self.assertEqual(titles[:3], ["General", "Server", "Authentication"])
             self.assertIn("Agent: claude", titles)
-            self.assertNotIn("Panel icon", titles)        # it lives in the Desktop tab now
+            self.assertNotIn("Panel icon", titles)        # it is in Settings › Desktop
             self.assertTrue(app.query(f"#{block_id('port')}"))
             sections.highlighted = titles.index("Desktop control")
             await settle(app, pilot)
@@ -183,10 +177,14 @@ class SettingsTabTests(unittest.TestCase):
             self.assertFalse(app.query(f"#{block_id('port')}"))
             self.assertIsInstance(self.control(app, "desktop.enabled"), Switch)
             self.assertIsInstance(self.control(app, "desktop.unlock_idle_seconds"), NumberInput)
-            text = words_of(app.query_one(f"#{block_id('desktop.unlock_idle_seconds')}"))
-            self.assertIn("unlock_idle_seconds restart daemon", text)
-            self.assertIn("default 90 s · 0 (off) or 10 s and more", text)
-            self.assertIn("No unsaved changes. ◦ marks a value that differs from the default.", flat(app))
+            block = app.query_one(f"#{block_id('desktop.unlock_idle_seconds')}")
+            meta = block.query_one(".key-meta")
+            self.assertFalse(meta.display)            # only the key in use shows its details
+            self.control(app, "desktop.unlock_idle_seconds").query_one(Input).focus()
+            await pilot.pause()
+            self.assertTrue(meta.display)
+            self.assertIn("default 90 s · 0 (off) or 10 s and more · applies after a restart",
+                          words_of(block))
             screen = app.export_screenshot()
             self.assertNotIn(PASSWORD, screen)
 
@@ -220,14 +218,14 @@ class SettingsTabTests(unittest.TestCase):
             self.assertIs(tomllib.loads(self.path.read_text())["desktop"]["enabled"], True)
             self.assertEqual(len(list(self.dir.glob("config.toml.backup-*"))), 1)
             self.assertEqual(app.restart_due, 1)
-            self.assertIn("▲ 1 saved change applies after restarting the daemon", flat(app))
+            self.assertIn("▲ Restart pcbridge to apply your change", flat(app))
 
         self.run_app(body)
 
     def test_keep_awake_applies_without_a_restart(self) -> None:
         async def body(app, pilot):
             await self.select(app, pilot, "power.keep_awake")
-            self.assertIn("applies now", flat(app))
+            self.assertIn("applies now", words_of(app.query_one(f"#{block_id('power.keep_awake')}")))
             switch = self.control(app, "power.keep_awake")
             self.assertFalse(switch.value)                        # off by default
             await pilot.click(f"#ctl-{block_id('power.keep_awake')}")
@@ -250,7 +248,7 @@ class SettingsTabTests(unittest.TestCase):
             await settle(app, pilot)
             self.assertIn("takes 0 (off) or 200 px/s to 100000 px/s",
                           str(app.query_one(f"#{block_id('desktop.pointer_speed')} .key-error").render()))
-            self.assertIn("No unsaved changes", self.pending(app))
+            self.assertFalse(app.query_one("#settings-actions").display)
             field.value = "3000"
             await pilot.press("enter")
             await settle(app, pilot)
@@ -272,7 +270,7 @@ class SettingsTabTests(unittest.TestCase):
             self.assertIn("1 unsaved change", self.pending(app))
             await pilot.click("#settings-discard")
             await settle(app, pilot)
-            self.assertIn("No unsaved changes", self.pending(app))
+            self.assertFalse(app.query_one("#settings-actions").display)
 
         self.run_app(body)
 
@@ -302,7 +300,7 @@ class SettingsTabTests(unittest.TestCase):
 
         async def body(app, pilot):
             await self.select(app, pilot, "auth.static_token")
-            self.assertIn("✓ set · hashed", flat(app))
+            self.assertIn("✓ set", flat(app))
             await pilot.click(f"#ctl-{block_id('auth.static_token')}")
             await settle(app, pilot)
             await pilot.click("#settings-save")
@@ -338,7 +336,7 @@ class SettingsTabTests(unittest.TestCase):
         async def body(app, pilot):
             await self.select(app, pilot, "auth.password")
             self.assertEqual(len(app.query(".edit-input")), 0)
-            self.assertIn("✓ set · hashed", flat(app))
+            self.assertIn("✓ set", flat(app))
             await pilot.click(f"#ctl-{block_id('auth.password')}")
             await pilot.pause()
             self.assertIsInstance(app.screen, LoginScreen)
@@ -368,7 +366,7 @@ class SettingsTabTests(unittest.TestCase):
             field.focus()
             await pilot.press("enter")  # apply the value as shown
             await settle(app, pilot)
-            await pilot.click("#settings-save")
+            await pilot.press("ctrl+s")
             await settle(app, pilot)
             after = self.path.read_text()
             self.assertEqual(tomllib.loads(after)["agents"]["claude"]["command"],
@@ -382,12 +380,11 @@ class SettingsTabTests(unittest.TestCase):
             app = PcbridgeApp(EditorBackend(self.path))
             async with app.run_test(size=NARROW) as pilot:
                 await settle(app, pilot)
-                await pilot.press("9")
-                await settle(app, pilot)
+                await show(app, pilot, "advanced")
                 rows = screen_text(app)
                 self.assertTrue(all(len(r) == 80 for r in rows))
                 self.assertIn("General", flat(app))
-                self.assertIn("Save ^s", flat(app))
+                self.assertIn("^s Save", rows[-1])
 
         asyncio.run(go())
 

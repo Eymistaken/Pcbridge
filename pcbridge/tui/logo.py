@@ -1,4 +1,4 @@
-"""The live pcbridge logo at the top of the Overview.
+"""The live pcbridge logo at the top of Home.
 
 Drawn with half blocks: one cell holds two pixels stacked, the upper one in
 the cell's foreground color (`▀`) and the lower one in its background, so a
@@ -53,20 +53,6 @@ _LETTERS = {
     "e": ["......", "......", ".####.", "##..##", "######", "##....", ".#####", "......", "......"],
 }
 
-ICON = [
-    ".#############.",
-    "###############",
-    "#.............#",
-    "#.##..........#",
-    "#..##.........#",
-    "#...##........#",
-    "#..##.........#",
-    "#.##...#####..#",
-    "#.............#",
-    ".#############.",
-]
-
-
 def _word() -> list[str]:
     rows = []
     for y in range(9):
@@ -93,38 +79,26 @@ ARROW = [
     ".....KLGGGGK.....",
     ".....KKKKKKK.....",
 ]
-ARROW_SMALL = [
-    ".....K.....",
-    "....KLK....",
-    "...KLGGK...",
-    "..KLGGGGK..",
-    ".KLGGGGGGK.",
-    "KKKKLGGKKKK",
-    "...KLGGK...",
-    "...KLGGK...",
-    "...KLGGK...",
-    "...KKKKK...",
-]
-GREEN_TOP = (126, 226, 160)
-GREEN_BOTTOM = (52, 170, 98)
-GREEN_LIGHT = (196, 247, 212)
+GREEN_TOP = (160, 214, 171)
+GREEN_BOTTOM = (92, 158, 107)
+GREEN_LIGHT = (210, 238, 216)
 GREEN_DIM = (31, 74, 48)           # not filled yet, while the upgrade installs
 GREEN_DIM_LIGHT = (44, 94, 61)
-GREEN_GLOW = (98, 208, 138)
+GREEN_GLOW = (139, 201, 151)
 EDGE = (0, 0, 0)
 MORPH_S = 1.3                      # letters to arrow
 LAUNCH_S = 0.8                     # the arrow shoots up and away
 BOB_S = 0.7                        # the arrow moves half a cell up and down
 
-# (margin left, right, top, bottom) in pixels, for the glow.
-MARGINS = {"word": (3, 3, 3, 2), "icon": (3, 3, 3, 3)}
+# The pixels kept free for the glow: left, right, top, bottom.
+MARGINS = (3, 3, 3, 3)
 
 STATES: dict[str, dict[str, Any]] = {
-    "idle": {"left": (214, 219, 225), "right": (118, 128, 140), "glow": None,
+    "idle": {"left": (222, 222, 222), "right": (128, 128, 128), "glow": None,
              "rings": (0.0, 0.0, 0.0)},
-    "active": {"left": (221, 231, 245), "right": (124, 146, 178), "glow": (70, 138, 235),
+    "active": {"left": (232, 238, 247), "right": (142, 160, 188), "glow": (92, 142, 214),
                "rings": (0.46, 0.24, 0.09)},
-    "error": {"left": (246, 224, 227), "right": (182, 128, 136), "glow": (232, 72, 90),
+    "error": {"left": (247, 230, 229), "right": (186, 140, 138), "glow": (214, 92, 90),
               "rings": (0.44, 0.22, 0.08)},
 }
 # The glow's easing: the time constant (s) toward a higher and a lower
@@ -136,13 +110,12 @@ BREATH_S = 3.2               # one breath while a job runs
 BREATH_LOW = 0.58            # the glow at the bottom of a breath
 GLOW_FPS = 15
 RING_STEP = 0.18             # ring d lights once the level passes (d - 1) * this
-BOTTOM = (70, 78, 88)        # the slight darkening toward the bottom row
-FIXED_BASE = (14, 18, 22)    # #0e1216, the glow's base when the terminal did not answer
+BOTTOM = (78, 78, 78)        # the slight darkening toward the bottom row
+FIXED_BASE = (27, 27, 27)    # the glow's base when the terminal did not answer
 WHITE = (255, 255, 255)
 
 REACTIONS = {"pulse": 1.2, "sweep": 1.0, "flow": 1.6, "wave": 1.3, "sparkle": 1.4}
 FPS = 30
-WIDE = 96                    # columns at which the wordmark replaces the icon
 
 
 def mix(a: RGB, b: RGB, t: float) -> RGB:
@@ -220,10 +193,10 @@ def parse_osc11(reply: str) -> RGB | None:
 
 
 class Logo(Widget):
-    """The wordmark or the icon, with a state glow and the click reactions.
+    """The wordmark, with a state glow and the click reactions.
 
-    `glyph` is "word" or "icon"; `state` is "idle", "active" or "error". A
-    timer runs only while a reaction plays; an idle logo uses none.
+    `state` is "idle", "active" or "error". A timer runs only while a
+    reaction plays; an idle logo uses none.
     """
 
     DEFAULT_CSS = """
@@ -234,15 +207,14 @@ class Logo(Widget):
     """
 
     class Clicked(Message):
-        """The logo was clicked while no reaction played: toggle the reason."""
+        """The logo was clicked while no reaction played."""
 
     class UpgradeClicked(Message):
         """The upgrade arrow was clicked (or Enter/space while it had focus)."""
 
-    def __init__(self, glyph: str = "word", state: str = "idle", base: RGB | None = None,
+    def __init__(self, state: str = "idle", base: RGB | None = None,
                  seed: int | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self.glyph = glyph
         self.state = state
         self.base = base or FIXED_BASE
         self.hover = False
@@ -273,8 +245,8 @@ class Logo(Widget):
     # -- geometry ----------------------------------------------------------------
 
     def _layout(self) -> None:
-        bitmap = WORD if self.glyph == "word" else ICON
-        left, right, top, bottom = MARGINS[self.glyph]
+        bitmap = WORD
+        left, right, top, bottom = MARGINS
         self.ml, self.mt = left, top
         self.bw, self.bh = len(bitmap[0]), len(bitmap)
         self.pw = self.bw + left + right
@@ -295,12 +267,12 @@ class Logo(Widget):
         self._arrow_layout()
 
     def _arrow_layout(self) -> None:
-        """Where the arrow's pixels go on this glyph's canvas, and which
+        """Where the arrow's pixels go on the canvas, and which
         letter pixel flows to which arrow pixel (left to right, top down)."""
-        bitmap = ARROW if self.glyph == "word" else ARROW_SMALL
+        bitmap = ARROW
         aw, ah = len(bitmap[0]), len(bitmap)
         x0 = (self.pw - aw) // 2
-        y0 = 0 if self.glyph == "word" else (self.ph - ah) // 2
+        y0 = 0
         self.arrow_h = ah
         self.arrow: dict[tuple[int, int], tuple[str, int]] = {
             (x + x0, y + y0): (ch, y) for y, row in enumerate(bitmap) for x, ch in enumerate(row) if ch != "."}
@@ -328,12 +300,6 @@ class Logo(Widget):
 
     def get_content_height(self, container, viewport, width) -> int:
         return self.cells[1]
-
-    def set_glyph(self, glyph: str) -> None:
-        if glyph != self.glyph:
-            self.glyph = glyph
-            self._layout()
-            self.refresh(layout=True)
 
     @staticmethod
     def _targets(state: str, working: bool) -> dict[str, float]:
@@ -501,7 +467,7 @@ class Logo(Widget):
         glow, rings = self.glow_now()
         if reaction == "pulse":
             rings = [a * (1 + 1.3 * env) + b * env for a, b in zip(rings, (0.30, 0.16, 0.08))]
-            glow = glow or (150, 160, 172)  # even idle glows briefly
+            glow = glow or (160, 160, 160)  # even idle glows briefly
         if glow and any(rings):
             for (x, y), d in self.ring.items():
                 alpha = rings[d - 1]
@@ -513,7 +479,7 @@ class Logo(Widget):
                 if target not in out:
                     out[target] = mix(self.base, glow, alpha)
         if reaction == "sparkle":
-            light = mix(glow or (190, 198, 208), WHITE, 0.55)
+            light = mix(glow or (200, 200, 200), WHITE, 0.55)
             for pos in self._sparkles:
                 if pos not in out:
                     out[pos] = light

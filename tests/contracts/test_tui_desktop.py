@@ -1,6 +1,5 @@
-"""The Desktop tab: the grant with its duration picker, switches and numbers
-that save at once to a throwaway config, the panel icon and the native
-helper, at 120 and 80 columns."""
+"""Settings › Desktop: switches and numbers that save at once to a throwaway
+config, and the GNOME panel icon; Settings › Agents in test_tui_jobs.py."""
 
 from __future__ import annotations
 
@@ -20,8 +19,7 @@ from pcbridge import settings as S  # noqa: E402
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from pcbridge.tui.dialogs import Confirm  # noqa: E402
 from tests.contracts.test_settings import example_config  # noqa: E402
-from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle,  # noqa: E402
-                                     words_of)
+from tests.contracts.test_tui import SIZE, FakeBackend, flat, screen_text, settle, show  # noqa: E402
 from textual.widgets import Switch  # noqa: E402
 
 
@@ -58,33 +56,34 @@ class DesktopTabTests(unittest.TestCase):
     def desktop(self) -> dict:
         return tomllib.loads(self.path.read_text())["desktop"]
 
-    def run_tab(self, body, size=SIZE):
+    def run_tab(self, body):
         async def go():
             app = PcbridgeApp(self.backend)
-            async with app.run_test(size=size) as pilot:
+            async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                await pilot.press("2")
-                await settle(app, pilot)
+                await show(app, pilot, "desktop")
                 await body(app, pilot)
 
         asyncio.run(go())
 
-    def test_the_tab_at_120_columns(self) -> None:
+    def test_each_setting_says_what_it_does(self) -> None:
         async def body(app, pilot):
-            text = words_of(app.query_one("#desk-left")) + " " + words_of(app.query_one("#desk-right"))
-            self.assertIn("GRANT", text)
-            self.assertIn("◆ Locked. Agents cannot use the keyboard, the pointer or the screen.", text)
-            self.assertIn("For [ 5 min 15 min 30 min 1 h 2 h ]", flat(app))
-            self.assertIn("Unlock for 15 min l", text)
-            self.assertIn("The l key asks before it unlocks; a click acts at once. Locking never asks.", text)
-            self.assertIn("Desktop control desktop.enabled", text)
-            self.assertIn("Show pcbridge in the top bar", text)
-            self.assertIn("● locked ● open ● working ● error", text)
-            self.assertIn("NATIVE HELPER ✓ healthy", flat(app))
-            self.assertIn("✓ capture", text)
-            self.assertIn("▲ keyboard", text)
+            text = flat(app)
+            self.assertIn("Desktop control Agents can see the screen", text)
+            self.assertIn("Lock when agents stop using it", text)
+            self.assertIn("Always show the panel icon", text)
             self.assertTrue(app.query_one("#sw-panel-icon", Switch).value)
+            self.assertEqual(app.query_one("#num-unlock_idle_seconds").value,
+                             app.cfg.desktop.unlock_idle_seconds)
             self.assertIn("space Toggle", screen_text(app)[-1])
+
+        self.run_tab(body)
+
+    def test_there_is_no_icon_switch_where_the_setting_does_not_exist(self) -> None:
+        self.backend.panel_mode = None
+
+        async def body(app, pilot):
+            self.assertFalse(app.query_one("#panel-row").display)
 
         self.run_tab(body)
 
@@ -95,8 +94,7 @@ class DesktopTabTests(unittest.TestCase):
             await settle(app, pilot)
             self.assertEqual(self.desktop()["unlock_notification"], not before)
             self.assertEqual(app.restart_due, 1)
-            self.assertIn("▲ 1 saved change applies after restarting the daemon", flat(app))
-            self.assertIn("Restart now r", flat(app))
+            self.assertIn("▲ Restart pcbridge to apply your change", flat(app))
 
         self.run_tab(body)
 
@@ -132,27 +130,6 @@ class DesktopTabTests(unittest.TestCase):
 
         self.run_tab(body)
 
-    def test_the_picker_sets_the_unlock_time_and_the_clock_restarts(self) -> None:
-        backend = self.backend
-
-        async def body(app, pilot):
-            app.query_one("#grant-minutes").value = "30"
-            await pilot.pause()
-            self.assertIn("Unlock for 30 min l", flat(app))
-            await pilot.click("#desk-grant")
-            await settle(app, pilot)
-            self.assertEqual(backend.calls, ["unlock 30"])
-            self.assertIn("◇ Open · 12:34 left", flat(app))
-            self.assertIn("Restart the clock at 30 min", flat(app))
-            await pilot.click("#desk-reclock")
-            await settle(app, pilot)
-            self.assertEqual(backend.calls, ["unlock 30", "unlock 30"])
-            await pilot.click("#desk-grant")
-            await settle(app, pilot)
-            self.assertEqual(backend.calls[-1], "lock")
-
-        self.run_tab(body)
-
     def test_the_panel_icon_switch(self) -> None:
         async def body(app, pilot):
             await pilot.click("#sw-panel-icon")
@@ -161,15 +138,6 @@ class DesktopTabTests(unittest.TestCase):
             self.assertFalse(app.query_one("#sw-panel-icon", Switch).value)
 
         self.run_tab(body)
-
-    def test_the_tab_at_80_columns(self) -> None:
-        async def body(app, pilot):
-            rows = screen_text(app)
-            self.assertTrue(all(len(r) == 80 for r in rows))
-            self.assertIn("GRANT", flat(app))
-            self.assertIn("DESKTOP CONTROL", flat(app))
-
-        self.run_tab(body, size=NARROW)
 
 
 if __name__ == "__main__":

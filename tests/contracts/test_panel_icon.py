@@ -113,7 +113,7 @@ class SettingsBackendTests(unittest.TestCase):
                 mock.patch.object(panelicon, "set_mode") as set_mode:
             mode, note = backend.panel_icon_status()
             self.assertIsNone(mode)
-            self.assertIn("KDE Plasma", note)
+            self.assertIn("Only GNOME", note)
             with self.assertRaises(panelicon.PanelIconError):
                 backend.set_panel_icon_mode("always")
         get_mode.assert_not_called()
@@ -136,9 +136,7 @@ class SettingsBackendTests(unittest.TestCase):
                 mock.patch.object(panelicon, "set_mode") as set_mode:
             mode, note = backend.panel_icon_status()
             self.assertIsNone(mode)
-            self.assertIn("Hyprland", note)
-            self.assertIn("No panel or tray is required", note)
-            self.assertIn("native glow", note)
+            self.assertIn("Only GNOME", note)
             with self.assertRaises(panelicon.PanelIconError):
                 backend.set_panel_icon_mode("always")
         get_mode.assert_not_called()
@@ -205,7 +203,7 @@ class ToolTests(unittest.TestCase):
                 mock.patch.object(panelicon, "set_mode") as set_mode:
             text = self.call(action="hide")
         set_mode.assert_not_called()
-        self.assertIn("KDE Plasma has no pcbridge panel icon", text)
+        self.assertIn("normal system tray entry", text)
 
     def test_non_gnome_actions_never_use_gnome_settings_or_version_probe(self) -> None:
         for kind in (session.HYPRLAND, session.UNKNOWN):
@@ -222,7 +220,7 @@ class ToolTests(unittest.TestCase):
                     self.assertIn("not applicable", text)
                     if kind == session.HYPRLAND:
                         self.assertIn("Hyprland", text)
-                        self.assertIn("No panel or tray is required", text)
+                        self.assertIn("No tray is required", text)
                         self.assertIn("native glow", text)
                     else:
                         self.assertIn("General CLI tools remain available", text)

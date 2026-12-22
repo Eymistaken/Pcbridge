@@ -1,4 +1,4 @@
-"""The Activity tab: the audit log newest first, grouped by day, filtered by
+"""Activity › Actions: the audit log newest first, grouped by day, filtered by
 kind and client, paged from the end, with the selected entry as written.
 Reads a throwaway audit log through the real backend reader."""
 
@@ -46,7 +46,6 @@ def write_log(path: Path, n: int = 30) -> list[dict]:
 
 class LogBackend(FakeBackend):
     audit_page = Backend.audit_page
-    audit_totals = Backend.audit_totals
 
     def copy_text(self, text):
         self.copied = text
@@ -58,7 +57,7 @@ def run_app(test, backend, body, size=SIZE) -> None:
         app = PcbridgeApp(backend)
         async with app.run_test(size=size) as pilot:
             await settle(app, pilot)
-            await pilot.press("7")
+            await pilot.press("4")
             await settle(app, pilot)
             await body(app, pilot)
 
@@ -83,19 +82,19 @@ class ActivityTabTests(unittest.TestCase):
     def test_newest_first_grouped_by_day_with_the_entry_as_written(self) -> None:
         async def body(app, pilot):
             text = flat(app)
-            self.assertIn("Newest first, read from the end of audit.log · 33 entries since", text)
-            self.assertIn("MB before it rotates", text)
             self.assertEqual(keys(app)[0], "day:0")
-            self.assertIn("TODAY", text)
-            self.assertIn("YESTERDAY", text)
+            self.assertIn("Today", text)
+            self.assertIn("Yesterday", text)
             self.assertIn("claude.ai desktop ui_click_denied USER_ACTIVE", text)
             self.assertIn("refused", text)
             self.assertIn("remote token_issued", text)
             self.assertIn("codex shell echo", text.replace("shell_run ", ""))
-            self.assertIn('"event": "ui_click_denied"', flat(app))
-            self.assertIn("as written, one JSON line · contents are never recorded", text)
-            self.assertIn("page 1 · 22 of 33", text)
-            self.assertIn("k Kind  c Client  pgup/pgdn Newer/Older  y Copy", screen_text(app)[-1])
+            self.assertIn("page 1", text)
+            self.assertIn("enter Details  pgdn Older  pgup Newer", screen_text(app)[-1])
+            app.query_one("#activity-table").focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIn('"event": "ui_click_denied"', app.screen.text)
 
         run_app(self, self.backend, body)
 
@@ -104,11 +103,12 @@ class ActivityTabTests(unittest.TestCase):
             app.query_one("#activity-table").focus()
             await pilot.press("pagedown")
             await settle(app, pilot)
-            self.assertIn("page 2 · 11 of 33", flat(app))
+            self.assertIn("page 2", flat(app))
+            self.assertEqual(len([k for k in keys(app) if not k.startswith("day:")]), 11)
             self.assertTrue(app.query_one("#entry-older").disabled)
             await pilot.press("pageup")
             await settle(app, pilot)
-            self.assertIn("page 1 · 22 of 33", flat(app))
+            self.assertIn("page 1", flat(app))
             self.assertTrue(app.query_one("#entry-newer").disabled)
 
         run_app(self, self.backend, body)
@@ -120,7 +120,7 @@ class ActivityTabTests(unittest.TestCase):
             rows = [k for k in keys(app) if not k.startswith("day:")]
             self.assertEqual(len(rows), 1)
             self.assertIn("fs_read /etc/hosts", flat(app))
-            self.assertIn("page 1 · 1 shown", flat(app))
+            self.assertFalse(app.query_one("#entry-nav").display)   # one page only
             app.query_one("#activity-kind").value = "all"
             await settle(app, pilot)
             client = app.query_one("#activity-client")
@@ -149,7 +149,7 @@ class ActivityTabTests(unittest.TestCase):
     def test_the_tab_at_80_columns(self) -> None:
         async def body(app, pilot):
             self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-            self.assertIn("TIME", flat(app))
+            self.assertIn("ui_click_denied", flat(app))
 
         run_app(self, self.backend, body, size=NARROW)
 
@@ -183,7 +183,6 @@ class ReaderTests(unittest.TestCase):
             self.assertLess(time.monotonic() - t0, 0.5)
             self.assertEqual(page[0].data["i"], 19999)
             self.assertTrue(more)
-            self.assertEqual(auditlog.totals(path).entries, 20000)
 
 
 if __name__ == "__main__":

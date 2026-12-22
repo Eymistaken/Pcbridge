@@ -219,33 +219,6 @@ def page(path: Path, skip: int, count: int, keep=None) -> tuple[list[Entry], boo
     return out, False
 
 
-@dataclass
-class Totals:
-    entries: int
-    first: str
-    size: int
-
-
-def totals(path: Path) -> Totals:
-    """How many entries there are and since when; counted in a worker."""
-    count, first, size = 0, "", 0
-    for p in (Path(f"{path}.1"), Path(path)):
-        try:
-            size += p.stat().st_size if p == Path(path) else 0
-            with p.open("rb") as fh:
-                head = fh.readline()
-                fh.seek(0)
-                count += sum(chunk.count(b"\n") for chunk in iter(lambda: fh.read(BLOCK), b""))
-        except OSError:
-            continue
-        if not first:
-            try:
-                first = str(json.loads(head).get("ts") or "")[:10]
-            except ValueError:
-                pass
-    return Totals(count, first, size)
-
-
 CALL_HOLD_S = 4.0
 
 
@@ -253,7 +226,7 @@ def logo_state(entries: list[Entry], jobs_running: int, now: float | None = None
     """idle, active or error from the newest entries (newest first) and the jobs.
 
     Active: a job runs, or a tool call happened in the last 4 s (calls a few
-    seconds apart keep it lit; the Overview polls every 2 s). Error: the
+    seconds apart keep it lit; Home polls every 2 s). Error: the
     last tool call failed or was refused; it clears 60 s after that error.
     """
     now = time.time() if now is None else now

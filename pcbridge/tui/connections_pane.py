@@ -1,6 +1,6 @@
-"""The Connections tab: which local agents and apps use pcbridge's tools.
+"""Connections › This computer: which local agents and apps use pcbridge's tools.
 
-A table in two groups, the clients on this computer and the ones not found,
+A table, the clients on this computer first and the ones not found last,
 each with a small switch: on when the client has an enabled pcbridge entry.
 The selected client shows what a change would write, from `connect
 --dry-run`, before anything is written. Turning one on registers
@@ -12,72 +12,29 @@ in a worker; so does every change.
 
 from __future__ import annotations
 
-import shlex
 from typing import Any
 
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, DataTable, Static
+from textual.containers import Horizontal, VerticalScroll
+from textual.widgets import DataTable, Static
 
 from .pane import Pane, while_mounted
 from .theme import PALETTE
-from .widgets import SectionTitle, key_label, set_kind
+from .widgets import Button, FitTable, SectionTitle, key_label, set_kind
 
 CSS = """
 ConnectionsPane #conn-status {
     height: auto;
     margin-bottom: 1;
 }
-ConnectionsPane #conn-body {
-    height: 1fr;
-}
-ConnectionsPane #conn-left {
-    width: 3fr;
-    height: 1fr;
-}
-ConnectionsPane #conn-table {
-    height: 1fr;
-}
-ConnectionsPane #conn-right {
-    width: 2fr;
-    height: 1fr;
-    margin-left: 4;
-}
-ConnectionsPane.narrow #conn-body {
-    layout: vertical;
-}
-ConnectionsPane.narrow #conn-right {
-    margin-left: 0;
+ConnectionsPane #conn-state, ConnectionsPane #conn-diff {
     height: auto;
-}
-ConnectionsPane .kv {
-    height: auto;
-}
-ConnectionsPane .kv .label {
-    width: 8;
-    color: $pb-muted;
-}
-ConnectionsPane .kv .value {
-    width: 1fr;
-}
-ConnectionsPane #conn-badge {
-    height: auto;
-    color: $pb-warning;
-    margin-top: 1;
-}
-ConnectionsPane #conn-diff {
-    height: auto;
-    margin-top: 1;
+    margin-bottom: 1;
 }
 ConnectionsPane #conn-actions {
     height: auto;
-    margin-top: 1;
-}
-ConnectionsPane .conn-more {
-    height: auto;
-    margin-top: 1;
 }
 """
 
@@ -85,12 +42,12 @@ ON_STATES = ("connected", "outdated")
 
 
 def mini_switch(on: bool, disabled: bool = False) -> Text:
-    """A one-row switch: the knob right in green when on, left in red when off."""
+    """A one-row switch: the knob right in green when on, left in gray when off."""
     if disabled:
         return Text("[ ·· ]", style=PALETTE["dim"])
     if on:
         return Text.assemble(("[ ", PALETTE["rule"]), ("━●", PALETTE["ok"]), (" ]", PALETTE["rule"]))
-    return Text.assemble(("[ ", PALETTE["rule"]), ("●━", "#c8434b"), (" ]", PALETTE["rule"]))
+    return Text.assemble(("[ ", PALETTE["rule"]), ("●━", PALETTE["muted"]), (" ]", PALETTE["rule"]))
 
 
 def state_text(state: str, busy: bool = False) -> Text:
@@ -98,9 +55,9 @@ def state_text(state: str, busy: bool = False) -> Text:
         return Text("⠹ working…", style=PALETTE["working"])
     return {
         "connected": Text("● connected", style=PALETTE["ok"]),
-        "outdated": Text("▲ old command", style=PALETTE["warning"]),
-        "switched off": Text("○ off", style=PALETTE["dim"]),
-        "not connected": Text("○ off", style=PALETTE["dim"]),
+        "outdated": Text("▲ needs an update", style=PALETTE["warning"]),
+        "switched off": Text("off", style=PALETTE["dim"]),
+        "not connected": Text("off", style=PALETTE["dim"]),
         "not installed": Text("not installed", style=PALETTE["dim"]),
     }.get(state, Text(state, style=PALETTE["dim"]))
 
@@ -113,8 +70,7 @@ def short_path(path: str) -> str:
 
 
 class ConnectionsPane(Pane):
-    FOOTER = [("↑↓", "Client", "key:none"), ("space", "Connect/Disconnect", "key:space"),
-              ("u", "Update", "key:u"), ("g", "Look again", "key:g")]
+    FOOTER = [("space", "Connect/Disconnect", "key:space"), ("g", "Look again", "key:g")]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -125,37 +81,21 @@ class ConnectionsPane(Pane):
         self._preview_request = 0
 
     def compose(self) -> ComposeResult:
-        yield Static("Reading the clients…", id="conn-status")
-        with Horizontal(id="conn-body"):
-            with Vertical(id="conn-left"):
-                yield DataTable(id="conn-table", cursor_type="row")
-                yield Static("Every file is backed up before it changes. A running client picks the "
-                             "change up when it restarts.", classes="hint")
-            with Vertical(id="conn-right"):
-                yield SectionTitle("", upper=False, id="conn-title", classes="first")
-                for key, label in (("state", "State"), ("runs", "Runs"), ("file", "File"),
-                                   ("backup", "Backup")):
-                    with Horizontal(classes="kv"):
-                        yield Static(label, classes="label")
-                        yield Static("", id=f"conn-{key}", classes="value")
-                yield Static("", id="conn-badge")
+        yield Static("Looking for your apps…", id="conn-status", classes="muted")
+        with Horizontal(classes="split"):
+            yield FitTable(flex="CLIENT", id="conn-table", classes="split-list", show_header=False)
+            with VerticalScroll(classes="split-detail"):
+                yield SectionTitle("", id="conn-title")
+                yield Static("", id="conn-state")
                 yield Static("", id="conn-diff", classes="box")
                 with Horizontal(id="conn-actions"):
-                    yield Button(key_label("Update the entry", "u"), id="conn-update",
-                                 classes="primary", compact=True)
+                    yield Button(key_label("Update", "u"), id="conn-update", classes="primary", compact=True)
                     yield Button("Connect", id="conn-toggle", compact=True)
-                with Horizontal(classes="conn-more"):
-                    yield Button("Open the file", id="conn-open", compact=True)
-                    yield Button(key_label("Look again", "g"), id="conn-again", compact=True)
+                    yield Button("Open its config", id="conn-open", classes="link", compact=True)
 
     def on_mount(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
-        table = self.query_one("#conn-table", DataTable)
-        table.add_columns(" ", "CLIENT", "STATE", "CONFIG FILE")
+        self.query_one("#conn-table", DataTable).add_columns("ON", "CLIENT", "STATE")
         self.reload()
-
-    def on_resize(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
 
     def reload(self) -> None:
         self._load()
@@ -177,12 +117,7 @@ class ConnectionsPane(Pane):
             return
         self.rows = {r["client"]: r for r in rows}
         on = sum(1 for r in rows if r["state"] in ON_STATES)
-        line = Text()
-        line.append(f"{on} of {len(rows)} local clients", style="bold")
-        line.append(" use pcbridge through ", style=PALETTE["muted"])
-        line.append("pcbridge stdio", style=PALETTE["accent"])
-        line.append(", a relay to the daemon. No network, no password.", style=PALETTE["muted"])
-        status.update(line)
+        status.update(f"{on} of {len(rows)} connected. Turn one on to give it pcbridge's tools.")
         overview = self.app.panes.get("overview")
         if overview is not None:
             overview.clients_loaded(rows)
@@ -194,27 +129,19 @@ class ConnectionsPane(Pane):
         return here + missing
 
     def fill(self) -> None:
-        table = self.query_one("#conn-table", DataTable)
+        table = self.query_one("#conn-table", FitTable)
         keep = self.selected
         table.clear()
-        here = [c for c in self.order() if self.rows[c]["state"] != "not installed"]
-        missing = [c for c in self.order() if self.rows[c]["state"] == "not installed"]
-        for title, group in (("on this computer", here), ("not found", missing)):
-            if not group:
-                continue
-            table.add_row(Text(""), Text(f"── {title} ", style=PALETTE["dim"]), Text(""), Text(""),
-                          key=f"group:{title}")
-            for cid in group:
-                r = self.rows[cid]
-                busy = cid in self.busy
-                installed = r["state"] != "not installed"
-                table.add_row(mini_switch(r["state"] in ON_STATES, disabled=not installed or busy),
-                              Text(r["name"], style="bold" if installed else PALETTE["dim"]),
-                              state_text(r["state"], busy),
-                              Text(short_path(str(r.get("config") or "")), style=PALETTE["dim"]),
-                              key=cid)
+        for cid in self.order():
+            r = self.rows[cid]
+            busy = cid in self.busy
+            installed = r["state"] != "not installed"
+            table.add_row(mini_switch(r["state"] in ON_STATES, disabled=not installed or busy),
+                          Text(r["name"], style="bold" if installed else PALETTE["dim"]),
+                          state_text(r["state"], busy), key=cid)
+        table.fit()
         keys = [str(k.value) for k in table.rows]
-        target = keep if keep in keys else next((k for k in keys if not k.startswith("group:")), None)
+        target = keep if keep in keys else next(iter(keys), None)
         if target is not None:
             table.move_cursor(row=keys.index(target))
             self.show_client(target)
@@ -222,8 +149,6 @@ class ConnectionsPane(Pane):
     @on(DataTable.RowHighlighted, "#conn-table")
     def _row(self, event: DataTable.RowHighlighted) -> None:
         key = str(event.row_key.value) if event.row_key else ""
-        if key.startswith("group:"):
-            return
         if key and key != self.selected:
             self.show_client(key)
 
@@ -240,16 +165,10 @@ class ConnectionsPane(Pane):
         self.selected = cid
         installed = r["state"] != "not installed"
         self.query_one("#conn-title", SectionTitle).set(r["name"])
-        self.query_one("#conn-state", Static).update(state_text(r["state"], cid in self.busy))
-        runs = shlex.join(r["command"]) if r.get("command") else "nothing yet"
-        self.query_one("#conn-runs", Static).update(Text(runs, style=PALETTE["dim"]))
-        self.query_one("#conn-file", Static).update(Text(short_path(str(r.get("config") or "")),
-                                                         style=PALETTE["dim"]))
-        self.query_one("#conn-backup", Static).update(
-            Text(self.changed.get(cid) or "made before every change", style=PALETTE["dim"]))
-        badge = self.query_one("#conn-badge", Static)
-        badge.update(f"▲ restart {r['name']} to pick this up" if cid in self.changed else "")
-        badge.display = cid in self.changed
+        note = self.query_one("#conn-state", Static)
+        note.display = cid in self.changed
+        note.update(Text(f"▲ Restart {r['name']} to finish. The old file is kept in "
+                         f"{self.changed.get(cid)}.", style=PALETTE["warning"]))
         update = self.query_one("#conn-update", Button)
         toggle = self.query_one("#conn-toggle", Button)
         update.display = r["state"] == "outdated"
@@ -262,9 +181,9 @@ class ConnectionsPane(Pane):
         self.query_one("#conn-open", Button).display = installed and bool(r.get("config"))
         diff = self.query_one("#conn-diff", Static)
         if not installed:
-            diff.update(Text(f"Install {r['name']}, then press Look again g.", style=PALETTE["muted"]))
+            diff.update(Text(f"Install {r['name']}, then press g to look again.", style=PALETTE["muted"]))
             return
-        diff.update(Text("Reading what a change would write…", style=PALETTE["dim"]))
+        diff.update(Text("Reading its config…", style=PALETTE["dim"]))
         self._preview_request += 1
         self._preview_worker(self._preview_request, cid, not on or r["state"] == "outdated")
 
@@ -282,11 +201,11 @@ class ConnectionsPane(Pane):
             return
         out = Text()
         verb = "Connect" if connect else "Disconnect"
-        out.append(f"what {verb.lower()} would write\n", style=f"bold {PALETTE['muted']}")
+        out.append(f"{verb} changes this file, after a backup:\n", style=PALETTE["muted"])
         if status == "plan" and " -> " in detail:
             change, _, where = detail.rpartition("  [")
             before, _, after = change.partition(" -> ")
-            out.append(f"  {where.rstrip(']')}\n", style=PALETTE["dim"])
+            out.append(f"{short_path(where.rstrip(']'))}\n", style=PALETTE["dim"])
             if before and before != "(not registered)":
                 out.append(f"- {before}\n", style=PALETTE["error"])
             out.append(f"+ {after}" if after != "off" else "+ (switched off or removed)",
@@ -325,17 +244,13 @@ class ConnectionsPane(Pane):
             except Exception as exc:  # noqa: BLE001
                 self.app.notify(f"The file could not be opened: {exc}", severity="error")
 
-    @on(Button.Pressed, "#conn-again")
     def press_g(self) -> None:
-        self.query_one("#conn-status", Static).update(Text("Reading the clients…", style=PALETTE["dim"]))
+        self.query_one("#conn-status", Static).update("Looking for your apps…")
         self.reload()
 
     def press_space(self) -> None:
         if self.selected:
             self.toggle(self.selected)
-
-    def press_none(self) -> None:
-        pass
 
     def _change(self, cid: str, connect: bool) -> None:
         self.busy.add(cid)
@@ -359,6 +274,6 @@ class ConnectionsPane(Pane):
             self.app.notify(f"{name}: {detail}", title="Not changed", severity="error", timeout=12)
         else:
             backup = detail.rsplit("(backup in ", 1)[1].rstrip(")") if "(backup in " in detail else ""
-            self.changed[cid] = short_path(backup) if backup else "none needed"
+            self.changed[cid] = short_path(backup) if backup else "place"
             self.app.notify(f"{name} {verb}. Restart {name} to pick this up.", timeout=8)
         self.reload()

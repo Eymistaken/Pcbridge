@@ -1,4 +1,4 @@
-"""The command palette (`Ctrl+P`): every pcbridge command and the nine tabs.
+"""The command palette (`Ctrl+P`): every pcbridge command and every page.
 
 Four groups. RUN NOW runs at once and shows the output (or opens the tab
 that shows it); ASKS FIRST replaces the list with the question and its
@@ -23,11 +23,11 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, OptionList, Static
+from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from .theme import PALETTE
-from .widgets import key_label
+from .widgets import Button, key_label
 
 CSS = """
 CommandPalette, OutputView {
@@ -118,7 +118,7 @@ CommandPalette, OutputView {
 }
 """
 
-GROUPS = [("run", "RUN NOW"), ("ask", "ASKS FIRST"), ("dialog", "OPENS A DIALOG"), ("goto", "GO TO")]
+GROUPS = [("goto", "Go to"), ("run", "Run now"), ("ask", "Asks first"), ("dialog", "Opens a dialog")]
 
 
 @dataclass
@@ -166,16 +166,16 @@ def commands() -> list[Command]:
         Command("keep-awake", "run", "Whether idle suspend is blocked while jobs run.",
                 argv=["keep-awake"]),
         Command("lock", "run", "Close desktop control now. Locking never asks.", key="l", argv=["lock"]),
-        Command("tools", "run", "The MCP tools and which ones the profile offers.", key="6", tab="tools"),
-        Command("logs -f", "run", "The daemon's journal, live.", key="8", tab="logs"),
-        Command("remote status", "run", "The tunnel and the remote apps.", key="5", tab="remote"),
+        Command("tools", "run", "The MCP tools and which ones the profile offers.", tab="tools"),
+        Command("logs -f", "run", "The daemon's journal, live.", tab="logs"),
+        Command("remote status", "run", "The tunnel and the remote apps.", tab="remote"),
         Command("restart", "ask", "Restart the daemon so it reads the config again.", key="r",
                 question="Restart the daemon?",
                 consequence=lambda app: f"{_jobs_line(app)}; it restarts only when no job runs and "
                 "the grant is closed, otherwise it says why and does nothing.",
                 action="Restart", call=restart),
-        Command("upgrade --check", "run", "Whether a newer release is out; the Overview's arrow "
-                "(key u) upgrades to it.", argv=["upgrade", "--check"]),
+        Command("upgrade --check", "run", "Whether a newer release is out; `u` on Home "
+                "installs it.", argv=["upgrade", "--check"]),
         Command("update", "ask", "Load the installed version into the daemon when idle.",
                 question="Load the installed version into the daemon?",
                 consequence=lambda app: f"{_jobs_line(app)}. A git install pulls first; the daemon "
@@ -210,14 +210,15 @@ def commands() -> list[Command]:
                 key="p"),
         Command("setup", "dialog", "Install or update pcbridge for this user."),
         Command("uninstall", "dialog", "Remove pcbridge for this user."),
-    ] + [Command(f"Go to {label}", "goto", "", key=str(i + 1), tab=tab)
-         for i, (tab, label) in enumerate(_tabs())]
+    ] + _pages()
 
 
-def _tabs() -> list[tuple[str, str]]:
+def _pages() -> list[Command]:
     from .app import TABS
 
-    return [(t, label) for t, label, _short in TABS]
+    return [Command(f"Go to {title}", "goto", "" if len(pages) == 1 else f"in {label}",
+                    key=str(i + 1) if page == pages[0][0] else "", tab=page)
+            for i, (_tab, label, pages) in enumerate(TABS) for page, title in pages]
 
 
 GLYPHS = {"run": "▶", "ask": "?", "dialog": "…", "goto": "›"}
@@ -272,6 +273,7 @@ class CommandPalette(ModalScreen["Command | None"]):
             return 0 if q and name.startswith(q) else 1 if q and q in name else 2
 
         best = min(found, key=rank).name if found else None
+        width = max(20, min(84, self.app.size.width) - 6)   # the box's border, padding, scrollbar
         for group, title in GROUPS:
             rows = sorted((c for c in found if c.group == group), key=rank)
             if not rows:
@@ -284,16 +286,16 @@ class CommandPalette(ModalScreen["Command | None"]):
                 line.append(c.name, style="bold")
                 if c.text:
                     line.append(f"  {c.text}", style=PALETTE["muted"])
-                width = 76
-                if c.key:
-                    pad = max(2, width - line.cell_len - len(c.key))
-                    line.append(" " * pad)
-                    line.append(c.key, style=f"bold {PALETTE['accent']}")
-                line.truncate(width + 2)
+                line.truncate(width - len(c.key) - 2, overflow="ellipsis", pad=True)
+                line.append(f"  {c.key}", style=f"bold {PALETTE['accent']}")
                 menu.add_option(Option(line, id=c.name))
         self.query_one("#palette-count", Static).update(f"{len(found)} of {len(self.all)}")
         ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
         menu.highlighted = ids.index(best) if best in ids else None
+
+    def on_resize(self) -> None:
+        if self.asking is None:
+            self.fill(self.query_one("#palette-search", Input).value)
 
     @on(Input.Changed, "#palette-search")
     def _search(self, event: Input.Changed) -> None:
@@ -470,7 +472,7 @@ class TerminalOnly(ModalScreen[None]):
     TEXTS = {
         "setup": ("pcbridge setup runs in a terminal",
                   "It installs or updates pcbridge for this user and asks before it changes anything: "
-                  "the config, the service, the GNOME extension, the clients and the aliases. Quit this "
+                  "the config, the service, the panel icon, the clients and the aliases. Quit this "
                   "screen (q) and run it in a shell.", "pcbridge setup"),
         "uninstall": ("pcbridge uninstall runs in a terminal",
                       "It removes pcbridge for this user and asks first. --purge also moves the config "

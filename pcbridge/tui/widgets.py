@@ -1,11 +1,12 @@
 """Small widgets every tab uses: section titles, the segmented picker, the
-number input, restart tags and the restart notice.
+table that fits its width, the number input and the restart notice.
 """
 
 from __future__ import annotations
 
 from typing import Any, Iterable
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
@@ -15,7 +16,8 @@ from textual.content import Content
 from textual.message import Message
 from textual.reactive import reactive
 from textual.widget import Widget
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button as TextualButton
+from textual.widgets import DataTable, Input, Static
 
 from .. import settings as S
 from .theme import PALETTE
@@ -29,7 +31,11 @@ CheckLine {
 }
 Segmented {
     width: auto;
+    max-width: 100%;
     height: 1;
+}
+FitTable {
+    height: auto;
 }
 Segmented:focus {
     text-style: bold;
@@ -43,7 +49,7 @@ NumberInput {
     height: 1;
 }
 NumberInput Input {
-    width: 9;
+    width: 7;
     text-align: right;
     padding: 0 1;
 }
@@ -59,33 +65,37 @@ NumberInput .num-unit {
 }
 
 RestartBanner {
-    height: 1;
+    height: auto;
     background: $pb-banner;
-    color: $pb-banner-text;
     display: none;
-    margin-bottom: 1;
-    padding: 0 1;
+    padding: 0 2;
 }
 RestartBanner.shown {
     display: block;
 }
 RestartBanner .banner-text {
     width: 1fr;
+    height: auto;
     color: $pb-banner-text;
 }
-RestartBanner .banner-note {
-    width: auto;
-    color: $pb-dim;
-    padding-left: 1;
+RestartBanner Button {
+    margin-right: 0;
 }
 """
 
 
+class Button(TextualButton):
+    """Textual's button, which keeps its old width when its label changes."""
+
+    def watch_label(self) -> None:
+        self.refresh(layout=True)
+
+
 def key_label(label: str, key: str = "") -> Content:
-    """A button label with its key after it, in a lighter accent: `Restart r`."""
+    """A button label with its key after it, quieter: `Restart r`."""
     out = Content(label)
     if key:
-        out = out + Content(" ") + Content.styled(key, PALETTE["accent-light"])
+        out = out + Content(" ") + Content.styled(key, PALETTE["muted"])
     return out
 
 
@@ -100,13 +110,12 @@ def styled(text: str, token: str, bold: bool = False) -> Text:
 
 
 class SectionTitle(Static):
-    """A bold muted title followed by a rule to the right edge: `SERVICE ───`."""
+    """A bold title with an optional dim note after it."""
 
-    def __init__(self, title: str, extra: str = "", upper: bool = True, **kwargs: Any) -> None:
+    def __init__(self, title: str, extra: str = "", **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.title_text = title
         self.extra = extra
-        self.upper = upper
 
     def set(self, title: str | None = None, extra: str | None = None) -> None:
         if title is not None:
@@ -116,23 +125,21 @@ class SectionTitle(Static):
         self.refresh()
 
     def render(self) -> Text:
-        out = Text()
-        out.append(self.title_text.upper() if self.upper else self.title_text,
-                   style=f"bold {PALETTE['muted' if self.upper else 'text']}")
+        out = Text(self.title_text, style=f"bold {PALETTE['text']}", no_wrap=True, overflow="ellipsis")
         if self.extra:
-            out.append(f"  {self.extra}", style=PALETTE["dim"])
-        out.append(" ")
-        rest = max(0, self.size.width - out.cell_len)
-        out.append("─" * rest, style=PALETTE["rule"])
+            out.append(f"  {self.extra}", style=f"not bold {PALETTE['dim']}")
         return out
 
 
 class Segmented(Widget, can_focus=True):
-    """A segmented picker on one row: `[ claude | antigravity | codex ]`.
+    """A picker on one row: every choice, or `‹ choice ›` when they do not fit.
 
-    The chosen segment is in accent with dark bold text. `←` `→` move, a
-    click picks. Changing the value posts `Segmented.Changed`.
+    The chosen segment is bold in accent on the selection color. `←` `→`
+    move, a click picks. Changing the value posts `Segmented.Changed`;
+    `set_options` changes it without a message.
     """
+
+    CHOSEN = f"bold {PALETTE['accent']} on {PALETTE['selection']}"
 
     BINDINGS = [
         Binding("left", "move(-1)", "Previous", show=False),
@@ -156,7 +163,8 @@ class Segmented(Widget, can_focus=True):
         self.options: list[tuple[str, str]] = list(options)
         values = [v for v, _ in self.options]
         self.set_reactive(Segmented.value, value if value in values else (values[0] if values else ""))
-        self._spans: list[tuple[int, int, str]] = []
+        # (start, end, a value to pick, or a step of -1 or 1)
+        self._spans: list[tuple[int, int, str | int]] = []
 
     def set_options(self, options: Iterable[tuple[str, str]], value: str | None = None) -> None:
         self.options = list(options)
@@ -165,24 +173,33 @@ class Segmented(Widget, can_focus=True):
         self.set_reactive(Segmented.value, target if target in values else (values[0] if values else ""))
         self.refresh(layout=True)
 
+    def full_width(self) -> int:
+        return sum(cell_len(label) + 2 for _, label in self.options)
+
     def get_content_width(self, container, viewport) -> int:
-        return sum(len(label) + 2 for _, label in self.options) + max(0, len(self.options) - 1) + 2
+        return self.full_width()
 
     def render(self) -> Text:
-        out = Text()
+        out = Text(no_wrap=True)
         self._spans = []
-        rule = PALETTE["rule"]
-        out.append("[", style=rule)
-        for i, (value, label) in enumerate(self.options):
-            if i:
-                out.append("│", style=rule)
+        width = self.size.width
+        if width < self.full_width():
+            label = Text(dict(self.options).get(self.value, ""))
+            label.truncate(max(1, width - 6), overflow="ellipsis")
+            for text, style, target in (("‹ ", PALETTE["accent"], -1),
+                                        (f" {label.plain} ", self.CHOSEN, 1),
+                                        (" ›", PALETTE["accent"], 1)):
+                start = out.cell_len
+                out.append(text, style=style)
+                self._spans.append((start, out.cell_len, target))
+            return out
+        for value, label in self.options:
             start = out.cell_len
             if value == self.value:
-                out.append(f" {label} ", style=f"bold #0e1216 on {PALETTE['accent']}")
+                out.append(f" {label} ", style=self.CHOSEN)
             else:
                 out.append(f" {label} ", style=PALETTE["text"] if self.has_focus else PALETTE["muted"])
             self._spans.append((start, out.cell_len, value))
-        out.append("]", style=rule)
         return out
 
     def watch_value(self, value: str) -> None:
@@ -197,10 +214,84 @@ class Segmented(Widget, can_focus=True):
         self.value = values[(i + step) % len(values)]
 
     def on_click(self, event: events.Click) -> None:
-        for start, end, value in self._spans:
+        for start, end, target in self._spans:
             if start <= event.x < end:
-                self.value = value
+                if isinstance(target, int):
+                    self.action_move(target)
+                else:
+                    self.value = target
                 return
+
+
+class Tabs(Segmented):
+    """The header's tabs: words only, the open one in accent."""
+
+    CHOSEN = f"bold {PALETTE['accent']}"
+
+
+class Pages(Segmented):
+    """The pages of the open tab, quieter than the tabs above them."""
+
+    CHOSEN = f"bold {PALETTE['text']} on {PALETTE['button']}"
+
+
+class FitTable(DataTable):
+    """A table of rows that always fits its width.
+
+    The `flex` column takes what the others leave and shortens its text with
+    an ellipsis. While that is under `least` cells, the `drop` columns shrink
+    to nothing, the first named first. Call `fit()` after changing the rows.
+    """
+
+    def __init__(self, *, flex: str, drop: Iterable[str] = (), least: int = 20, **kwargs: Any) -> None:
+        super().__init__(cursor_type="row", cursor_foreground_priority="renderable", **kwargs)
+        self.flex = flex
+        self.drop = list(drop)
+        self.least = least
+
+    def on_resize(self) -> None:
+        self.fit()
+
+    def add_row(self, *cells: Any, **kwargs: Any) -> Any:
+        return super().add_row(*map(self._one_line, cells), **kwargs)
+
+    def update_cell(self, row_key: Any, column_key: Any, value: Any, **kwargs: Any) -> None:
+        super().update_cell(row_key, column_key, self._one_line(value), **kwargs)
+
+    @staticmethod
+    def _one_line(cell: Any) -> Text:
+        text = cell if isinstance(cell, Text) else Text(str(cell))
+        text.no_wrap, text.overflow = True, "ellipsis"
+        return text
+
+    def fit(self) -> None:
+        width = self.scrollable_content_region.width
+        if not width or not self.columns:
+            return
+        names = {key: str(column.label) for key, column in self.columns.items()}
+        want = {}
+        for key, name in names.items():
+            cells = [c.cell_len for c in self.get_column(key)]
+            want[name] = max([cell_len(name) if self.show_header else 0, *cells])
+        padding = 2 * self.cell_padding * len(names)
+
+        def left() -> int:
+            return width - padding - sum(w for name, w in want.items() if name != self.flex)
+
+        for name in self.drop:
+            if left() >= self.least:
+                break
+            want[name] = 0
+        want[self.flex] = max(1, left())
+        if all(not c.auto_width and c.width == want[names[k]] for k, c in self.columns.items()):
+            return
+        for key, column in self.columns.items():
+            column.auto_width, column.width = False, want[names[key]]
+        # DataTable has no public way to resize a column it already has.
+        self._clear_caches()
+        self._update_count += 1
+        self._require_update_dimensions = True
+        self.refresh(layout=True)
 
 
 class CheckLine(Widget, can_focus=True):
@@ -349,21 +440,14 @@ class NumberInput(Horizontal):
             self.set_value(self.value - self.step)
 
 
-RESTART_TAGS = {
-    S.RESTART_NONE: ("applies now", "ok"),
-    S.RESTART_DAEMON: ("restart daemon", "muted"),
-    S.RESTART_CLIENTS: ("restart daemon + clients", "working"),
+RESTART_NOTES = {
+    S.RESTART_NONE: "applies now",
+    S.RESTART_DAEMON: "applies after a restart",
+    S.RESTART_CLIENTS: "applies after pcbridge and your apps restart",
 }
 
 
-def restart_tag(level: str | None) -> Text:
-    """`applies now` (green tint), `restart daemon` (gray), `restart daemon + clients` (blue)."""
-    text, token = RESTART_TAGS.get(level or S.RESTART_NONE, RESTART_TAGS[S.RESTART_DAEMON])
-    color = PALETTE[token]
-    return Text(f" {text} ", style=f"{color} on {_tint(color)}")
-
-
-def _tint(color: str, amount: float = 0.18, base: str = "#0e1216") -> str:
+def _tint(color: str, amount: float = 0.18, base: str = PALETTE["box"]) -> str:
     """`color` mixed `amount` over a dark base: a tag's background."""
     a = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
     b = [int(base[i:i + 2], 16) for i in (1, 3, 5)]
@@ -376,24 +460,21 @@ def tag(text: str, token: str) -> Text:
 
 
 class RestartBanner(Horizontal):
-    """`▲ 2 saved changes apply after restarting the daemon`, `Restart now r`.
+    """`▲ Restart to apply 2 changes`, under the bar until the daemon restarted.
 
-    There is no Later: it stays until the daemon restarted. The app keeps
-    the count (`app.restart_due`); every banner shows the same.
+    The app keeps the count (`app.restart_due`).
     """
 
     def compose(self) -> ComposeResult:
         yield Static("", classes="banner-text")
-        yield Button(key_label("Restart now", "r"), classes="banner-restart primary", compact=True)
-        yield Static("stays until the restart", classes="banner-note")
+        yield Button(key_label("Restart", "r"), classes="banner-restart primary", compact=True)
 
     def show(self, count: int, level: str | None) -> None:
         self.set_class(count > 0, "shown")
         if count:
-            who = "the daemon and the clients" if level == S.RESTART_CLIENTS else "the daemon"
-            noun = "change applies" if count == 1 else "changes apply"
-            self.query_one(".banner-text", Static).update(
-                f"▲ {count} saved {noun} after restarting {who}")
+            what = "your change" if count == 1 else f"{count} changes"
+            also = ", then restart your apps" if level == S.RESTART_CLIENTS else ""
+            self.query_one(".banner-text", Static).update(f"▲ Restart pcbridge to apply {what}{also}")
 
     @on(Button.Pressed, ".banner-restart")
     def _restart(self, event: Button.Pressed) -> None:

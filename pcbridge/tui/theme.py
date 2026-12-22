@@ -1,7 +1,7 @@
 """The terminal UI's own palette, glyphs and shared styles.
 
-The accents and states are our own colors, the same in every terminal; the
-background stays the terminal's (`ansi_default`). The tokens are the ones in
+The colors are our own, the same in every terminal; the background stays the
+terminal's (`ansi_default`), so the grays carry no tint of their own. The tokens are the ones in
 docs/dev/tui-design.md, *Palette*. Every widget refers to them as `$pb-NAME` CSS
 variables; the few places that build Rich text use `PALETTE` directly.
 """
@@ -12,35 +12,32 @@ import dataclasses
 
 from textual.theme import BUILTIN_THEMES, Theme
 
+# One accent, the blue of the logo's glow. The states are the same lightness
+# and strength (OKLCH L 0.74-0.80, C 0.10-0.12), so none shouts over the others,
+# and they color only states.
 PALETTE: dict[str, str] = {
-    "accent": "#45c4d6",
-    "accent-light": "#8fdde8",   # the key after a button's label
-    "primary": "#1d6aa8",
-    "danger": "#8a2c2c",
-    "working": "#6aa5ff",
-    "ok": "#62d08a",
-    "warning": "#e8bb4f",
-    "error": "#ff7a7a",
-    "text": "#d5dbe1",
-    "muted": "#8d99a6",
-    "dim": "#75818e",
-    "panel": "#151a20",
-    "button": "#27313b",
-    "button-hover": "#34414e",
-    "selection": "#1e2a38",
-    "selection-hover": "#161c23",
-    "rule": "#2a333d",
-    "banner": "#3a3115",
-    "banner-text": "#f3d27c",
-    "input": "#1b2027",
-    "box": "#0e1216",            # the dark box behind output, diffs and the journal
-    "switch-off": "#c8434b",
-    # Activity kinds
-    "kind-desktop": "#c79bff",
-    "kind-shell": "#6aa5ff",
-    "kind-file": "#e8bb4f",
-    "kind-agent": "#62d08a",
-    "kind-remote": "#ff9a9a",
+    "accent": "#8ebaf4",
+    "accent-light": "#b1cdf2",
+    "primary": "#3763a1",
+    "danger": "#923a37",
+    "working": "#8ebaf4",
+    "ok": "#8bc997",
+    "warning": "#dbb970",
+    "error": "#eb8d8a",
+    "text": "#dedede",
+    "muted": "#a8a8a8",
+    "dim": "#949494",
+    "panel": "#222222",
+    "button": "#3d3d3d",
+    "button-hover": "#4d4d4d",
+    "selection": "#373737",
+    "selection-hover": "#303030",
+    "rule": "#424242",
+    "banner": "#41361f",
+    "banner-text": "#e9ce94",
+    "input": "#1d1d1d",
+    "box": "#1b1b1b",            # behind output, diffs and the journal
+    "switch-off": "#949494",
 }
 
 # States never rely on hue alone; each has a glyph too.
@@ -67,7 +64,7 @@ def _theme() -> Theme:
                    "block-cursor-background": PALETTE["selection"],
                    "block-cursor-foreground": PALETTE["text"],
                    "border-blurred": PALETTE["rule"],
-                   "footer-key-foreground": PALETTE["accent"]},
+                   "footer-key-foreground": PALETTE["text"]},
     )
 
 
@@ -116,7 +113,7 @@ SectionTitle.first {
     margin-top: 0;
 }
 
-/* Buttons: one line, compact, the key after the label in a lighter accent. */
+/* Buttons: one line, compact, the key after the label, quieter. */
 Button.-textual-compact {
     background: $pb-button;
     color: $pb-text;
@@ -167,26 +164,29 @@ Button.-textual-compact:disabled {
     text-style: none;
 }
 
-/* Textual's own Switch with our colors: on green right, off red left. */
+/* Textual's own Switch on one row: on green right, off gray left. */
 Switch, Switch:ansi {
     background: $pb-input;
-    border: tall $pb-rule;
+    border: none;
+    height: 1;
+    padding: 0;
 }
 Switch:focus, Switch:ansi:focus {
-    border: tall $pb-accent;
+    border: none;
+    background-tint: $pb-accent 40%;
 }
 Switch .switch--slider, Switch:ansi .switch--slider {
     color: $pb-switch-off;
-    background: $pb-input;
+    background: $pb-button;
 }
 Switch.-on .switch--slider, Switch:ansi.-on .switch--slider {
     color: $pb-ok;
 }
 Switch:hover > .switch--slider, Switch:ansi:hover > .switch--slider {
-    color: #e0606a;
+    color: $pb-text;
 }
 Switch.-on:hover > .switch--slider, Switch:ansi.-on:hover > .switch--slider {
-    color: #82e0a6;
+    color: $pb-ok;
 }
 
 Input, Input:ansi {
@@ -228,18 +228,74 @@ DataTable > .datatable--hover, DataTable:ansi > .datatable--hover {
 .row {
     height: auto;
 }
-.cols {
-    height: auto;
-}
-.col {
-    width: 1fr;
-    height: auto;
-}
-.gap {
-    margin-left: 4;
-}
 .label {
     width: 12;
     color: $pb-muted;
+}
+
+/* A page that reads top to bottom: one column, never too wide. */
+.page {
+    width: 100%;
+    max-width: 88;
+    height: auto;
+}
+
+/* One setting or fact: the words on the left, the control on the right. The
+   words wrap; nothing is cut. */
+.item {
+    height: auto;
+    margin-bottom: 1;
+}
+.item > .item-text {
+    width: 1fr;
+    height: auto;
+    padding-right: 2;
+}
+.item > .item-name {
+    width: 14;
+    color: $pb-muted;
+}
+/* Buttons that do not fit beside each other. */
+.tiny #conn-actions, .tiny #job-actions, .tiny #apps-actions {
+    layout: vertical;
+}
+.tiny .item > .item-name {
+    width: 10;
+}
+.item Button {
+    margin-right: 0;
+}
+.short OverviewPane .item {
+    margin-bottom: 0;
+}
+
+/* A list beside its details; one above the other when there is no room. */
+.split {
+    height: 1fr;
+}
+.split > .split-list {
+    width: 1fr;
+    height: 1fr;
+}
+.split > .split-detail {
+    width: 1fr;
+    height: 1fr;
+    margin-left: 3;
+}
+.split-detail SectionTitle {
+    margin-top: 0;
+}
+.narrow .split {
+    layout: vertical;
+}
+.narrow .split > .split-list {
+    width: 1fr;
+    height: 1fr;
+}
+.narrow .split > .split-detail {
+    width: 1fr;
+    height: 1fr;
+    margin-left: 0;
+    margin-top: 1;
 }
 """

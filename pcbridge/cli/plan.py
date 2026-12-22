@@ -323,8 +323,8 @@ def desktop_line(on: bool) -> str:
     """Desktop control's state, and the one command that changes it."""
     if on:
         return ("Desktop control: on; agents open a grant each time. "
-                "To turn it off, type `pcbridge` (Desktop tab).")
-    return "Desktop control: off. To turn it on, type `pcbridge` (Desktop tab)."
+                "To turn it off, type `pcbridge` (Settings › Desktop).")
+    return "Desktop control: off. To turn it on, type `pcbridge` (Settings › Desktop)."
 
 
 def capability_lines(plan: Plan) -> list[str]:

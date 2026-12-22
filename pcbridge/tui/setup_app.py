@@ -80,8 +80,8 @@ def hexc(c: RGB) -> str:
 
 
 C = {k: PALETTE[k] for k in PALETTE}
-FUTURE = "#3a4552"      # planks not reached yet
-TRACK = "#232c35"       # the empty part of a bar
+FUTURE = "#4d4d4d"      # planks not reached yet
+TRACK = "#303030"       # the empty part of a bar
 
 
 def shorten_homes(text: str) -> str:
@@ -101,7 +101,7 @@ def short_home(path: object) -> str:
 # ---------------------------------------------------------------------------
 
 STAR_CHARS = "·······⋅⋅˙˙+✦✧"
-STAR_COLORS = [rgb(PALETTE["accent-light"]), rgb(PALETTE["kind-desktop"]), rgb(PALETTE["warning"]),
+STAR_COLORS = [rgb(PALETTE["accent-light"]), rgb(PALETTE["accent"]), rgb(PALETTE["warning"]),
                rgb(PALETTE["text"]), rgb(PALETTE["working"])]
 
 
@@ -273,7 +273,7 @@ class Bridge(Widget):
                 k = max(1, min(length - 1, round(self.fill * (length - 1))))
                 put(x, 2, "━" * k, Style(color=C["accent-light"], bold=True))
                 bright = motion and (frame // 4) % 2 == 0
-                put(x + k, 2, "●", Style(color="#9cc2ff" if bright else C["working"], bold=True))
+                put(x + k, 2, "●", Style(color=C["accent-light"] if bright else C["working"], bold=True))
                 put(x + k + 1, 2, "╌" * (length - 1 - k), Style(color=FUTURE))
             else:
                 put(x, 2, "╌" * length, Style(color=FUTURE))
@@ -366,7 +366,7 @@ class RevealLogo(Logo):
     """
 
     def __init__(self, glow: bool = True, **kwargs: Any) -> None:
-        super().__init__(glyph="word", state="active" if glow else "idle", **kwargs)
+        super().__init__(state="active" if glow else "idle", **kwargs)
         self.reveal = 10 ** 6
 
     def pixels(self) -> dict[tuple[int, int], tuple[int, int, int]]:
@@ -1648,7 +1648,7 @@ class SetupApp(App[str]):
             title.append("▲  pcbridge is installed, but the readiness check failed",
                          style=f"bold {C['warning']}")
         else:
-            sparkle = [C["accent-light"], C["warning"], C["kind-desktop"], C["accent"]]
+            sparkle = [C["accent-light"], C["warning"], C["ok"], C["accent"]]
             shift = (self.frame // 3) if self.motion else 0
             title.append("✦ ", style=sparkle[shift % 4])
             title.append("pcbridge is ready", style=f"bold {C['ok']}")

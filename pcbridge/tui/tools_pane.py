@@ -1,4 +1,4 @@
-"""The Tools tab: every MCP tool, what the profile offers, search as you type.
+"""Settings › Tools: every MCP tool, what the profile offers, search as you type.
 
 The catalog comes from `toolcatalog.build`, the server's own registration,
 built in a worker thread (about 0.65 s). The search box matches every word
@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 from rich.console import Group
-from rich.table import Table
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
@@ -21,63 +20,31 @@ from textual.widgets import DataTable, Input, Static
 
 from .pane import Pane, while_mounted
 from .theme import PALETTE
-from .widgets import RestartBanner, SectionTitle, Segmented, tag
+from .widgets import FitTable, SectionTitle, Segmented, tag
 
 CSS = """
-ToolsPane #tools-top {
+ToolsPane .tools-row {
     height: 1;
     margin-bottom: 1;
 }
-ToolsPane #tools-search {
-    width: 12;
-    margin-right: 2;
-}
-ToolsPane.narrow #tools-search {
-    width: 10;
-}
-ToolsPane.narrow #tools-profile-note, ToolsPane.narrow #tools-profile-label {
-    display: none;
-}
-ToolsPane #tools-profile-label {
+ToolsPane .tools-row .label {
     width: auto;
-    color: $pb-muted;
     padding-right: 1;
 }
-ToolsPane #tools-profile-note {
+ToolsPane #tools-profile {
     width: 1fr;
-    color: $pb-dim;
-    padding: 0 0 0 1;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
 }
-ToolsPane #tools-show {
-    margin-left: 1;
-}
-ToolsPane #tools-body {
-    height: 1fr;
-}
-ToolsPane #tools-left {
+ToolsPane #tools-search {
     width: 1fr;
-    height: 1fr;
-}
-ToolsPane #tools-table {
-    height: 1fr;
+    max-width: 40;
+    margin-right: 2;
 }
 ToolsPane #tools-count {
-    height: 1;
+    width: auto;
     color: $pb-dim;
 }
-ToolsPane #tools-detail {
-    width: 1fr;
-    height: 1fr;
-    margin-left: 4;
+ToolsPane .split-detail {
     scrollbar-size-vertical: 1;
-}
-ToolsPane.narrow #tools-body {
-    layout: vertical;
-}
-ToolsPane.narrow #tools-detail {
-    margin-left: 0;
 }
 """
 
@@ -93,7 +60,7 @@ def hint_tags(tool: Any) -> Text:
     if tool.idempotent:
         parts.append(tag("idempotent", "muted"))
     if tool.open_world:
-        parts.append(tag("open world", "working"))
+        parts.append(tag("open world", "muted"))
     for i, p in enumerate(parts):
         if i:
             out.append(" ")
@@ -108,67 +75,54 @@ def describe(tool: Any, profile: str) -> Group:
     head.append_text(hint_tags(tool))
     head.append("\n")
     if not tool.active:
-        head.append(f"Hidden by the {profile} profile; a call by name is refused and audited.\n",
-                    style=PALETTE["warning"])
+        head.append(f"Off: not in the {profile} set.\n", style=PALETTE["warning"])
     elif tool.note:
-        head.append(f"Offered, but {tool.note}.\n", style=PALETTE["warning"])
-    else:
-        head.append(f"Offered by the {profile} profile.\n", style=PALETTE["ok"])
+        head.append(f"On, but {tool.note}.\n", style=PALETTE["warning"])
     body = Text()
     for para in tool.description.split("\n\n"):
         body.append(" ".join(para.split()) + "\n\n", style=PALETTE["text"])
     if not tool.params:
         body.append("No parameters.", style=PALETTE["dim"])
         return Group(head, body)
-    title = Text("PARAMETERS", style=f"bold {PALETTE['muted']}")
-    grid = Table.grid(padding=(0, 2))
-    grid.add_column(no_wrap=True, style="bold")
-    grid.add_column(no_wrap=True, style=PALETTE["muted"])
-    grid.add_column(ratio=1)
+    body.append("Parameters\n", style="bold")
     for p in tool.params:
-        grid.add_row(p.name, f"{p.type}, {'required' if p.required else 'optional'}",
-                     Text(p.description, style=PALETTE["dim"]))
-    return Group(head, body, title, grid)
+        body.append(p.name, style=PALETTE["accent"])
+        body.append(f"  {p.type}{', required' if p.required else ''}\n", style=PALETTE["muted"])
+        if p.description:
+            body.append(f"{p.description}\n", style=PALETTE["dim"])
+    return Group(head, body)
 
 
 class ToolsPane(Pane):
-    FOOTER = [("/", "Search", "key:slash"), ("↑↓", "Tool", "key:none"), ("p", "Profile", "key:p"),
-              ("a", "All/Offered/Hidden", "key:a")]
+    FOOTER = [("/", "Search", "key:slash"), ("p", "Profile", "key:p"),
+              ("a", "All/On/Off", "key:a")]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.catalog: list = []
         self.profile = ""
-        self.remote_profile = ""
         self.showing = "all"
         self.quiet = False
 
     def compose(self) -> ComposeResult:
-        yield RestartBanner()
-        with Horizontal(id="tools-top"):
-            yield Input(placeholder="Search tools", id="tools-search")
-            yield Static("Profile", id="tools-profile-label")
+        with Horizontal(classes="tools-row"):
+            yield Static("Tool set", classes="label")
             yield Segmented([(p, p) for p in ("full", "core", "desktop", "readonly")], id="tools-profile")
-            yield Static("", id="tools-profile-note")
-            yield Segmented([("all", "All"), ("offered", "Offered"), ("hidden", "Hidden")],
-                            id="tools-show")
-        with Horizontal(id="tools-body"):
-            with Vertical(id="tools-left"):
-                yield DataTable(id="tools-table", cursor_type="row")
+        with Horizontal(classes="tools-row"):
+            yield Input(placeholder="Search tools", id="tools-search")
+            yield Segmented([("all", "All"), ("offered", "On"), ("hidden", "Off")], id="tools-show")
+        with Horizontal(classes="split"):
+            with Vertical(classes="split-list"):
+                yield FitTable(flex="TOOL", id="tools-table", show_header=False)
                 yield Static("Loading the tools…", id="tools-count")
-            with VerticalScroll(id="tools-detail"):
-                yield SectionTitle("", upper=False, id="tool-title", classes="first")
+            with VerticalScroll(classes="split-detail"):
+                yield SectionTitle("", id="tool-title")
                 yield Static("", id="tool-body")
 
     def on_mount(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
-        self.query_one("#tools-table", DataTable).add_columns(" ", "TOOL", "GROUP", "TITLE")
+        self.query_one("#tools-table", DataTable).add_columns("ON", "TOOL")
         if getattr(self.app, "cfg", None) is not None:
             self.reload()
-
-    def on_resize(self) -> None:
-        self.set_class(self.app.size.width < 100, "narrow")
-        self._show_labels()
 
     def config_changed(self) -> None:
         self.reload()
@@ -189,35 +143,22 @@ class ToolsPane(Pane):
             error = ""
         except Exception as exc:  # noqa: BLE001 - shown in the tab
             tools, error = [], str(exc)
-        remote = getattr(cfg, "remote_tools_profile", "same")
-        self.app.post(self._loaded, tools, error, getattr(cfg, "tools_profile", ""), remote)
+        self.app.post(self._loaded, tools, error, getattr(cfg, "tools_profile", ""))
 
     @while_mounted
-    def _loaded(self, tools: list, error: str, profile: str, remote: str = "same") -> None:
+    def _loaded(self, tools: list, error: str, profile: str) -> None:
         self.catalog = tools
         self.profile = profile
-        self.remote_profile = profile if remote in ("same", "", None) else remote
         self.quiet = True
         if profile:
             self.query_one("#tools-profile", Segmented).value = profile
         self.call_after_refresh(self._unquiet)
-        self._show_labels()
-        self.query_one("#tools-profile-note", Static).update(f"local · remote: {self.remote_profile}")
+        self.fill()
         if error:
             self.query_one("#tools-count", Static).update(f"The tool list could not be built: {error}")
-        self.fill()
 
     def _unquiet(self) -> None:
         self.quiet = False
-
-    def _show_labels(self) -> None:
-        """`All 41 | Offered 24 | Hidden 17`; without the counts at 80 columns."""
-        offered = sum(1 for t in self.catalog if t.active)
-        counts = not self.has_class("narrow")
-        self.query_one("#tools-show", Segmented).set_options(
-            [("all", f"All {len(self.catalog)}" if counts else "All"),
-             ("offered", f"Offered {offered}" if counts else "Offered"),
-             ("hidden", f"Hidden {len(self.catalog) - offered}" if counts else "Hidden")])
 
     def matching(self) -> list:
         from ..toolcatalog import search
@@ -230,7 +171,7 @@ class ToolsPane(Pane):
         return found
 
     def fill(self) -> None:
-        table = self.query_one("#tools-table", DataTable)
+        table = self.query_one("#tools-table", FitTable)
         keep = None
         if table.row_count and table.cursor_row < table.row_count:
             keep = table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value
@@ -239,14 +180,10 @@ class ToolsPane(Pane):
         for t in found:
             mark = Text("✓", style=PALETTE["ok"]) if t.active else Text("·", style=PALETTE["dim"])
             name = Text(t.name, style="bold" if t.active else PALETTE["dim"])
-            table.add_row(mark, name, Text(SHORT_GROUP.get(t.group, t.group), style=PALETTE["dim"]),
-                          Text(t.title, style=PALETTE["muted"]), key=t.name)
+            table.add_row(mark, name, key=t.name)
+        table.fit()
         active = sum(1 for t in self.catalog if t.active)
-        query = self.query_one("#tools-search", Input).value.strip()
-        count = f"{len(found)} shown · {active} of {len(self.catalog)} offered locally"
-        if query:
-            count += " · name matches first"
-        self.query_one("#tools-count", Static).update(count)
+        self.query_one("#tools-count", Static).update(f"{active} of {len(self.catalog)} tools on")
         names = [t.name for t in found]
         table.move_cursor(row=names.index(keep) if keep in names else 0)
         self.show_tool(found[table.cursor_row] if found and table.cursor_row < len(found) else None)
@@ -294,6 +231,3 @@ class ToolsPane(Pane):
 
     def press_a(self) -> None:
         self.query_one("#tools-show", Segmented).action_move(1)
-
-    def press_none(self) -> None:
-        pass

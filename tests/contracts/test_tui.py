@@ -117,17 +117,6 @@ class FakeBackend(Backend):
     def journal_follow(self, after=""):
         return iter(())
 
-    def native(self, cfg):
-        return {"findings": [
-            ("pass", "found: /opt/pcbridge/pcbridge-native (package: pcbridge/_native)"),
-            ("pass", "version 0.1.0 · build 053cb3650344 · protocol 1.0"),
-            ("pass", "capture.monitor: supported (linux.mutter.pipewire)"),
-            ("warn", "input.keyboard: degraded (linux.mutter.pipewire) — checked on first use"),
-            ("warn", "input.pointer: degraded (linux.mutter.pipewire) — checked on first use"),
-            ("pass", "accessibility.read: supported (linux.mutter.pipewire)"),
-            ("warn", "window.list: degraded (linux.mutter.pipewire) — accessibility-visible only")],
-            "session": "gnome · wayland", "session_ok": True, "monitors": "2 · DP-2 1920×1080, DP-1 1920×1080"}
-
     panel_mode = "always"
 
     def panel_icon_status(self):
@@ -156,6 +145,12 @@ async def settle(app, pilot) -> None:
     await pilot.pause()
     await app.workers.wait_for_complete()
     await pilot.pause()
+
+
+async def show(app, pilot, page: str) -> None:
+    """Open one page, as the palette's "Go to" does."""
+    app.action_show_tab(page)
+    await settle(app, pilot)
 
 
 class FrozenTime:
@@ -237,23 +232,22 @@ class FrameTests(unittest.TestCase):
             app = PcbridgeApp(backend)
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                self.assertIn("Desktop locked", text_of(app, "#bar-grant"))
+                self.assertIn("◆ Locked", text_of(app, "#bar-grant"))
                 button = app.query_one("#grant-button")
                 self.assertEqual(str(button.label), "Unlock 15 min")
                 self.assertFalse(button.disabled)
-                self.assertIn("daemon running", text_of(app, "#bar-daemon"))
+                self.assertEqual("pcbridge", text_of(app, "#bar-title"))
 
                 await pilot.click("#grant-button")
                 await settle(app, pilot)
                 self.assertEqual(backend.calls, ["unlock None"])
-                self.assertIn("Desktop OPEN · 12:34 left", text_of(app, "#bar-grant"))
-                self.assertEqual(str(button.label), "Lock now l")
-                self.assertFalse(app.query_one("#grant-menu").display)
+                self.assertIn("◇ Unlocked 12:34", text_of(app, "#bar-grant"))
+                self.assertEqual(str(button.label), "Lock l")
 
                 await pilot.press("l")
                 await settle(app, pilot)
                 self.assertEqual(backend.calls, ["unlock None", "lock"])
-                self.assertIn("locked", text_of(app, "#bar-grant"))
+                self.assertIn("Locked", text_of(app, "#bar-grant"))
 
         run(go())
 
@@ -281,6 +275,15 @@ class FrameTests(unittest.TestCase):
                 await pilot.press("l")
                 await settle(app, pilot)
                 self.assertEqual(str(app.query_one("#grant-button").label), "Unlock 1 h")
+                # While it is unlocked, a pick starts the clock over.
+                await pilot.click("#grant-button")
+                await settle(app, pilot)
+                await pilot.click("#grant-menu")
+                await pilot.pause()
+                app.screen.query_one(OptionList).highlighted = 3
+                await pilot.press("enter")
+                await settle(app, pilot)
+                self.assertEqual(backend.calls, ["unlock 60", "lock", "unlock 60", "unlock 30"])
 
         run(go())
 
@@ -322,53 +325,23 @@ class FrameTests(unittest.TestCase):
 
         run(go())
 
-    def test_desktop_control_off_in_the_config_disables_the_button(self) -> None:
+    def test_desktop_control_off_leads_to_its_setting(self) -> None:
         backend = FakeBackend(enabled=False)
 
         async def go():
             app = PcbridgeApp(backend)
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                self.assertTrue(app.query_one("#grant-button").disabled)
-                self.assertIn("Desktop control off", text_of(app, "#bar-grant"))
+                self.assertIn("Desktop control is off", text_of(app, "#bar-grant"))
+                self.assertFalse(app.query_one("#grant-menu").display)
                 await pilot.press("l")
                 await settle(app, pilot)
+                await pilot.click("#grant-button")
+                await settle(app, pilot)
+                self.assertEqual(app.active_tab(), "desktop")
                 self.assertEqual(backend.calls, [])
 
         run(go())
-
-    def test_degraded_by_design_is_healthy_in_the_desktop_pane(self) -> None:
-        # "info" is what diagnostics gives the degraded-by-design entries;
-        # only "warn" draws the warning triangle.
-        class ByDesign(FakeBackend):
-            def __init__(self, keyboard_level):
-                super().__init__()
-                self.keyboard_level = keyboard_level
-
-            def native(self, cfg):
-                info = super().native(cfg)
-                info["findings"] = [
-                    (self.keyboard_level if t.startswith("input.keyboard") else
-                     "info" if level == "warn" else level, t)
-                    for level, t in info["findings"]]
-                return info
-
-        async def go(keyboard_level):
-            app = PcbridgeApp(ByDesign(keyboard_level))
-            async with app.run_test(size=SIZE) as pilot:
-                await settle(app, pilot)
-                await pilot.press("2")
-                await settle(app, pilot)
-                return text_of(app, "#perm-left") + " " + text_of(app, "#perm-right")
-
-        healthy = run(go("info"))
-        self.assertNotIn("▲", healthy)
-        self.assertIn("✓ keyboard", healthy)
-        self.assertIn("✓ window", healthy)
-        warned = run(go("warn"))
-        self.assertIn("▲ keyboard", warned)
-        self.assertIn("· degraded", warned)
-        self.assertIn("✓ pointer", warned)
 
     def test_a_broken_config_still_opens(self) -> None:
         backend = FakeBackend(config_error="port must be a number")
@@ -385,44 +358,126 @@ class FrameTests(unittest.TestCase):
 
         run(go())
 
-    def test_nine_tabs_switch_with_the_mouse_and_keys(self) -> None:
-        from textual.widgets import TabbedContent
-
+    def test_five_tabs_and_their_pages_switch_with_the_mouse_and_keys(self) -> None:
         async def go():
             app = PcbridgeApp(FakeBackend())
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                row = screen_text(app)[1]
-                self.assertIn("1 Overview  2 Desktop  3 Agents & Jobs  4 Connections  5 Remote  "
-                              "6 Tools  7 Activity  8 Logs  9 Advanced", row)
-                self.assertNotIn("Commands", row)
-                await pilot.click("#--content-tab-tools")
+                header = screen_text(app)[1]
+                self.assertRegex(header, r"^  pcbridge   Home  Jobs  Connections  Activity  Settings .*Unlock")
+                self.assertIsNone(app.focused)
+                await pilot.click("#tabs", offset=(header.index("Activity") - app.query_one("#tabs").region.x, 0))
                 await pilot.pause()
-                self.assertEqual(app.query_one(TabbedContent).active, "tools")
-                for i, tab in enumerate(["overview", "desktop", "jobs", "connections", "remote",
-                                         "tools", "activity", "logs", "advanced"]):
-                    await pilot.press(str(i + 1))
+                self.assertEqual(app.active_tab(), "activity")
+                pressed = []
+                for key in "1233344455555":
+                    await pilot.press(key)
                     await pilot.pause()
-                    self.assertEqual(app.query_one(TabbedContent).active, tab)
+                    pressed.append(app.active_tab())
+                self.assertEqual(pressed, ["overview", "jobs", "connections", "remote", "connections",
+                                           "activity", "logs", "activity", "desktop", "agents", "tools",
+                                           "advanced", "desktop"])
+                for page in app.panes:
+                    app.action_show_tab(page)
+                    await pilot.pause()
+                    self.assertEqual(app.active_tab(), page)
+                    self.assertTrue(app.active_pane().display)
 
         run(go())
 
-    def test_the_frame_at_80_columns(self) -> None:
+    def test_every_page_fits_small_and_large_terminals(self) -> None:
+        """No row is wider than the terminal, the bar and the footer stay,
+        and nothing is laid out past the right edge."""
+        async def go(size):
+            app = PcbridgeApp(FakeBackend())
+            async with app.run_test(size=size) as pilot:
+                await settle(app, pilot)
+                for page in app.panes:
+                    await show(app, pilot, page)
+                    rows = screen_text(app)
+                    self.assertEqual({len(r) for r in rows}, {size[0]}, page)
+                    self.assertIn("pcbridge", rows[0] + rows[1], page)
+                    self.assertIn("Unlock", rows[0] + rows[1], page)
+                    self.assertIn("? Help  q Quit", rows[-1], page)
+                    for w in app.active_pane().query("*"):
+                        if w.display and w.region.width and w.is_on_screen:
+                            self.assertLessEqual(w.region.right, size[0], (page, size, w))
+
+        for size in ((36, 14), (50, 20), (80, 24), (120, 38), (200, 50)):
+            with self.subTest(size=size):
+                run(go(size))
+
+    def test_the_layout_follows_a_resize(self) -> None:
         async def go():
             app = PcbridgeApp(FakeBackend())
-            async with app.run_test(size=NARROW) as pilot:
+            async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
-                await pilot.pause(0.6)
-                rows = screen_text(app)
-                self.assertTrue(all(len(r) == 80 for r in rows))
-                self.assertIn("pcbridge  ● running", rows[0])
-                self.assertIn("◆ locked", rows[0])
-                self.assertIn("Unlock", rows[0])
-                self.assertIn("3 Agents  4 Clients", rows[1])
-                self.assertTrue(rows[1].rstrip().endswith("+2 ›"), rows[1])
-                self.assertIn("? Help  q Quit", rows[-1])
+                self.assertTrue(app.query_one("#logo-row").display)
+                await pilot.resize_terminal(50, 20)
+                await pilot.pause()
+                base = app.screen_stack[0]
+                self.assertTrue(all(base.has_class(c) for c in ("narrow", "tiny", "short")))
+                self.assertFalse(app.query_one("#logo-row").display)
+                self.assertTrue(base.has_class("stacked"))      # the tabs on a row of their own
+                self.assertIn("Home  Jobs  Connections  Activity  Settings", screen_text(app)[1])
+                # The kill switch stays on screen however small it gets.
+                await pilot.click("#grant-button")
+                await settle(app, pilot)
+                await pilot.resize_terminal(34, 12)
+                await pilot.pause()
+                self.assertIn("Lock l", screen_text(app)[0])
+                await pilot.resize_terminal(*SIZE)
+                await pilot.pause()
+                self.assertFalse(any(base.has_class(c) for c in ("narrow", "tiny", "short", "stacked")))
+                self.assertTrue(app.query_one("#logo-row").display)
 
         run(go())
+
+    def test_a_picker_without_room_shows_the_choice_between_arrows(self) -> None:
+        from textual.app import App
+
+        from pcbridge.tui.widgets import Segmented
+
+        class Small(App):
+            def compose(self):
+                yield Segmented([("a", "Everything"), ("b", "Warnings"), ("c", "Errors")], id="pick")
+
+        async def go():
+            app = Small()
+            async with app.run_test(size=(20, 5)) as pilot:
+                pick = app.query_one("#pick")
+                self.assertEqual(str(pick.render()), "‹  Everything  ›")
+                await pilot.click("#pick", offset=(15, 0))
+                self.assertEqual(pick.value, "b")
+                await pilot.click("#pick", offset=(0, 0))
+                self.assertEqual(pick.value, "a")
+
+        run(go())
+
+    def test_a_table_gives_its_space_to_one_column(self) -> None:
+        from textual.app import App
+
+        from pcbridge.tui.widgets import FitTable
+
+        class Table(App):
+            def compose(self):
+                yield FitTable(flex="WHAT", drop=("EXTRA",), show_header=False, id="t")
+
+            def on_mount(self):
+                t = self.query_one("#t")
+                t.add_columns("TIME", "WHAT", "EXTRA")
+                t.add_row("12:00", "a long sentence that needs room", "[not markup]")
+                t.fit()
+
+        async def go(width):
+            app = Table()
+            async with app.run_test(size=(width, 5)) as pilot:
+                await pilot.pause()
+                return screen_text(app)[0]
+
+        self.assertRegex(run(go(70)), r"12:00  a long sentence that needs room +\[not markup\]")
+        self.assertNotIn("markup", run(go(35)))
+        self.assertIn("…", run(go(30)))
 
     def test_the_footer_shows_the_tab_keys_and_is_clickable(self) -> None:
         backend = FakeBackend()
@@ -432,7 +487,7 @@ class FrameTests(unittest.TestCase):
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
                 footer = screen_text(app)[-1]
-                self.assertTrue(footer.lstrip().startswith("l Lock/Unlock  r Restart"), footer)
+                self.assertTrue(footer.lstrip().startswith("l Lock/Unlock"), footer)
                 self.assertIn("^p Commands", footer)
                 self.assertTrue(footer.rstrip().endswith("? Help  q Quit"), footer)
                 await pilot.click("#footer", offset=(2, 0))  # "l Lock/Unlock": asks first

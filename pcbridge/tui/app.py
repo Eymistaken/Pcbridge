@@ -1,10 +1,11 @@
-"""The terminal UI's frame: the bar, the nine tabs and the footer.
+"""The terminal UI's frame: the header with its five tabs, and the footer.
 
-The bar at the top is on every tab: the daemon, the tunnel, a green badge
-when a newer release is out, the desktop grant with its countdown, and the
-grant's button (key `l`) with the duration menu. Slow work (lock, unlock, restart, status) runs in worker
-threads so the screen never freezes. The palette is our own
-(`theme.py`); the background stays the terminal's.
+The header is on every page: whether pcbridge runs, the tabs, whether the
+tunnel is open, and the desktop grant with its button (key `l`) and the
+duration menu. The tabs take a row of their own when one row is too short
+for everything, and a tab with more than one page shows them below. Slow work (lock, unlock,
+restart, status) runs in worker threads so the screen never freezes. The
+palette is our own (`theme.py`); the background stays the terminal's.
 """
 
 from __future__ import annotations
@@ -14,14 +15,14 @@ import subprocess
 import sys
 from typing import Any
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.markup import escape
-from textual.screen import ModalScreen
-from textual.widgets import Button, OptionList, Static, TabbedContent, TabPane, Tabs
+from textual.screen import ModalScreen, Screen
+from textual.widgets import ContentSwitcher, OptionList, Static
 from textual.widgets.option_list import Option
 
 from .. import __version__
@@ -32,25 +33,27 @@ from .pane import while_mounted
 from .theme import CSS as THEME_CSS
 from .theme import PALETTE, THEME, css_variables
 from .widgets import CSS as WIDGET_CSS
-from .widgets import key_label, set_kind
+from .widgets import Button, Pages, RestartBanner, Segmented, Tabs, key_label, set_kind
 
 __all__ = ["Confirm", "PcbridgeApp", "ShowOnce", "copy_secret", "while_mounted"]
 
-# (id, full label, short label at 80 columns)
+# (id, label, its pages as (id, label)). A page is one pane.
 TABS = [
-    ("overview", "Overview", "Overview"),
-    ("desktop", "Desktop", "Desktop"),
-    ("jobs", "Agents & Jobs", "Agents"),
-    ("connections", "Connections", "Clients"),
-    ("remote", "Remote", "Remote"),
-    ("tools", "Tools", "Tools"),
-    ("activity", "Activity", "Activity"),
-    ("logs", "Logs", "Logs"),
-    ("advanced", "Advanced", "Advanced"),
+    ("home", "Home", [("overview", "Home")]),
+    ("jobs", "Jobs", [("jobs", "Jobs")]),
+    ("connections", "Connections", [("connections", "This computer"), ("remote", "Remote")]),
+    ("activity", "Activity", [("activity", "Actions"), ("logs", "Logs")]),
+    ("settings", "Settings", [("desktop", "Desktop"), ("agents", "Agents"), ("tools", "Tools"),
+                              ("advanced", "All settings")]),
 ]
+PAGE_LABELS = {page: title for _tab, _label, pages in TABS for page, title in pages}
 
-# Below this width the bar and the tabs shorten (the narrow layout).
+# Classes on the screen for its size, which every pane's rules use: below
+# NARROW columns side-by-side parts stack, below TINY labels shorten, below
+# SHORT rows the logo and the empty lines go.
 NARROW = 100
+TINY = 64
+SHORT = 28
 
 # Upgrade phases in which nothing is offered (no badge, a plain footer key).
 UPGRADE_QUIET = ("none", "done")
@@ -60,101 +63,84 @@ PANE_KEYS = ["u", "f", "c", "o", "d", "t", "y", "p", "x", "k", "g", "a", "v", "s
              "ctrl+s", "ctrl+z", "pageup", "pagedown"]
 
 CSS = THEME_CSS + WIDGET_CSS + DIALOG_CSS + """
+#header {
+    height: auto;
+    padding: 1 1 0 1;
+}
+.short #header {
+    padding: 0 1;
+}
 #bar {
-    dock: top;
     height: 1;
     padding: 0 1;
-    background: $pb-panel;
 }
 #bar Static {
     width: auto;
-    padding-right: 2;
 }
 #bar #bar-fill {
     width: 1fr;
-    padding: 0;
 }
-#bar Button {
-    width: auto;
-    min-width: 0;
+#bar Tabs {
+    margin-left: 2;
+}
+#bar-upgrade, #bar-remote, #bar-grant {
+    margin-right: 2;
 }
 #bar #bar-upgrade {
-    background: #2f8a55;
-    color: #04140a;
+    color: $pb-ok;
     text-style: bold;
-    padding: 0 1;
-    margin-right: 2;
     display: none;
 }
 #bar #bar-upgrade.shown {
     display: block;
+}
+#bar #bar-upgrade:hover {
+    text-style: bold underline;
 }
 #bar-grant.open {
     color: $pb-warning;
     text-style: bold;
 }
 #bar Button.-textual-compact {
+    width: auto;
     margin-right: 0;
 }
-#grant-menu {
+#bar #grant-menu {
     padding: 0 1 0 0;
-    margin-left: 0;
 }
-.narrow ContentTabs {
-    margin-right: 6;
-}
-TabbedContent {
-    height: 1fr;
-}
-TabbedContent > ContentTabs, Tabs {
-    background: ansi_default;
-}
-Tab, Tab:ansi {
-    color: $pb-muted;
-    text-style: none;
-}
-Tab.-active, Tab:ansi.-active {
-    color: $pb-text;
-    text-style: bold;
-}
-Tab:hover {
-    color: $pb-text;
-}
-Tabs:focus .-active, Tabs:ansi:focus .-active {
-    background: $pb-selection;
-    color: $pb-text;
-    text-style: bold;
-}
-Underline > .underline--bar, Underline:ansi > .underline--bar {
-    color: $pb-accent;
-    background: $pb-rule;
-}
-#tabs-more {
-    position: absolute;
-    width: 6;
-    height: 1;
-    color: $pb-accent;
-    background: $pb-panel;
-    text-align: right;
+#tabs-row, .stacked #tabs {
     display: none;
 }
-#tabs-more.shown {
+.stacked #tabs-row {
     display: block;
+}
+#tabs-row, #pages-row {
+    height: 1;
+    margin-top: 1;
+}
+.tiny.short #tabs-row, .short #pages-row, .stacked #pages-row {
+    margin-top: 0;
+}
+#body {
+    height: 1fr;
 }
 KeyFooter {
     dock: bottom;
+    height: 2;
+    padding: 1 2 0 2;
+}
+.short KeyFooter {
     height: 1;
-    background: $pb-panel;
-    padding: 0 1;
+    padding: 0 2;
 }
 DurationMenu {
     align: right top;
     background: transparent;
 }
 #duration-box {
-    width: 30;
+    width: 32;
     height: auto;
-    margin: 1 1 0 0;
+    margin: 2 2 0 0;
     border: round $pb-rule;
     background: $pb-panel;
 }
@@ -166,29 +152,47 @@ DurationMenu {
 """
 
 
-class GrantBar(Horizontal):
+class Header(Vertical):
     def compose(self) -> ComposeResult:
-        yield Static("", id="bar-title")
-        yield Static("● daemon …", id="bar-daemon")
-        yield Static("", id="bar-remote")
-        yield UpgradeBadge("", id="bar-upgrade")
-        yield Static("", id="bar-fill")
-        yield Static("Desktop: …", id="bar-grant")
-        yield Button("…", id="grant-button", compact=True, disabled=True)
-        yield Button("▾", id="grant-menu", compact=True, classes="primary")
+        tabs = [(tab, label) for tab, label, _pages in TABS]
+        with Horizontal(id="bar"):
+            yield Static("pcbridge", id="bar-title")
+            yield Tabs(tabs, id="tabs")
+            yield Static("", id="bar-fill")
+            yield UpgradeBadge("", id="bar-upgrade")
+            yield Static("", id="bar-remote")
+            yield Static("", id="bar-grant")
+            yield Button("…", id="grant-button", compact=True, disabled=True)
+            yield Button("▾", id="grant-menu", compact=True)
+        with Horizontal(id="tabs-row"):
+            yield Tabs(tabs, id="tabs-below")
+        with Horizontal(id="pages-row"):
+            yield Pages([], id="pages")
+
+    def fit(self, width: int = 0) -> None:
+        """One row while everything has room in it, else the tabs go below."""
+        bar = self.query_one("#bar")
+        others = [w for w in bar.children if w.display and w.id not in ("tabs", "bar-fill")]
+        need = 2 + self.query_one("#tabs", Tabs).full_width() + 2 + sum(
+            w.get_content_width(self.app.size, self.app.size) + w.gutter.width + w.styles.margin.width
+            for w in others)
+        # During a resize the app still has its old size, so it passes the new
+        # width. 4: the padding of both sides.
+        self.screen.set_class(need > (width or self.app.size.width) - 4, "stacked")
 
 
 class UpgradeBadge(Static):
-    """`↑ 2.10.1 available` in the bar; a click shows the Overview's arrow."""
+    """`↑ Update to 2.10.1`: a click installs it, as `u` on Home does."""
 
     def on_click(self, event: events.Click) -> None:
         event.stop()
         self.app.action_show_tab("overview")
+        self.app.action_upgrade()
 
 
 class KeyFooter(Static):
-    """This tab's keys, the key in accent bold and the label muted, then
-    right-aligned `? Help` and `q Quit`. Each key can be clicked."""
+    """The keys of this page that fit, then right-aligned `? Help` and
+    `q Quit`. Each key can be clicked."""
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__("", **kwargs)
@@ -206,19 +210,21 @@ class KeyFooter(Static):
         out = Text()
         self._spans = []
 
-        def add(entries: list[tuple[str, str, str]]) -> None:
+        def add(entries: list[tuple[str, str, str]], room: int) -> None:
             for i, (key, label, action) in enumerate(entries):
+                if out.cell_len + cell_len(f"  {key} {label}") > room:
+                    return
                 if i:
                     out.append("  ")
                 start = out.cell_len
                 green = action == "app.upgrade" and getattr(self.app, "upgrade_phase", "none") not in UPGRADE_QUIET
-                out.append(key, style=f"bold {PALETTE['ok' if green else 'accent']}")
-                out.append(f" {label}", style=PALETTE["ok" if green else "muted"])
+                out.append(key, style=f"bold {PALETTE['ok' if green else 'text']}")
+                out.append(f" {label}", style=PALETTE["ok" if green else "dim"])
                 self._spans.append((start, out.cell_len, action))
 
-        add(self.entries)
-        out.append(" " * max(2, width - out.cell_len - right_len))
-        add(right)
+        add(self.entries, width - right_len - 2)
+        out.append(" " * max(0, width - out.cell_len - right_len))
+        add(right, width + 2)
         return out
 
     async def on_click(self, event: events.Click) -> None:
@@ -232,7 +238,8 @@ class KeyFooter(Static):
 
 
 class DurationMenu(ModalScreen["int | None"]):
-    """`Unlock desktop control for` 5 min … 2 h (max); a pick unlocks at once."""
+    """`Unlock for` 5 min … 2 h (max); a pick unlocks at once, or starts the
+    clock over while it is unlocked."""
 
     BINDINGS = [Binding("escape", "close", "Close")]
 
@@ -274,12 +281,12 @@ class DurationMenu(ModalScreen["int | None"]):
 
 def _stylesheet() -> str:
     """The frame's rules and every tab's: one stylesheet, ranked by specificity."""
-    from . import (activity_pane, connections_pane, desktop_pane, jobs_pane, logs_pane, overview_pane,
-                   palette, remote_pane, settings_pane, tools_pane)
+    from . import (activity_pane, agents_pane, connections_pane, desktop_pane, jobs_pane, logs_pane,
+                   overview_pane, palette, remote_pane, settings_pane, tools_pane)
 
-    return CSS + "".join(m.CSS for m in (overview_pane, desktop_pane, jobs_pane, connections_pane,
-                                          remote_pane, tools_pane, activity_pane, logs_pane,
-                                          settings_pane, palette))
+    return CSS + "".join(m.CSS for m in (overview_pane, desktop_pane, agents_pane, jobs_pane,
+                                          connections_pane, remote_pane, tools_pane, activity_pane,
+                                          logs_pane, settings_pane, palette))
 
 
 class PcbridgeApp(App):
@@ -290,8 +297,8 @@ class PcbridgeApp(App):
     BINDINGS = [
         Binding("l", "toggle_grant", "Lock/Unlock", show=False),
         Binding("r", "restart", "Restart", show=False),
-        *[Binding(str(i + 1), f"show_tab('{tab}')", label, show=False)
-          for i, (tab, label, _short) in enumerate(TABS)],
+        *[Binding(str(i + 1), f"number('{tab}')", label, show=False)
+          for i, (tab, label, _pages) in enumerate(TABS)],
         *[Binding(key, f"pane_key('{key}')", key, show=False) for key in PANE_KEYS],
         Binding("question_mark", "help", "Help", show=False),
         Binding("ctrl+p", "commands", "Commands", show=False),
@@ -318,6 +325,8 @@ class PcbridgeApp(App):
         self.restart_pid: Any = None             # the daemon's pid when they were saved
         self.panes: dict[str, Any] = {}
         self.narrow = False
+        self.page = "overview"
+        self.last_page = {tab: pages[0][0] for tab, _label, pages in TABS}   # each tab's open page
         # The upgrade (`pcbridge.upgrade`): "none", "available", "installing",
         # "installed", "finishing", "failed" or "done" (just upgraded).
         self.upgrade_phase = "none"
@@ -336,6 +345,7 @@ class PcbridgeApp(App):
 
     def compose(self) -> ComposeResult:
         from .activity_pane import ActivityPane
+        from .agents_pane import AgentsPane
         from .connections_pane import ConnectionsPane
         from .desktop_pane import DesktopPane
         from .jobs_pane import JobsPane
@@ -347,20 +357,23 @@ class PcbridgeApp(App):
 
         classes = {"overview": OverviewPane, "desktop": DesktopPane, "jobs": JobsPane,
                    "connections": ConnectionsPane, "remote": RemotePane, "tools": ToolsPane,
-                   "activity": ActivityPane, "logs": LogsPane, "advanced": SettingsPane}
-        yield GrantBar(id="bar")
-        with TabbedContent(initial="overview"):
-            for i, (tab, label, _short) in enumerate(TABS):
-                with TabPane(self._tab_label(i, label), id=tab):
-                    pane = classes[tab](id=f"pane-{tab}")
-                    self.panes[tab] = pane
-                    yield pane
-        yield Static("", id="tabs-more")
+                   "activity": ActivityPane, "logs": LogsPane, "advanced": SettingsPane,
+                   "agents": AgentsPane}
+        yield Header(id="header")
+        yield RestartBanner()
+        with ContentSwitcher(initial="pane-overview", id="body"):
+            for page, pane_class in classes.items():
+                pane = pane_class(id=f"pane-{page}")
+                self.panes[page] = pane
+                yield pane
         yield KeyFooter(id="footer")
 
-    @staticmethod
-    def _tab_label(i: int, label: str) -> str:
-        return f"[{PALETTE['dim']}]{i + 1}[/] {escape(label)}"
+    def get_default_screen(self) -> Screen:
+        # Nothing starts focused: the first widget is the tabs, which would
+        # light up for no reason. Dialogs still focus their first control.
+        screen = Screen(id="_default")
+        screen.AUTO_FOCUS = ""
+        return screen
 
     def on_mount(self) -> None:
         self.reload_config()
@@ -368,7 +381,7 @@ class PcbridgeApp(App):
         self.set_interval(1.0, self.refresh_grant)
         self.load_status()
         self.set_interval(10.0, self.load_status)
-        self._update_footer()
+        self.open_page("overview")
         from .. import upgrade as up
 
         self.upgrade_note = up.take_marker()
@@ -380,66 +393,65 @@ class PcbridgeApp(App):
             self.set_timer(0.8, self._upgrade_check)
 
     def on_resize(self, event: events.Resize) -> None:
-        narrow = event.size.width < NARROW
-        if narrow != self.narrow:
-            self.narrow = narrow
-            self.screen.set_class(narrow, "narrow")
-            tabbed = self.query_one(TabbedContent)
-            for i, (tab, label, short) in enumerate(TABS):
-                tabbed.get_tab(tab).label = self._tab_label(i, short if narrow else label)
-            self.refresh_grant()
-            self._render_bar_daemon()
-            self._update_footer()
-        self.call_after_refresh(self._update_more)
+        width, height = event.size
+        base = self.screen_stack[0]   # a dialog may be on top
+        self.narrow = width < NARROW
+        base.set_class(self.narrow, "narrow")
+        base.set_class(width < TINY, "tiny")
+        base.set_class(height < SHORT, "short")
+        self.refresh_grant()
+        self._render_bar_daemon()
+        base.query_one(Header).fit(width)
 
-    @while_mounted
-    def _update_more(self) -> None:
-        """`+4 ›` at the right edge for the tabs that do not fit."""
-        marker = self.query_one("#tabs-more", Static)
-        tabs = self.query_one(Tabs)
-        scroll = tabs.query_one("#tabs-scroll")
-        right = scroll.scroll_x + scroll.size.width
-        hidden = sum(1 for t in tabs.query("Tab") if t.virtual_region.right - 1 > right)
-        marker.set_class(hidden > 0, "shown")
-        marker.update(f"+{hidden} ›" if hidden else "")
-        marker.styles.offset = (max(0, self.size.width - 6), 1)
+    @on(Segmented.Changed, "Tabs")
+    def _tab_picked(self, event: Segmented.Changed) -> None:
+        self.open_page(self.last_page[event.value])
 
-    @on(TabbedContent.TabActivated)
-    def _tab_activated(self, event: TabbedContent.TabActivated) -> None:
+    @on(Segmented.Changed, "Pages")
+    def _page_picked(self, event: Segmented.Changed) -> None:
+        self.open_page(event.value)
+
+    def open_page(self, page: str) -> None:
+        """Show one page (`overview`, `remote`, ...) and mark it in the header."""
+        if not isinstance(self.focused, (Tabs, Pages)):
+            self.set_focus(None)   # it was on the page that goes away
+        self.page = page
+        base = self.screen_stack[0]
+        tab, pages = next((t, p) for t, _label, p in TABS if page in dict(p))
+        self.last_page[tab] = page
+        for nav in base.query(Tabs):
+            nav.set_options(nav.options, tab)
+        base.query_one("#pages", Pages).set_options(pages, page)
+        base.query_one("#pages-row").display = len(pages) > 1
+        base.query_one("#body", ContentSwitcher).current = f"pane-{page}"
         self._update_footer()
-        pane = self.active_pane()
-        if pane is not None:
-            pane.shown()
-        self.call_after_refresh(self._update_more)
-        self.set_timer(0.5, self._update_more)  # after the tabs' scroll animation
+        self.panes[page].shown()
 
     def active_pane(self) -> Any:
-        try:
-            return self.panes.get(self.query_one(TabbedContent).active)
-        except Exception:  # noqa: BLE001 - during shutdown
-            return None
+        return self.panes.get(self.active_tab())
 
     @while_mounted
     def _update_footer(self) -> None:
         pane = self.active_pane()
         entries = [(k, self.upgrade_label() if a == "app.upgrade" else label, a)
-                   for k, label, a in getattr(pane, "FOOTER", [])]
-        if not any(key == "^p" for key, _l, _a in entries):
-            entries.append(("^p", "Commands", "app.commands"))
-        if self.active_tab() == "overview" and not self.narrow:
-            entries.append(("1-9", "Tabs", "app.help"))
-        self.query_one(KeyFooter).set_entries(entries)
+                   for k, label, a in (pane.footer() if pane is not None else [])]
+        entries += [("^p", "Commands", "app.commands"), ("1-5", "Tabs", "app.help")]
+        self.query_one("#footer", KeyFooter).set_entries(entries)
 
     def active_tab(self) -> str:
-        try:
-            return str(self.query_one(TabbedContent).active)
-        except Exception:  # noqa: BLE001
-            return ""
+        """The page on screen: `overview`, `jobs`, `remote`, ..."""
+        return self.page
 
-    def action_show_tab(self, tab: str) -> None:
-        # Focus left inside the old tab pulls TabbedContent back to it.
-        self.set_focus(None)
-        self.query_one(TabbedContent).active = tab
+    def action_show_tab(self, page: str) -> None:
+        self.open_page(page)
+
+    def action_number(self, tab: str) -> None:
+        """`5` opens Settings; `5` again goes to its next page."""
+        pages = [page for page, _title in next(p for t, _label, p in TABS if t == tab)]
+        if self.page in pages:
+            self.open_page(pages[(pages.index(self.page) + 1) % len(pages)])
+        else:
+            self.open_page(self.last_page[tab])
 
     def action_pane_key(self, key: str) -> None:
         pane = self.active_pane()
@@ -453,11 +465,13 @@ class PcbridgeApp(App):
 
     def action_help(self) -> None:
         pane = self.active_pane()
-        title = dict((t, label) for t, label, _s in TABS).get(self.active_tab(), "pcbridge")
+        title = PAGE_LABELS.get(self.active_tab(), "pcbridge")
         keys = [(k, label) for k, label, _a in getattr(pane, "FOOTER", [])]
-        keys += [("l", "Lock or unlock desktop control (unlocking asks)"), ("r", "Restart the daemon"),
-                 ("1-9", "Switch tabs"), ("^p", "Commands and tabs"), ("q", "Quit")]
-        self.push_screen(HelpScreen(f"Keys · {title}", keys))
+        keys += [("l", "Lock or unlock desktop control (unlocking asks)"), ("r", "Restart pcbridge"),
+                 ("1-5", "Switch tabs; the same number again shows the tab's next page"),
+                 ("^p", "Commands"), ("q", "Quit")]
+        keys = list(dict(keys).items())   # `l` may be on the page too
+        self.push_screen(HelpScreen(f"Keys · {title}", keys, f"pcbridge {__version__}"))
 
     async def action_quit(self) -> None:
         pane = self.panes.get("advanced")
@@ -540,8 +554,6 @@ class PcbridgeApp(App):
 
     @while_mounted
     def refresh_banners(self) -> None:
-        from .widgets import RestartBanner
-
         for banner in self.query(RestartBanner):
             banner.show(self.restart_due, self.restart_level)
 
@@ -563,12 +575,11 @@ class PcbridgeApp(App):
         menu = self.query_one("#grant-menu", Button)
         if self.cfg is None:
             self.grant = None
-            grant_text.update("Desktop: config error")
+            grant_text.update(Text("✕ config error", style=PALETTE["error"]))
             grant_text.remove_class("open")
-            button.label, button.disabled = "Config error", True
-            set_kind(button, "")
-            menu.display = False
+            button.display = menu.display = False
             return
+        button.display = True
         self.grant = self.backend.grant_state(self.cfg)
         for pane in self.panes.values():
             grant_changed = getattr(pane, "grant_changed", None)
@@ -577,50 +588,51 @@ class PcbridgeApp(App):
         if self.grant_busy:
             return
         g = self.grant
-        narrow = self.narrow
+        button.disabled = menu.disabled = False
+        # The words give way first: the button, the kill switch, always shows.
+        tiny = self.screen_stack[0].has_class("tiny")
+        grant_text.set_class(g.open, "open")
+        menu.display = g.enabled_in_config
+        set_kind(menu, "danger" if g.open else "")
         if not g.enabled_in_config:
-            grant_text.update(Text("◆ Desktop control off", style=PALETTE["muted"]))
-            grant_text.remove_class("open")
-            button.label, button.disabled = "Unlock", True
-            set_kind(button, "primary")
-            menu.display = False
-            button.tooltip = "Turn it on in Desktop > Desktop control."
+            grant_text.update(Text("" if tiny else "Desktop control is off", style=PALETTE["muted"]))
+            button.label = "Turn on"
+            set_kind(button)
+            button.tooltip = "Open Settings › Desktop."
         elif g.open:
             from ..cli.grant import format_duration
 
-            left = format_duration(g.seconds_left)
-            grant_text.update(f"◇ OPEN {left}" if narrow else f"◇ Desktop OPEN · {left} left")
-            grant_text.add_class("open")
-            button.label = key_label("Lock" if narrow else "Lock now", "l")
-            button.disabled = False
+            grant_text.update(f"◇ {'' if tiny else 'Unlocked '}{format_duration(g.seconds_left)}")
+            button.label = key_label("Lock", "l")
             set_kind(button, "danger")
-            menu.display = False
-            button.tooltip = "Close desktop control and stop screen sharing (l)."
+            button.tooltip = "Agents can use the desktop. Lock it now."
         else:
             _choices, current, _max = self.grant_choices()
-            grant_text.update(Text("◆ locked" if narrow else "◆ Desktop locked", style=PALETTE["muted"]))
-            grant_text.remove_class("open")
-            button.label = "Unlock" if narrow else f"Unlock {minutes_label(current)}"
-            button.disabled = False
-            set_kind(button, "primary")
-            menu.display = True
-            menu.disabled = False
-            button.tooltip = "Let agents use the desktop for a while (l asks first)."
+            word = "" if tiny else " Paused" if g.blocked_reason else " Locked"
+            grant_text.update(Text(f"◆{word}", style=PALETTE["muted"]))
+            grant_text.tooltip = g.blocked_reason or None
+            button.label = "Unlock" if tiny else f"Unlock {minutes_label(current)}"
+            set_kind(button)
+            button.tooltip = "Let agents use the desktop for a while."
+        self.query_one(Header).fit()
 
     @on(Button.Pressed, "#grant-button")
     def _grant_button(self) -> None:
+        if self.grant is not None and not self.grant.enabled_in_config:
+            self.action_show_tab("desktop")
+            return
         # A click is deliberate: it locks or unlocks at once.
         self.toggle_grant(ask_to_unlock=False)
 
     @on(Button.Pressed, "#grant-menu")
     def _grant_menu(self) -> None:
-        if self.cfg is None or self.grant is None or self.grant.open or self.grant_busy:
+        if self.cfg is None or self.grant is None or self.grant_busy:
             return
         choices, current, maximum = self.grant_choices()
 
         def picked(minutes: int | None) -> None:
             if minutes:
-                self.unlock_with(minutes)
+                self.reclock(minutes)
 
         self.push_screen(DurationMenu(choices, current, maximum), picked)
 
@@ -649,7 +661,7 @@ class PcbridgeApp(App):
                                            int(getattr(self.cfg.desktop, "unlock_idle_seconds", 0) or 0),
                                            maximum), answer)
         else:
-            self.notify("Desktop control is off in the config. Turn it on in the Desktop tab first.",
+            self.notify("Desktop control is off. Turn it on in Settings › Desktop.",
                         severity="warning")
 
     def lock_now(self) -> None:
@@ -746,23 +758,18 @@ class PcbridgeApp(App):
 
     @while_mounted
     def _render_bar_daemon(self) -> None:
-        title = Text("pcbridge", style="bold")
-        if not self.narrow:
-            title.append(f" {__version__}", style=PALETTE["dim"])
+        running = not self.status_info or self.daemon_running()
+        title = Text("" if running else "✕ ", style=PALETTE["error"])
+        title.append("pcbridge", style=f"bold {PALETTE['text']}")
+        if not running:
+            title.append(" is not running")
         self.query_one("#bar-title", Static).update(title)
-        if not self.status_info:
-            return
-        running = self.daemon_running()
-        word = "running" if running else "not running"
-        text = Text("● ", style=PALETTE["ok" if running else "error"])
-        text.append(word if self.narrow else f"daemon {word}")
-        self.query_one("#bar-daemon", Static).update(text)
         self._render_upgrade_badge()
         tunnel = self.status_info.get("remote_tunnel") == "open"
         remote = self.query_one("#bar-remote", Static)
-        remote.update(Text("◉ remote" if self.narrow else "◉ remote open", style=PALETTE["warning"])
-                      if tunnel else "")
-        remote.display = tunnel
+        remote.update(Text("◉ Remote on", style=PALETTE["warning"]) if tunnel else "")
+        remote.display = tunnel and not self.screen_stack[0].has_class("tiny")
+        self.query_one(Header).fit()
 
     # -- restart and update -----------------------------------------------------------------
 
@@ -785,9 +792,8 @@ class PcbridgeApp(App):
                 self._restart_worker(update=False)
 
         self.push_screen(Confirm(
-            "Restart the pcbridge daemon?\n\nIt reads the config again. It restarts only when no "
-            "job is running and the desktop grant is closed; otherwise nothing happens and you are "
-            f"told why. {self._jobs_note()}",
+            "Restart pcbridge?\n\nIt restarts only when no job is running and desktop control is "
+            f"locked. {self._jobs_note()}",
             yes="Restart",
         ), answer)
 
@@ -807,13 +813,13 @@ class PcbridgeApp(App):
             "installed code when no job runs and the desktop grant is closed. "
             f"{self._jobs_note()}", yes="Update"), answer)
 
-    # -- upgrade (the logo's arrow, the bar's badge, key u on the Overview) --------------
+    # -- upgrade (the logo's arrow, the bar's badge, key u on Home) --------------
 
     def upgrade_label(self) -> str:
         rel = self.upgrade_release
-        return {"available": f"Upgrade to {rel.version}" if rel else "Upgrade",
-                "failed": "Try the upgrade again", "installing": "Upgrading…",
-                "installed": "Restart to upgrade", "finishing": "Restarting…"}.get(self.upgrade_phase, "Upgrade")
+        return {"available": f"Update to {rel.version}" if rel else "Update",
+                "failed": "Try the update again", "installing": "Updating…",
+                "installed": "Restart to update", "finishing": "Restarting…"}.get(self.upgrade_phase, "Update")
 
     @work(thread=True, exclusive=True, group="upgrade-check")
     def _upgrade_check(self, manual: bool = False) -> None:
@@ -841,7 +847,7 @@ class PcbridgeApp(App):
             self._upgrade_changed()
 
     def _upgrade_changed(self) -> None:
-        """Tell the bar, the footer and the Overview what the upgrade does now."""
+        """Tell the bar, the footer and Home what the upgrade does now."""
         busy = self.upgrade_phase in ("installing", "finishing")
         if busy and self._upgrade_spin is None:
             self._upgrade_spin = self.set_interval(0.12, self._upgrade_spin_tick)
@@ -865,16 +871,11 @@ class PcbridgeApp(App):
         rel = self.upgrade_release
         phase = self.upgrade_phase
         shown = phase not in UPGRADE_QUIET and rel is not None
+        tiny = self.screen_stack[0].has_class("tiny")
+        # The text first: a badge shown while it is empty is laid out 0 wide.
+        badge.update(("↑ Update" if tiny else f"↑ {self.upgrade_label()}") if shown else "")
         badge.set_class(shown, "shown")
-        if not shown:
-            return
-        if phase in ("installed", "finishing"):
-            text = "↑ restart" if self.narrow else "↑ restart to upgrade"
-        elif phase == "installing":
-            text = "↑ upgrading" if self.narrow else f"↑ upgrading to {rel.version}"
-        else:
-            text = f"↑ {rel.version}" if self.narrow else f"↑ {rel.version} available"
-        badge.update(text)
+        self.query_one(Header).fit()
 
     def action_upgrade(self) -> None:
         phase = self.upgrade_phase

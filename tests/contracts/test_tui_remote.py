@@ -1,4 +1,4 @@
-"""The Remote tab: the tunnel, the address, access (the password dialogs
+"""Connections › Remote: the tunnel, the address, access (the password dialogs
 and the remote tool profile), and the connected apps with Revoke, Revoke
 all and the stale clean-up. The backend is a fake; nothing here touches
 Tailscale or an OAuth database.
@@ -26,7 +26,7 @@ from pcbridge.tui.remote_pane import LoginScreen, PasswordScreen, row_id  # noqa
 from tests.contracts.test_settings import example_config  # noqa: E402
 from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, screen_text, settle,  # noqa: E402
                                      words_of)
-from textual.widgets import Button, DataTable, Input, Switch, TabbedContent  # noqa: E402
+from textual.widgets import Button, DataTable, Input, Switch  # noqa: E402
 
 LOGIN = "the-users-login-password"
 
@@ -107,21 +107,17 @@ def run_app(test, backend, body, size=SIZE) -> None:
         app = PcbridgeApp(backend)
         async with app.run_test(size=size) as pilot:
             await settle(app, pilot)
-            await pilot.press("5")
+            await pilot.press("3", "3")
             await settle(app, pilot)
             await pilot.pause(0.2)
-            test.assertEqual(app.query_one(TabbedContent).active, "remote")
+            test.assertEqual(app.active_tab(), "remote")
             await body(app, pilot)
 
     asyncio.run(go())
 
 
-def right(app) -> str:
-    return words_of(app.query_one("#remote-apps"))
-
-
-def left(app) -> str:
-    return words_of(app.query_one("#remote-left")) + " " + words_of(app.query_one("#remote-right"))
+def page(app) -> str:
+    return words_of(app.query_one("#pane-remote"))
 
 
 def apps(app) -> list[str]:
@@ -129,25 +125,19 @@ def apps(app) -> list[str]:
 
 
 class RemoteTabTests(unittest.TestCase):
-    def test_the_four_sections(self) -> None:
+    def test_the_page(self) -> None:
         async def body(app, pilot):
-            text = left(app)
-            self.assertIn("○ Closed", text)
-            self.assertIn("Remote apps cannot reach pcbridge. Local clients are not affected.", text)
-            self.assertIn("The tunnel never starts at login", text)
+            text = page(app)
+            self.assertIn("Remote access Off. Only apps on this computer can use pcbridge.", text)
             self.assertIn("https://box.example.ts.net/mcp Copy y", text)
-            self.assertIn("In claude.ai: Settings › Connectors › Add custom connector", text)
-            self.assertIn("✓ set · stored as a hash Replace… p", text)
-            self.assertIn("readonly: only tools that change nothing, 13 tools. Applies to the static "
-                          "token too.", text)
+            self.assertIn("✓ Set Replace… p", text)
+            self.assertIn("Only tools that change nothing, 13 tools.", text)
+            self.assertIn("A static token is set too", text)
+            self.assertNotIn("add a custom connector", text)       # apps are signed in already
             self.assertEqual(app.query_one("#remote-profile").value, "readonly")
-            self.assertIn("2 apps hold tokens", flat(app))
             self.assertEqual(apps(app), [row_id("ChatGPT"), row_id("Gemini [phone]")])  # any name works
-            self.assertIn("(1 stale)", flat(app))
-            self.assertIn("Clean up 15 stale registrations", flat(app))
-            self.assertIn("static token", right(app))
-            footer = screen_text(app)[-1]
-            self.assertIn("t Tunnel on/off  y Copy address  p Password  x Revoke", footer)
+            self.assertIn("Clean up 15 old registrations", flat(app))
+            self.assertIn("t On/Off  y Copy address  p Password  x Sign out an app", screen_text(app)[-1])
 
         run_app(self, RemoteBackend(), body)
 
@@ -165,8 +155,8 @@ class RemoteTabTests(unittest.TestCase):
         backend.remote_clients = strict
 
         async def body(app, pilot):
-            self.assertNotIn("could not be read", right(app))
-            self.assertIn("2 apps hold tokens", flat(app))
+            self.assertNotIn("could not be read", page(app))
+            self.assertEqual(len(apps(app)), 2)
 
         run_app(self, backend, body)
 
@@ -186,7 +176,7 @@ class RemoteTabTests(unittest.TestCase):
             await pilot.click("#confirm-yes")
             await settle(app, pilot)
             self.assertEqual(backend.tunnel_calls, [True])
-            self.assertIn("◉ Open", left(app))
+            self.assertIn("◉ On.", page(app))
             await pilot.press("t")
             await settle(app, pilot)
             self.assertNotIsInstance(app.screen, Confirm)
@@ -199,8 +189,8 @@ class RemoteTabTests(unittest.TestCase):
         backend.has_password = False
 
         async def body(app, pilot):
-            self.assertIn("not set: remote access is off", left(app))
-            self.assertIn("Create… p", left(app))
+            self.assertIn("Not set. Remote access needs one.", page(app))
+            self.assertIn("Create… p", page(app))
             await pilot.press("t")
             await pilot.pause()
             self.assertIsInstance(app.screen, LoginScreen)
@@ -215,7 +205,6 @@ class RemoteTabTests(unittest.TestCase):
             await pilot.press("y")
             await pilot.pause()
             self.assertEqual(backend.copied, ["https://box.example.ts.net/mcp"])
-            self.assertIn("✓ copied to the clipboard", left(app))
 
         run_app(self, backend, body)
 
@@ -225,7 +214,7 @@ class RemoteTabTests(unittest.TestCase):
         async def body(app, pilot):
             await pilot.press("x")
             await pilot.pause()
-            self.assertIn("ChatGPT: sign it out?", right(app))
+            self.assertIn("Sign ChatGPT out?", page(app))
             await pilot.click("#apps-confirm-no")
             await settle(app, pilot)
             self.assertEqual(backend.revoked, [])
@@ -234,7 +223,7 @@ class RemoteTabTests(unittest.TestCase):
             await pilot.click("#apps-confirm-yes")
             await settle(app, pilot)
             self.assertEqual(backend.revoked, ["ChatGPT"])
-            self.assertIn("1 app holds tokens", flat(app))
+            self.assertEqual(apps(app), [row_id("Gemini [phone]")])
 
         run_app(self, backend, body)
 
@@ -249,8 +238,8 @@ class RemoteTabTests(unittest.TestCase):
             await pilot.click("#confirm-yes")
             await settle(app, pilot)
             self.assertEqual(backend.revoked, [None])
-            self.assertIn("No remote app holds a token", right(app))
-            self.assertTrue(app.query_one("#remote-revoke-all", Button).disabled)
+            self.assertIn("add a custom connector", page(app))
+            self.assertFalse(app.query_one("#remote-revoke-all", Button).display)
 
         run_app(self, backend, body)
 
@@ -261,7 +250,7 @@ class RemoteTabTests(unittest.TestCase):
             await pilot.click("#stale-cleanup")
             await settle(app, pilot)
             self.assertEqual(backend.cleanups, 1)
-            self.assertTrue(app.query_one("#stale-cleanup", Button).disabled)
+            self.assertFalse(app.query_one("#stale-cleanup", Button).display)
 
         run_app(self, backend, body)
 
@@ -394,7 +383,7 @@ class RemoteTabTests(unittest.TestCase):
     def test_the_tab_at_80_columns(self) -> None:
         async def body(app, pilot):
             self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-            self.assertIn("1 TUNNEL", flat(app))
+            self.assertIn("Remote access", flat(app))
 
         run_app(self, RemoteBackend(), body, size=NARROW)
 

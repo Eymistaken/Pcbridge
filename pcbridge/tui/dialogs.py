@@ -7,15 +7,16 @@ the buttons right-aligned with their keys.
 
 from __future__ import annotations
 
+from rich.table import Table
 from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Button, Static
+from textual.widgets import Static
 
-from .widgets import CheckLine, Segmented, key_label
+from .widgets import Button, CheckLine, Segmented, key_label
 
 CSS = """
 Confirm, UnlockConfirm, ShowOnce, PasswordScreen, LoginScreen, HelpScreen, TextView {
@@ -26,6 +27,9 @@ Confirm, UnlockConfirm, ShowOnce, PasswordScreen, LoginScreen, HelpScreen, TextV
     width: 66;
     max-width: 100%;
     height: auto;
+    max-height: 100%;
+    overflow-y: auto;
+    scrollbar-size-vertical: 1;
     padding: 1 2;
     border: round $pb-rule;
     background: $pb-panel;
@@ -170,8 +174,8 @@ class UnlockConfirm(ModalScreen["int | None"]):
             idle = (f"It locks after {self.idle_seconds} s without agent input, at the latest in "
                     f"{minutes_label(self.maximum)}." if self.idle_seconds else
                     f"It locks after {format_duration(self.minutes * 60)}.")
-            yield Static(f"\nAgents can then use the keyboard, the pointer and the screen. {idle} "
-                         "l or Lock now closes it again.", classes="dialog-text")
+            yield Static(f"\nAgents can then use the keyboard, the pointer and the screen. {idle}",
+                         classes="dialog-text")
             with Horizontal(classes="dialog-buttons"):
                 yield Button(key_label("Cancel", "esc"), id="confirm-no", compact=True)
                 yield Button(key_label(f"Unlock for {minutes_label(self.minutes)}", "enter"),
@@ -265,21 +269,25 @@ class HelpScreen(ModalScreen[None]):
 
     BINDINGS = [Binding("escape,question_mark,q", "close", "Close")]
 
-    def __init__(self, title: str, keys: list[tuple[str, str]]) -> None:
+    def __init__(self, title: str, keys: list[tuple[str, str]], note: str = "") -> None:
         super().__init__()
         self.title_text = title
+        self.note = note
         self.keys = keys
 
     def compose(self) -> ComposeResult:
         from .theme import PALETTE
 
-        out = Text()
+        out = Table.grid(padding=(0, 2))
+        out.add_column(style=f"bold {PALETTE['accent']}", no_wrap=True)
+        out.add_column(style=PALETTE["muted"])
         for key, label in self.keys:
-            out.append(f"{key:>10}  ", style=f"bold {PALETTE['accent']}")
-            out.append(f"{label}\n", style=PALETTE["muted"])
+            out.add_row(key, label)
         with Vertical(classes="dialog"):
             yield Static(self.title_text, classes="dialog-title")
             yield Static(out)
+            if self.note:
+                yield Static(f"\n{self.note}", classes="hint")
             with Horizontal(classes="dialog-buttons"):
                 yield Button(key_label("Close", "esc"), id="help-close", compact=True)
 
