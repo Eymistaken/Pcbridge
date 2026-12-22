@@ -42,6 +42,9 @@ pub struct FrameRecord {
 pub enum FrameSession {
     /// Hyprland: its Wayland socket and instance signature.
     Wayland { display: String, signature: String },
+    /// KDE Plasma: its Wayland socket. The frame there only shows the grant;
+    /// nothing is refused when it is missing.
+    Plasma { display: String },
     /// Cinnamon or Xfce: the X display.
     X11 { display: String },
 }
@@ -50,9 +53,13 @@ impl FrameSession {
     /// This process's session, from the environment the daemon passed.
     #[must_use]
     pub fn current() -> Option<Self> {
-        if super::desktop::DesktopKind::detect().is_x11() {
+        let kind = super::desktop::DesktopKind::detect();
+        if kind.is_x11() {
             let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty())?;
             Some(Self::X11 { display })
+        } else if kind == super::desktop::DesktopKind::Kde {
+            let display = std::env::var("WAYLAND_DISPLAY").ok()?;
+            (!display.is_empty()).then_some(Self::Plasma { display })
         } else {
             Some(Self::Wayland {
                 display: std::env::var("WAYLAND_DISPLAY").ok()?,
@@ -68,6 +75,7 @@ impl FrameSession {
                 format!("WAYLAND_DISPLAY={display}"),
                 format!("HYPRLAND_INSTANCE_SIGNATURE={signature}"),
             ],
+            Self::Plasma { display } => vec![format!("WAYLAND_DISPLAY={display}")],
             Self::X11 { display } => vec![format!("DISPLAY={display}")],
         }
     }
@@ -95,6 +103,12 @@ impl FrameRecord {
                     && self.wayland_display == *display
                     && !signature.is_empty()
                     && self.hyprland_instance == *signature
+                    && self.x11_display.is_empty()
+            }
+            FrameSession::Plasma { display } => {
+                !display.is_empty()
+                    && self.wayland_display == *display
+                    && self.hyprland_instance.is_empty()
                     && self.x11_display.is_empty()
             }
             FrameSession::X11 { display } => {

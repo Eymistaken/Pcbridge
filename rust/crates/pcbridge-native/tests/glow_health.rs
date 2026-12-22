@@ -105,6 +105,35 @@ fn x11_frame_records_match_the_shared_fixture() {
 }
 
 #[test]
+fn a_plasma_frame_names_its_wayland_socket_and_no_other_session() {
+    use pcbridge_native::platform::linux::glow_state::FrameSession;
+    let data: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/native/glow_health_cases.json"
+    ))
+    .unwrap();
+    let token = LeaseToken::new(
+        data["token"]["grant_id"].as_str().unwrap(),
+        data["token"]["revoke_epoch"].as_u64().unwrap(),
+    );
+    let display = data["display"].as_str().unwrap().to_owned();
+    let hyprland: FrameRecord = serde_json::from_value(data["base"].clone()).unwrap();
+    let mut plasma = hyprland.clone();
+    plasma.hyprland_instance = String::new();
+    let now = plasma.presented_unix_ms;
+    let session = FrameSession::Plasma {
+        display: display.clone(),
+    };
+    assert!(plasma.matches_session(&token, &session, now));
+    assert!(!hyprland.matches_session(&token, &session, now));
+    // A frame without an instance never proves one on Hyprland.
+    assert!(!plasma.matches(&token, &display, "", now));
+    let other = FrameSession::Plasma {
+        display: format!("{display}0"),
+    };
+    assert!(!plasma.matches_session(&token, &other, now));
+}
+
+#[test]
 fn a_delayed_old_observer_cannot_overwrite_replacement_health() {
     use pcbridge_core::{LEASE_LOCK_FILE, LEASE_STATE_FILE};
     use std::fs::{File, OpenOptions};

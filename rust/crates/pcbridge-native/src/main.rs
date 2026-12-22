@@ -14,6 +14,7 @@ enum Command {
     IdleWatch,
     ExportFrames(pcbridge_native::recorder::export::ExportRequest),
     GlowWatch(std::path::PathBuf, pcbridge_core::LeaseToken),
+    Tray(std::path::PathBuf, bool),
 }
 
 fn main() -> ExitCode {
@@ -40,6 +41,15 @@ fn main() -> ExitCode {
         Command::Serve(mode) => serve(mode),
         Command::IdleWatch => idle_watch(),
         Command::ExportFrames(request) => export_frames(&request),
+        Command::Tray(directory, control) => {
+            match pcbridge_native::platform::linux::tray::run(&directory, control) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("pcbridge-native tray: {error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Command::GlowWatch(directory, token) => {
             match pcbridge_native::platform::linux::glow_watch::watch(&directory, token) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -110,6 +120,10 @@ fn command_from_args(arguments: Vec<OsString>) -> Result<Command, &'static str> 
                     "invalid export-frames arguments"
                 })
         }
+        [Some("tray"), Some(_), Some(control @ ("on" | "off"))] => Ok(Command::Tray(
+            std::path::PathBuf::from(&arguments[1]),
+            *control == "on",
+        )),
         [Some("glow-watch"), Some(_), Some(grant_id), Some(epoch)] if !grant_id.is_empty() => {
             Ok(Command::GlowWatch(
                 std::path::PathBuf::from(&arguments[1]),

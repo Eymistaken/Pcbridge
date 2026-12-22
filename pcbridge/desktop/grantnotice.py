@@ -7,9 +7,10 @@ critical notification until it is closed, so it used to stay on screen after
 the grant ended, and in every capture. Its id is kept now, without a pid,
 and every end of the grant closes it like the lasting ones.
 
-KDE Plasma has neither, and KWin's screenshots show no sharing indicator,
-so the notification carries the signal (measured on Plasma 6.7.5): a
-critical notification stays on screen until it is closed, and its
+On KDE Plasma the daemon draws the same frame and a tray icon, but neither
+has to be there for the grant to open, and KWin's screenshots show no sharing
+indicator, so a lasting notification shows it too (measured on Plasma 6.7.5):
+a critical notification stays on screen until it is closed, and its
 "Lock now" button makes `notify-send --wait` print the action and exit.
 pcbridge keeps that notify-send running for the grant; the button runs the
 kill switch (`pcbridge lock`), and every end of the grant closes the

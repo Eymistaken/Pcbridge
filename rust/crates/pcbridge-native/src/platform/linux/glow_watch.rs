@@ -76,6 +76,11 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
         } else {
             "No Wayland display or Hyprland instance"
         })?;
+    // On Plasma a layout read starts a `kscreen-doctor` (17 ms of CPU) and a
+    // lock read is a D-Bus call; nothing there waits for this frame's proof.
+    let plasma = matches!(session, FrameSession::Plasma { .. });
+    let topology_period = Duration::from_millis(if plasma { 2000 } else { 500 });
+    let lock_period = Duration::from_millis(if plasma { 250 } else { 0 });
     let reader = DisplayReader::connect().map_err(|e| e.to_string())?;
     let snapshot = reader.snapshot().map_err(|e| e.to_string())?;
     let mut overlay = Overlay::connect(&snapshot.monitors)?;
@@ -91,16 +96,18 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
         grant_id: token.grant_id().into(),
         revoke_epoch: token.revoke_epoch(),
         wayland_display: match &session {
-            FrameSession::Wayland { display, .. } => display.clone(),
+            FrameSession::Wayland { display, .. } | FrameSession::Plasma { display } => {
+                display.clone()
+            }
             FrameSession::X11 { .. } => String::new(),
         },
         hyprland_instance: match &session {
             FrameSession::Wayland { signature, .. } => signature.clone(),
-            FrameSession::X11 { .. } => String::new(),
+            FrameSession::Plasma { .. } | FrameSession::X11 { .. } => String::new(),
         },
         x11_display: match &session {
             FrameSession::X11 { display } => display.clone(),
-            FrameSession::Wayland { .. } => String::new(),
+            FrameSession::Wayland { .. } | FrameSession::Plasma { .. } => String::new(),
         },
         topology_id: snapshot.topology_id.clone(),
         outputs: snapshot
@@ -114,7 +121,9 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
     record.write(&directory).map_err(|e| e.to_string())?;
     let mut appeared = Instant::now();
     let mut next_draw = Instant::now();
-    let mut next_topology = Instant::now() + Duration::from_millis(500);
+    let mut next_topology = Instant::now() + topology_period;
+    let mut next_lock = Instant::now();
+    let mut unlocked = true;
     let mut previously_unlocked = true;
     let mut last_publication = (false, 0);
     let outcome = loop {
@@ -126,7 +135,10 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
         {
             break Err("Frame owner process ended".into());
         }
-        let unlocked = provider.screen_lock().state == ScreenLockState::KnownUnlocked;
+        if Instant::now() >= next_lock {
+            unlocked = provider.screen_lock().state == ScreenLockState::KnownUnlocked;
+            next_lock = Instant::now() + lock_period;
+        }
         if unlocked && !previously_unlocked {
             appeared = Instant::now();
         }
@@ -144,7 +156,7 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
                 appeared = Instant::now();
                 last_publication = (false, 0);
             }
-            next_topology = Instant::now() + Duration::from_millis(500);
+            next_topology = Instant::now() + topology_period;
         }
         if Instant::now() >= next_draw {
             let elapsed = appeared.elapsed().as_secs_f64() * 1000.0;
@@ -178,7 +190,7 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
                 }
                 appeared = Instant::now();
                 next_draw = Instant::now();
-                next_topology = Instant::now() + Duration::from_millis(500);
+                next_topology = Instant::now() + topology_period;
                 last_publication = (false, 0);
                 continue;
             }

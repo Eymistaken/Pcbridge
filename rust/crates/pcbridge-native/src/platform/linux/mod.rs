@@ -17,4 +17,5 @@ pub mod pipewire_source;
 pub mod polled;
 pub mod readiness;
 pub mod session;
+pub mod tray;
 pub mod x11;

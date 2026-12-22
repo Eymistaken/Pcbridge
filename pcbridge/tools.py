@@ -1789,8 +1789,9 @@ def register(
         # duruyor -- bildirim birkac saniye sonra kayboluyor. Eklenti
         # kuruluysa bildirim gereksiz tekrar oluyor, o yuzden kapatilabilir.
         # Ikisini birden kapatmak izni GORUNMEZ yapar; bilerek yapilmali.
-        # On Plasma there is no extension: the notification stays for the
-        # grant and its "Lock now" button runs the kill switch (grantnotice).
+        # On Plasma there is no extension: the daemon draws the frame
+        # (`glowowner.show_grants`), and the notification stays for the grant
+        # with a "Lock now" button that runs the kill switch (grantnotice).
         if cfg.desktop.unlock_notification:
             grantnoticelib.show(
                 "Desktop control granted",
@@ -5114,13 +5115,14 @@ def register(
 
         kind = compositorlib.current().kind
         if kind == sessionlib.KDE:
-            return ("KDE Plasma has no pcbridge panel icon: there the grant shows as a "
-                    "notification only while desktop control is open, so there is "
-                    "nothing to hide.")
+            return ("On KDE Plasma pcbridge's icon is a normal system tray entry, so Plasma "
+                    "shows or hides it: right-click the tray's arrow, choose Configure "
+                    "System Tray, then Entries. This tool cannot change it.")
         if kind == sessionlib.HYPRLAND:
-            return ("The GNOME panel icon setting is not applicable on Hyprland. "
-                    "No panel or tray is required; the native glow is the required "
-                    "visible signal while desktop control is granted.")
+            return ("The GNOME panel icon setting is not applicable on Hyprland: there the "
+                    "icon is a system tray entry, in a bar that has a tray. No tray is "
+                    "required; the native glow is the required visible signal while desktop "
+                    "control is granted.")
         if kind != sessionlib.GNOME:
             return ("The GNOME panel icon setting is not applicable on this unsupported "
                     "desktop. General CLI tools remain available.")

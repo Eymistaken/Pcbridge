@@ -1,4 +1,9 @@
-"""Own one exact native frame lease; never authorize input or capture here."""
+"""Own one exact native frame lease; never authorize input or capture here.
+
+`FrameOwner` serves the desktops where control needs a proven visible frame
+(Hyprland, X11). `show_grants` draws the same frame on KDE Plasma, where it
+only shows the grant: a frame that cannot be drawn there refuses nothing.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +20,10 @@ from .errors import DesktopError, ErrorCategory, ErrorCode
 from .lease import LeaseStore, LeaseToken
 
 log = logging.getLogger("pcbridge.desktop")
+
+# KDE Plasma: how often the lease is read, and the wait after a failed frame.
+GRANT_POLL_S = 0.5
+FRAME_RETRY_S = 10.0
 
 
 def _unavailable(code: ErrorCode = ErrorCode.BACKEND_UNAVAILABLE) -> DesktopError:
@@ -160,3 +169,47 @@ class FrameOwner:
                     self._retire(self._token)
             finally:
                 self._stop_process()
+
+
+async def show_grants(state_dir: Path, binary: Path) -> None:
+    """KDE Plasma: draw the frame for every grant, whichever process opened it.
+
+    The daemon runs this for its whole life. The helper ends by itself when
+    its grant ends (after the fade-out) or when this process does.
+    """
+    import anyio
+
+    directory = state_dir.resolve()
+    lease = LeaseStore(directory)
+    while True:
+        try:
+            snapshot = await anyio.to_thread.run_sync(lease.snapshot)
+            token = snapshot.token() if snapshot.is_native_eligible() else None
+        except OSError:
+            token = None
+        if token is None:
+            await anyio.sleep(GRANT_POLL_S)
+            continue
+        try:
+            proc = await anyio.open_process(
+                [str(binary), "glow-watch", str(directory), token.grant_id, str(token.revoke_epoch)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                env=helper_environment())
+        except OSError as exc:
+            log.warning("the grant's frame did not start: %s", exc)
+            await anyio.sleep(FRAME_RETRY_S)
+            continue
+        said = b""
+        try:
+            assert proc.stderr is not None
+            async for chunk in proc.stderr:
+                said = (said + chunk)[-300:]
+            code = await proc.wait()
+        except BaseException:
+            proc.kill()
+            with anyio.CancelScope(shield=True):
+                await proc.wait()
+            raise
+        if code != 0:
+            log.warning("the grant's frame ended (%s): %s", code, said.decode(errors="replace").strip())
+            await anyio.sleep(FRAME_RETRY_S)

@@ -601,6 +601,18 @@ async def _serve(args: argparse.Namespace, bind_socket: bool) -> int:
                     from .desktop import idlewatch
 
                     tg.start_soon(idlewatch.supervise, watcher)
+                state_dir = Path(cfg.state_dir).resolve()
+                framer = grant_frame_binary(cfg)
+                if framer is not None:
+                    from .desktop import glowowner
+
+                    tg.start_soon(glowowner.show_grants, state_dir, framer)
+                tray_binary = tray_icon_binary(cfg)
+                if tray_binary is not None:
+                    from .desktop import tray
+
+                    tg.start_soon(tray.supervise, tray_binary, state_dir,
+                                  bool(cfg.desktop.enabled), runtime)
                 tg.start_soon(stop_on_restart)
                 tg.start_soon(stop_on_signal)
         if restart.is_set():
@@ -629,18 +641,45 @@ def idle_watch_binary(cfg: Any) -> Path | None:
     """
     if not cfg.desktop.enabled:
         return None
-    from .desktop.session import HYPRLAND, KDE, X11_KINDS, desktop_kind
+    from .desktop.session import HYPRLAND, KDE, X11_KINDS
 
-    kind = desktop_kind()
-    if kind not in (KDE, HYPRLAND, *X11_KINDS):
+    return _helper_on(cfg, (KDE, HYPRLAND, *X11_KINDS),
+                      "the native idle observer is not installed; user activity is unknown")
+
+
+def grant_frame_binary(cfg: Any) -> Path | None:
+    """The native helper that draws the grant's frame, on KDE Plasma.
+
+    GNOME's extension draws it there; on Hyprland and X11 the safety gate
+    owns the frame, because control needs it (`safety.requires_frame`).
+    """
+    if not cfg.desktop.enabled:
         return None
+    from .desktop.session import KDE
+
+    return _helper_on(cfg, (KDE,), "the native helper is not installed; the grant shows no frame")
+
+
+def tray_icon_binary(cfg: Any) -> Path | None:
+    """The native helper that shows the tray icon, where a tray is the panel's
+    way to show one; GNOME and Cinnamon have pcbridge's own panel item."""
+    from .desktop.session import HYPRLAND, KDE, XFCE
+
+    return _helper_on(cfg, (KDE, HYPRLAND, XFCE), "the native helper is not installed; no tray icon")
+
+
+def _helper_on(cfg: Any, kinds: tuple[str, ...], missing: str) -> Path | None:
     from .desktop.errors import DesktopError
+    from .desktop.session import desktop_kind
     from .native import discover_native_binary
 
+    kind = desktop_kind()
+    if kind not in kinds:
+        return None
     try:
         return discover_native_binary(cfg.native)
     except DesktopError:
-        log.warning("%s: the native idle observer is not installed; user activity is unknown", kind)
+        log.warning("%s: %s", kind, missing)
         return None
 
 

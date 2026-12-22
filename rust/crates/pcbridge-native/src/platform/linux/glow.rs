@@ -31,7 +31,7 @@ use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_prese
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 /// The grant frame on this session's display server: layer-shell strips on
-/// Hyprland, override-redirect windows on X11 (Cinnamon, Xfce).
+/// Hyprland and KDE Plasma, override-redirect windows on X11 (Cinnamon, Xfce).
 pub enum Overlay {
     Wayland(WaylandOverlay),
     X11(Box<x11::X11Overlay>),
@@ -177,8 +177,10 @@ fn shared_file(index: usize) -> Result<File, String> {
 
 impl WaylandOverlay {
     pub fn connect(monitors: &[Monitor]) -> Result<Self, String> {
-        if monitors.is_empty() || super::desktop::hyprland_socket().is_none() {
-            return Err("No selected Hyprland output table".into());
+        // KWin needs no instance check: a session has one, on WAYLAND_DISPLAY.
+        let plasma = super::desktop::DesktopKind::detect() == super::desktop::DesktopKind::Kde;
+        if monitors.is_empty() || (!plasma && super::desktop::hyprland_socket().is_none()) {
+            return Err("No selected Wayland output table".into());
         }
         let connection = Connection::connect_to_env().map_err(|e| e.to_string())?;
         let (globals, mut queue) =
@@ -511,7 +513,9 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, usize> for State {
             } => {
                 let strip = &mut state.strips[*index];
                 layer.ack_configure(serial);
-                if width != strip.width || height != strip.height {
+                // One pixel of slack: KWin snaps a layer to the pixel grid of a
+                // fractional scale, so its logical size can round either way.
+                if width.abs_diff(strip.width) > 1 || height.abs_diff(strip.height) > 1 {
                     state.failure = Some("Layer geometry does not match its output edge".into());
                 } else {
                     strip.configured = true;

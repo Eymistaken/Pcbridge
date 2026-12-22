@@ -25,6 +25,7 @@ import logging
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 from .. import paths as pathslib
 
@@ -107,18 +108,30 @@ def read_idle_ms(path: Path | None = None, now_ms: int | None = None) -> int | N
 
 async def supervise(binary: Path) -> None:
     """Keep `binary idle-watch` running while the compositor needs it."""
+    await supervise_helper([str(binary), WATCH_ARGUMENT], "idle watcher")
+
+
+async def supervise_helper(argv: list[str], name: str, *, on_line: Any = None) -> None:
+    """Keep one native helper mode running; `on_line` gets each line it prints,
+    in a worker thread."""
     import anyio
+    from anyio.streams.text import TextReceiveStream
 
     failures = 0
     while True:
         started = time.monotonic()
         try:
-            proc = await anyio.open_process([str(binary), WATCH_ARGUMENT])
+            proc = await anyio.open_process(argv)
         except OSError as exc:
-            log.warning("idle watcher did not start: %s", exc)
-            code: int | None = None
+            log.warning("%s did not start: %s", name, exc)
         else:
             try:
+                if on_line is not None and proc.stdout is not None:
+                    rest = ""
+                    async for chunk in TextReceiveStream(proc.stdout):
+                        *lines, rest = (rest + chunk).split("\n")
+                        for line in lines:
+                            await anyio.to_thread.run_sync(on_line, line.strip())
                 code = await proc.wait()
                 stderr = (await proc.stderr.receive()).decode(errors="replace").strip() \
                     if proc.stderr else ""
@@ -129,6 +142,6 @@ async def supervise(binary: Path) -> None:
                 with anyio.CancelScope(shield=True):
                     await proc.wait()
                 raise
-            log.warning("idle watcher exited (%s): %s", code, stderr[:300])
+            log.warning("%s exited (%s): %s", name, code, stderr[:300])
         failures = 0 if time.monotonic() - started > 300 else failures + 1
         await anyio.sleep(_BACKOFF_S[min(failures, len(_BACKOFF_S) - 1)])

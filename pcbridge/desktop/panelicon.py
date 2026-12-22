@@ -9,7 +9,8 @@ while an agent has the desktop.
 The setting is a GSettings key of the extension's own schema. `gsettings`
 is pointed at the installed extension's schema directory, so a missing
 extension or an extension older than the key is reported, not guessed.
-KDE Plasma has no pcbridge panel icon.
+KDE Plasma, Hyprland and Xfce show a system tray icon instead (`tray.py`),
+which the panel itself shows or hides.
 """
 
 from __future__ import annotations
