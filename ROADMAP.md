@@ -74,8 +74,8 @@ at the machine* checks, batched for a session at the machine.
   Jobs, Connections, Remote, Tools, Activity, Logs, Advanced), the `Ctrl+P`
   command palette in place of the Commands tab, and the four dialogs, built
   from the design now kept in
-  [docs/dev/tui-design.md](docs/dev/tui-design.md). Each screen is checked at 120 and
-  80 columns. Left for a person at the machine: the logo's glow over the
+  [docs/dev/tui-design.md](docs/dev/tui-design.md). Since then simplified to
+  five tabs that follow the terminal's size. Left for a person at the machine: the logo's glow over the
   real terminal's background, and new screenshots for the README.
 - ~~**Responsive Overview with a live Pcbridge logo.**~~ Done with the
   update above: the wordmark from 96 columns, the icon below; idle, active

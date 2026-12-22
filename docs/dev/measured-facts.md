@@ -1647,6 +1647,15 @@ profile to hiding the window on each desktop, are in this file at tag
 Measured 2026-09-23 in the Arch VM, Plasma 6.7.5 on Wayland, with the
 probes in `tests/live/kde/`.
 
+- **The grant's frame and the tray icon on a physical Plasma machine**
+  (2026-12-22, NixOS, Plasma 6.6.6 on Wayland, one 2560x1440 output at scale
+  1; a throwaway daemon, no input sent, no screen captured). KWin accepts the
+  layer-shell strips without a `.desktop` entry. Its presentation feedback
+  came for all four strips, 28 to 232 ms old at three reads 5 s apart (the
+  frame draws every 250 ms). The helper used 0.8 % of one core over 17 s,
+  most of it the first second. The frame was gone within 2 s of the lock.
+  Plasma's tray took the icon, and its menu's Unlock and Lock, called over
+  D-Bus, opened and closed the grant.
 - **September 30, 2026 regression:** the headless KWin smoke under a private
   session saw one 1280x720 virtual output, a successful KWin script reply,
   and a ScreenShot2 frame (4 ms call, 6 ms total). The full normal MCP check

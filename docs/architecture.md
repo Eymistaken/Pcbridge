@@ -62,7 +62,7 @@
 | Configuration | `config.py`, `paths.py` | TOML -> dataclasses; XDG locations; migration of 1.x files; typed `ConfigError` (exit 78) |
 | Settings | `settings.py`, `toolcatalog.py` | A registry of every setting and an editor that keeps comments (tomlkit), checks with the loader, backs up and writes atomically; the tool catalog from the server's own registration |
 | MCP clients | `cli/connect.py` | Registers `pcbridge stdio` with eight local clients, switches it off or removes it, backs up every file it changes |
-| Terminal UI | `tui/` | `pcbridge` alone in a terminal (Textual): the grant bar, Overview, Settings, Tools, Commands; everything through `tui/backend.py` |
+| Terminal UI | `tui/` | `pcbridge` alone in a terminal (Textual): the grant bar, Home, Jobs, Connections, Activity, Settings; everything through `tui/backend.py` |
 | Authentication | `auth.py` | A small OAuth 2.1 server (DCR, PKCE, refresh) and consent page, SQLite |
 | Tools | `tools.py` | All 41 MCP tools and their hints (`TOOL_HINTS`); `[tools] profile` |
 | File links | `filelinks.py` | One-time download and upload links: the in-memory link store, `/dl/<token>` and `/ul/<token>`, the access-log filter that hides their tokens |
@@ -118,7 +118,7 @@ question.
 | Monitor table | Mutter `DisplayConfig` | `kscreen-doctor -j` | selected-instance monitor IPC | the helper's RandR 1.5 table |
 | Screenshots | Mutter ScreenCast over PipeWire | KWin `ScreenShot2` | native image-copy capture | the helper's `GetImage` |
 | Raise / name a window | extension D-Bus | one-shot KWin script | exact compositor identity, with focus verification | the helper's EWMH `_NET_ACTIVE_WINDOW`, read back |
-| The grant on screen | frame + panel indicator | lasting notification with "Lock now" | native white frame with fresh presentation proof | native frame (override-redirect windows, read back), lasting notification, and the Cinnamon applet |
+| The grant on screen | frame + panel indicator | native white frame (best effort, drawn by the daemon), lasting notification with "Lock now", tray icon | native white frame with fresh presentation proof, tray icon | native frame (override-redirect windows, read back), lasting notification, and the Cinnamon applet or, on Xfce, the tray icon |
 
 The code that belongs to one system lives apart:
 `pcbridge/desktop/platforms/linux/` (KWin, Hyprland) in Python and

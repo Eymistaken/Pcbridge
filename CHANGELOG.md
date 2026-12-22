@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A system tray icon on KDE Plasma, Hyprland and Xfce**: gray when idle,
+  blue while a job runs, amber while desktop control is unlocked. A click
+  opens the terminal UI; its menu locks or unlocks desktop control.
+
+### Changed
+
+- **The terminal UI is simpler and follows the terminal's size.** Five tabs
+  instead of nine: Home, Jobs, Connections, Activity and Settings, some with
+  pages. Desktop control is in the bar only, health opens when there is
+  something to see, and details that nobody acts on (process ids, tool
+  counts, raw audit lines, diagnostics that `pcbridge doctor` prints) are
+  gone. Text wraps, tables fit their width, and it works down to about
+  50 x 20; before, long lines were cut off below 120 columns. The
+  tabs share one header with the lock button, and the colors are neutral
+  grays with one blue accent; green, amber and red mean a state.
+
+### Fixed
+
+- **KDE Plasma showed no white frame around the screens while an agent had
+  desktop control.** Only GNOME, Hyprland and X11 had one. The daemon now
+  draws it on Plasma for every grant, whichever process opened it. A frame
+  that cannot be drawn does not close the grant there; the log says why.
+
 ## 2.13.0 - 2026-12-13
 
 ### Added

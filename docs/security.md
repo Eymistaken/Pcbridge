@@ -39,7 +39,7 @@ The difference is real and was chosen knowingly.
   Wordlist, about 77 bits) or typed, and shown once; a new one takes effect
   without a restart. Do not reuse a password from elsewhere.
 - **Creating or replacing the remote password asks for your login
-  password first**, in every place that does it: the Remote tab, `pcbridge
+  password first**, in every place that does it: the Remote page, `pcbridge
   remote start`, setup and `pcbridge set auth.password` (`--generate`
   included; without a terminal the login password is the first line of
   stdin). It is checked through PAM's `login` service, not sudo, so a user
@@ -53,7 +53,7 @@ The difference is real and was chosen knowingly.
   (`[auth]`).
 - `pcbridge remote clients` lists the remote apps that hold tokens;
   `pcbridge remote revoke NAME` cuts one off and `pcbridge remote revoke
-  --all` cuts off every one (the terminal UI's **Remote** tab does the same).
+  --all` cuts off every one (the terminal UI's **Remote** page does the same).
   The registration and every token issued to it are deleted: the next call
   fails at once, the refresh token stops working, and the app has to
   connect again with the password. No restart is needed.
@@ -245,10 +245,12 @@ commands does:
   `screen_record(action="clip")`.
 - **On KDE Plasma capture shows no sharing indicator.** KWin's screenshot
   interface (`org.kde.KWin.ScreenShot2`) is silent and leaves nothing on
-  screen, so pcbridge shows the grant itself: a critical notification that
+  screen, so pcbridge shows the grant itself: a white frame around every
+  screen, a tray icon that turns amber, and a critical notification that
   stays for as long as the grant is open, with a "Lock now" button that runs
-  the kill switch. Every end of the grant closes it. There is no frame
-  around the screen as the GNOME extension draws.
+  the kill switch. Every end of the grant closes them. The frame is a signal
+  only: unlike on Hyprland and X11, the grant stays open when it cannot be
+  drawn (the daemon's log then says why).
 - **KWin gives screenshots only to programs a `.desktop` file names.**
   pcbridge authorizes exactly one: its native helper, by full path
   (`pcbridge-native.desktop`). The system Python is never authorized; that
@@ -264,7 +266,7 @@ commands does:
   Without the key it is `false`, and an update keeps whatever the config
   says. Every use still needs the time-limited grant. Decide what happens if
   the phone with the static token is lost, and turn desktop control off
-  (`pcbridge`, Desktop tab) on a machine where that risk is too high.
+  (`pcbridge`, Settings › Desktop) on a machine where that risk is too high.
 
 ### The gate
 

@@ -4,11 +4,11 @@ The reference for the terminal UI (`pcbridge/tui/`): its rules, grid,
 frame, palette, controls, logo, tabs and dialogs. Change a screen against
 this file, and change this file when a screen changes on purpose.
 
-The redesign it came from (nine tabs, the `Ctrl+P` palette, the live logo)
-shipped in 2.9.1; the list of gaps it fixed is in the git history of
-`TUI_REDESIGN.md` and in [CHANGELOG.md](../../CHANGELOG.md). Every screen
-is checked at 120 and 80 columns by the `tests/contracts/test_tui*.py`
-suites (Textual's `run_test` with a size, text assertions on the screen).
+The first design (nine tabs, 2.9.1) showed everything at once and was drawn
+for 120 columns; it was replaced after 2.13.0 by the one below. Its text is
+in the git history of this file. The screens are checked by the
+`tests/contracts/test_tui*.py` suites (Textual's `run_test` with a size,
+text assertions on the screen).
 
 ## Rules
 
@@ -16,8 +16,16 @@ The design has to be buildable in the terminal UI as it is:
 
 - It is a Textual application drawn on a monospace character grid: no
   images, no custom fonts, no free positioning.
-- Narrowest supported width: about 80 columns. Every screen is checked at a
-  normal and a narrow width.
+- **It follows the terminal's size.** Nothing that matters is cut: text
+  wraps, a table gives its space to one column (`widgets.FitTable`), and a
+  picker that does not fit becomes `‹ choice ›` (`widgets.Segmented`). Check
+  a changed screen at 120 x 38, 80 x 24 and 50 x 20.
+- **Show what a person acts on.** One place per fact: desktop control is in
+  the bar, so no page repeats it. A detail opens when it is asked for. A
+  number nobody acts on (a pid, a count, a path) stays in `pcbridge status`
+  or `pcbridge doctor`.
+- **Plain words.** "Remote access", not "tunnel"; a setting's name says what
+  it does, its key is only in All settings.
 - Mouse and keyboard both work everywhere; every action has a key.
 - Slow work (lock, unlock, restart, status, doctor) stays in worker
   threads, so the screen never freezes.
@@ -31,53 +39,37 @@ The design has to be buildable in the terminal UI as it is:
 
 ## The design
 
-Drawn in Claude Design and approved by the maintainer on 2026-11-14:
-<https://claude.ai/artifact/9X6T57CYvurzuDEiaWc3j7> (private to the
-maintainer). Every board there is interactive: tabs link to each other,
-and switches, pickers, rows and buttons work, so the behavior below can
-be checked by playing it. This section is the full specification; the
-code is built from this text, and the boards are the picture of it.
-
-The sample data on the boards (job ids, pids, prompts, warnings, client
-states, audit lines) is illustrative. The real screen shows real data;
-only the layout, the wording pattern and the behavior are specified.
-
-### The grid
-
-- Every screen is drawn for a 120 × 38 cell terminal and checked at 80
-  columns. One cell is 1 column × 1 row; the boards use 13 px JetBrains
-  Mono with 18 px rows, which is only how the picture was made.
-- Layout is rows, columns, horizontal rules and one-line buttons. Sections
-  are a bold muted title followed by a rule to the right edge
-  (`SERVICE ─────────`), not boxed cards.
-- Spacing: one empty row between sections, 2 columns of body padding left
-  and right, 4 columns between side-by-side columns.
-
 ### The frame (on every tab)
 
-1. **Row 1, the bar** (background `panel`): `pcbridge` bold, the version
-   dim, `● daemon running` (ok) or `● daemon not running` (error); when
-   the tunnel is open, `◉ remote open` (warning). Right-aligned: the grant
-   and its button.
-   - Locked: `◆ Desktop locked` and a primary button `Unlock 15 min ▾`.
-     The `▾` opens a menu: `Unlock desktop control for` then 5 min,
-     15 min (default), 30 min, 1 h, 2 h (max), the current one marked
-     `●`. Picking one unlocks at once (a click acts at once).
-   - Open: `◇ Desktop OPEN · 14:52 left` (warning, bold) and a danger
-     button `Lock now l`.
-   - The durations come from `[desktop] unlock_default_minutes` and
-     `unlock_max_minutes`; the list stops at the maximum.
-2. **Row 2, the tabs:** `1 Overview  2 Desktop  3 Agents & Jobs
-   4 Connections  5 Remote  6 Tools  7 Activity  8 Logs  9 Advanced`. The
-   number is dim, the active tab is bold with a 2-cell-thick accent
-   underline. Keys `1`-`9` switch tabs.
-3. **Last row, the footer** (background `panel`): this tab's keys, the key
-   in accent bold and the label muted, then right-aligned `? Help` and
-   `q Quit`. Every tab shows `^p Commands`.
+1. **The header**, on the terminal's own background: a filled strip looked
+   like another program's. Left: `pcbridge`, or `✕ pcbridge is not running`
+   (error), then the tabs. Right: `↑ Update to X` while a release is
+   offered, `◉ Remote on` (warning) while the tunnel is open, and `◆ Locked`
+   with `Unlock 15 min` (a default button) and `▾`, or `◇ Unlocked 14:52` with `Lock l`
+   (danger) and `▾`. The `▾` opens the durations (5 min, 15 min, 30 min,
+   1 h, 2 h (max), stopping at `unlock_max_minutes`); a pick acts at once,
+   and while it is unlocked starts the clock over. With desktop control off
+   the button is `Turn on` and opens Settings › Desktop.
+2. **The restart notice**, only while a saved change waits for a restart:
+   `▲ Restart pcbridge to apply 2 changes` and `Restart r`.
+3. **The tabs:** `Home  Jobs  Connections  Activity  Settings`, words only,
+   the open one bold in accent; no line under them. They share the header's
+   row, and take the next one when it is too short for everything
+   (`Header.fit`, the `stacked` class). Under a tab with more than one page,
+   its pages. `1` to `5` open a tab; the same number again goes to its next
+   page.
+4. **The footer**, also without a strip: the page's main keys, as many as
+   fit, then `? Help` and `q Quit`. `?` lists every key.
 
-At 80 columns the bar shortens (`pcbridge ● running … ◆ locked Unlock ▾`),
-the tabs use short labels (`Agents`, `Clients`) and scroll, with a
-`+4 ›` marker at the right edge for the tabs that do not fit.
+### Sizes
+
+The app puts classes on the screen (`app.py`), and every page's rules use
+them: `narrow` below 100 columns (side-by-side parts stack), `tiny` below
+64 (labels shorten, the section list moves above the settings) and `short`
+below 28 rows (the logo and the empty lines go). A page that reads top to
+bottom is one column of at most 88 cells (`.page`); one setting or fact is
+an `.item`, words left and control right; a list with details is a
+`.split`.
 
 ### Palette
 
@@ -86,28 +78,35 @@ Our own colors for accents and states; the background is
 
 | Token | Hex | Used for |
 |---|---|---|
-| accent | `#45c4d6` | focus, keys in the footer, the active tab, links, selected segment |
-| primary | `#1d6aa8` | the one main button on a screen (white text) |
-| danger | `#8a2c2c` | Lock now, Stop, Revoke confirm (white text) |
-| working | `#6aa5ff` | running jobs, the active state |
-| ok | `#62d08a` | healthy, connected, done, a switch that is on |
-| warning | `#e8bb4f` | grant open, tunnel open, restart due, doctor warnings |
-| error | `#ff7a7a` | failed, refused, errors |
-| text | `#d5dbe1` | values |
-| muted | `#8d99a6` | labels, descriptions, section titles |
-| dim | `#75818e` | hints, paths, numbers before tab names (4.6:1 on dark) |
-| panel | `#151a20` | the bar and the footer |
-| button | `#27313b` | a default button (hover `#34414e`) |
-| selection | `#1e2a38` | the cursor row of a table or list (hover `#161c23`) |
-| rule | `#2a333d` | section rules and borders |
-| banner | `#3a3115` with `#f3d27c` text | the restart notice |
+| accent | `#8ebaf4` | the open tab, links, the chosen segment, focus; the blue of the logo's glow |
+| working | `#8ebaf4` | a running job: the same blue |
+| ok | `#8bc997` | healthy, connected, done, a switch that is on |
+| warning | `#dbb970` | unlocked, tunnel open, restart due, doctor warnings |
+| error | `#eb8d8a` | failed, refused, errors |
+| primary | `#3763a1` | the main button of a page or dialog (white text) |
+| danger | `#923a37` | Lock, Stop, Revoke confirm (white text) |
+| text | `#dedede` | values, the keys in the footer |
+| muted | `#a8a8a8` | labels, descriptions, the key in a button |
+| dim | `#949494` | hints, paths, times (4.8:1 on `#292929`) |
+| button | `#3d3d3d` | a default button, the open page (hover `#4d4d4d`) |
+| selection | `#373737` | the cursor row, a chosen segment (hover `#303030`) |
+| rule | `#424242` | borders |
+| panel | `#222222` | dialogs and menus |
+| input, box | `#1d1d1d`, `#1b1b1b` | inputs; output, diffs and the journal |
+| banner | `#41361f` with `#e9ce94` text | the restart notice |
+
+The grays have no tint: over a neutral or colored terminal background a
+bluish chip looked like another program's. There is one accent, and the
+states share its lightness and strength (OKLCH L 0.74 to 0.80, C 0.10 to
+0.12) so none shouts. Color means a state or something to click; a kind, a
+key or a tag is gray.
 
 States never rely on hue alone; each has a glyph too: `● ✓` ok,
 `◇ ▲ ◉` attention, `✕` error, `⠹` (a spinner) working, `◆ ○ ⊘ ·` off,
 locked or cancelled.
 
 Buttons are one line high, compact, with the key after the label in a
-lighter accent (`Restart r`). Kinds: default, primary, danger, a link
+quieter gray (`Restart r`). Kinds: default, primary, danger, a link
 style (accent text, no background, ends in `›`) and a quiet danger style
 for a row action (`Revoke`, red text, no background).
 
@@ -116,37 +115,28 @@ for a row action (`Revoke`, red text, no background).
 `pcbridge/settings.py` already knows each setting's kind; the screen uses
 it.
 
-- **bool:** Textual's own `Switch`, as today: 3 rows high, a dark box with
-  a 2-cell slider. On: the slider sits right, in ok green. Off: left, in
-  `#c8434b` red (Textual's ANSI default for an off switch is `ansi_red`,
-  which is where the red came from). Space toggles.
-- **choice:** a segmented picker on one row: `[ claude | antigravity |
-  codex ]`, the chosen segment in accent with dark bold text. `←` `→` move.
-  `default_agent` becomes a `choice` of the configured agents.
+- **bool:** Textual's own `Switch` on one row. On: the slider sits right, in
+  ok green. Off: left, in gray. Space toggles.
+- **choice:** a segmented picker on one row, the chosen segment bold in
+  accent on the selection color; `‹ choice ›` where the row is too narrow. `←` `→`
+  move.
 - **int:** `− 90 s +`, the value right-aligned in an input-colored cell,
   with the unit; `+` `−` step, digits type. The allowed range is printed
   under it (`default 90 s · 10 s to 600 s`). The bounds come from the
-  settings schema; the numbers drawn on the Advanced board are
-  placeholders where the schema has none yet.
+  settings schema; where the schema has none, none is
+  shown.
 - **str:** a one-row input with an accent underline when focused.
 - **secret:** `✓ set · hashed` and a `Replace…` button that opens the
   password dialog. A secret is never shown.
 
-Each setting also shows when it applies, as a tag: `applies now` (green
-tint), `restart daemon` (gray), `restart daemon + clients` (blue tint),
-from `RESTART_NONE`, `RESTART_DAEMON` and `RESTART_CLIENTS`.
-
-**The restart notice:** once a saved change needs a restart, a banner sits
-at the top of the tab body: `▲ 2 saved changes apply after restarting the
-daemon` (or `the daemon and the clients`), then `Restart now r` and the
-dim note `stays until the restart`. There is no Later button: it stays
-until a restart happened. It appears on every tab that saved such a change
-(Desktop, Tools, Advanced).
+In All settings the key in use also shows its default, its range and when a
+change applies (`RESTART_NONE`, `RESTART_DAEMON`, `RESTART_CLIENTS`).
 
 ### The logo
 
-**Wide (96 columns and more): the wordmark only**, no terminal icon. It is
-drawn with half blocks (`▀` `▄` `█`): one cell holds two pixels stacked,
+**The wordmark**, on Home, when the terminal has at least 64 columns and 28
+rows; in a smaller one the space goes to the content. It is drawn
+with half blocks (`▀` `▄` `█`): one cell holds two pixels stacked,
 the upper half in the cell's foreground color and the lower half in its
 background color, so a pixel is close to square. The letters are a bold
 pixel font, strokes two pixels wide:
@@ -166,61 +156,33 @@ p        c        b        r       i   d        g        e
 
 Rows 0-1 are the ascender, 2-6 the x-height, 7-8 the descender. Letters
 are joined with one empty pixel column: 50 pixels wide, 9 high. With the
-glow margin (3 pixels left, right and above, 2 below) the logo takes
-**56 columns × 7 rows**, centered at the top of the Overview.
-
-**Narrow (below 96 columns): the terminal icon only**, drawn the same way:
-
-```
-.#############.
-###############
-#.............#
-#.##..........#
-#..##.........#
-#...##........#
-#..##.........#
-#.##...#####..#
-#.............#
-.#############.
-```
-
-A window with a thick title bar and a bold `❯_`. With a 3-pixel glow
-margin on every side it takes **21 columns × 8 rows**. The text to its
-right is the state line and, below it, `2.9.0 · below 96 columns the
-wordmark gives way to the icon` then `click the icon for the reason`.
+glow margin (3 pixels on every side) the logo takes
+**56 columns × 8 rows**, centered at the top of Home.
 
 **Color.** The word is one piece, not split into "pc" and "bridge": a
 soft horizontal gray gradient, light at the left to darker at the right,
 with a slight darkening toward the bottom (mix 16 % toward
-`rgb(70,78,88)` at the last pixel row). The state tints the gray and
+`rgb(78,78,78)` at the last pixel row). The state tints the gray and
 adds a glow:
 
 | State | Letters, left → right | Glow color | Ring alphas (distance 1, 2, 3) |
 |---|---|---|---|
-| idle | `rgb(214,219,225)` → `rgb(118,128,140)` | none | 0, 0, 0 |
-| active | `rgb(221,231,245)` → `rgb(124,146,178)` | `rgb(70,138,235)` | 0.46, 0.24, 0.09 |
-| error | `rgb(246,224,227)` → `rgb(182,128,136)` | `rgb(232,72,90)` | 0.44, 0.22, 0.08 |
+| idle | `rgb(222,222,222)` → `rgb(128,128,128)` | none | 0, 0, 0 |
+| active | `rgb(232,238,247)` → `rgb(142,160,188)` | `rgb(92,142,214)` | 0.46, 0.24, 0.09 |
+| error | `rgb(247,230,229)` → `rgb(186,140,138)` | `rgb(214,92,90)` | 0.44, 0.22, 0.08 |
 
 The glow is cell backgrounds: every empty pixel within 3 pixels of a
 letter pixel (Chebyshev distance) takes the glow color at the ring's
-alpha. The icon uses the same gradient and glow.
+alpha.
 
 - Idle: nothing running. Active: a tool call or a job is running. Error:
   the last call failed; it clears 60 s after the last error.
-- Under the logo, one line: idle `idle · listening, nothing running`
-  (muted), active `● agent_run · claude · 2m 14s` (working), error
-  `✕ ui_click refused · 12 s ago` (error), then dim `· click the logo for
-  the reason`.
-- **A click shows the reason**: a bordered line below, 84 columns wide,
-  with a head (`IDLE`, `ACTIVE`, `LAST ERROR`) in the state color, the
-  text, and `Activity ›`. Examples: "2 jobs and 1 tool call: agent_run
-  claude (7f3a, 2m 14s), agent_run codex (81c0, 41s), screen_capture from
-  claude.ai now." / "ui_click from claude-code was refused at 02:14:07:
-  USER_ACTIVE, the keyboard was used 3 s ago. Nothing was clicked."
-  A second click hides it.
+- Under the logo, one line: `Ready` (muted), `● claude is working · 2m 14s`
+  or `● Codex is using screen_capture` (working), `✕ ui_click refused ·
+  12 s ago` (error), or the update's progress.
 - Hover brightens the whole logo a little.
 
-**Click reactions.** Each click also plays one reaction, picked at
+**Click reactions.** Each click plays one reaction, picked at
 random from five, never the same one twice in a row. **While one runs,
 further clicks are ignored**, so a reaction always finishes. It runs at
 about 30 frames per second only while it lasts; an idle logo uses no
@@ -234,216 +196,69 @@ timer. With progress `p` from 0 to 1 and `env = sin(π·p)`:
 | wave | 1.3 s | each pixel column moves up or down by `round(sin(x·0.45 − p·3π)·1.4·env)` pixels, a half cell at a time |
 | sparkle | 1.4 s | empty pixels within the glow margin light up at random (about 12 %·env of them each 90 ms), in a light version of the state color |
 
-### 1 · Overview
+### Home
 
-Under the logo, two columns (about 60 : 52), then two more.
+The logo and its line, then rows with a name, a value and one action:
 
-- **SERVICE** (label column 12 wide, value, action):
-  - Daemon: `● running · 2.9.0 · pid 48211 · up 3 d 4 h`, `Restart r`.
-  - When the installed version differs from the running one, a second
-    line `▲ 2.9.1 installed · loads when no job runs` and `Update u`.
-  - Desktop: `◆ locked · desktop control enabled` with `Unlock ▾`, or
-    `◇ OPEN · agents may use keyboard, pointer, screen` with `Lock now`.
-  - Remote: `○ tunnel closed · 2 apps hold tokens`, `Remote ›`.
-  - Keep awake, Tools (`full · 41 of 41 offered · remote: readonly, 13`),
-    Clients (`3 of 8 connected · Claude Code, Codex, Claude Desktop`),
-    Config (the path, dim).
-- **HEALTH** (`pcbridge doctor · 40 s ago`): `✓ 46 ok  ▲ 4 warnings
-  ✕ 0 failed` and `Run again`; a one-row bar of `█`, one cell per check,
-  green then amber then red; then one selectable row per warning or
-  failure (`▲ install  pcbridge.service differs from this version`).
-  The selected one shows its explanation indented under a left rule and,
-  where doctor has a fix, `Fix this check f` (primary) with the command
-  dim beside it. Fixing runs that one check's fix in a worker, then
-  checks again: the row turns `✓` and the counts update.
-- **JOBS** (`2 running`): ID with spinner, AGENT, PROMPT, TIME; each row
-  opens Agents & Jobs; then `Agents & Jobs ›`.
-- **RECENT ACTIVITY:** the last three audit entries (TIME, CLIENT,
-  ACTION); each row opens Activity.
-- Footer: `l Lock/Unlock  r Restart  u Update  f Fix  ^p Commands
-  1-9 Tabs  ? Help  q Quit`.
+- **pcbridge**, only when something is wrong: not running (`Start`), a newer
+  version installed than running (`Load it`), a config that does not load.
+- **Apps** (their names, `Manage ›`), **Remote** (`Off` or `◉ On`, and how
+  many apps are signed in, `Manage ›`).
+- **Health**: `✓ Everything works`, or `▲ 2 warnings` with `Show`, which
+  opens the findings in full with `Fix f` or what to run.
+- **Running**, only while a job runs: up to five, each opens Jobs.
+- **Recent**: the last five actions, each opens Activity.
 
-At 80 columns everything stacks in one column: the icon with the state
-line beside it, SERVICE (shorter values), HEALTH with the first two
-warnings and `+2 more · Show all warnings ›`, JOBS.
+### Jobs
 
-### 2 · Desktop
+`Recent | Running | All`, a table (state, prompt, agent, time, id), and the
+selected job: prompt, a dim line (when, by whom, model, folder), the output
+following while it runs, `Cancel c`, `Full output o`, `Copy session id`.
+Cancel asks inline. Which agents may run is a setting, so it is in Settings.
 
-Two columns.
+### Connections
 
-- **GRANT:** `◆ Locked. Agents cannot use the keyboard, the pointer or
-  the screen.` or, open, `◇ Open · 14:52 left · at most 2:00:00
-  (sliding)` with a one-row meter of `━` and `╌`. `For` and a segmented
-  picker of the durations; `Unlock for 15 min l` (primary; disabled while
-  desktop control is off) or `Lock now l` (danger) and `Restart the clock
-  at 15 min`. Dim: `The l key asks before it unlocks; a click acts at
-  once. Locking never asks.`
-- **DESKTOP CONTROL:** switches with a label and, where useful, the key
-  dim and one muted line: `Desktop control  desktop.enabled` ("Off by
-  default. When off, no desktop tool works, grant or not."), `Notify me
-  when it unlocks`, `Block GUI launches from shell_run`; number inputs
-  `Lock after 90 s without agent input` (`unlock_idle_seconds`) and
-  `Refuse input 60 s after you touch keys or mouse`
-  (`idle_guard_seconds`).
-- **PANEL ICON:** the switch `Show pcbridge in the top bar`, the line
-  `GNOME extension pcbridge@eymistaken · enabled`, and a legend of the
-  icon's four colors (locked, open, working, error). The setting's key
-  could not be found in `config.example.toml` while drawing this; find it
-  (or add it) before building.
-- **POWER:** `Keep awake while jobs run` (`applies now`), with a line that
-  says whether idle suspend is blocked right now.
-- **NATIVE HELPER** (`✓ healthy`): Binary, Session, Monitors, then **OS
-  PERMISSIONS** in two columns: capture, pointer, keyboard, accessibility,
-  window, session, each `✓` or `▲` with its backend dim. From
-  `system_capabilities`.
-- Settings saved here that need a restart raise the restart notice.
+- **This computer:** a table (switch, app, state), the ones that are not
+  installed last. The selected app shows what a change would write, from
+  `connect --dry-run`, then `Connect` or `Disconnect space`, `Update u` for
+  an old entry, and after a change the reminder to restart the app.
+- **Remote:** the switch with what it means, the address with `Copy y`, the
+  password with `Replace… p`, the tools remote apps get, and the signed-in
+  apps, each with `Sign out` that asks inline. How to connect an app shows
+  while none is signed in. `Clean up` shows only when there is something to
+  clean up.
 
-### 3 · Agents & Jobs
+### Activity
 
-- **JOBS** with a segmented filter `Running 2 | Recent | All`, a table of
-  ID, AGENT, MODEL, PROMPT, STATE (`⠹ running` working, `✓ done` ok,
-  `✕ failed` error, `⊘ cancelled` warning), TIME.
-- Left below: **JOB 7f3a** with its state; Prompt, Folder, Started (`today
-  02:11 · by claude.ai`), Session (dim); the output tail in a darker box
-  that follows while the job runs; then `Cancel c` (danger, only while
-  running), `Full output o`, `Copy session id`. Cancel asks inline:
-  `Stop job 7f3a? Its output so far is kept.` `Stop the job` / `Keep
-  running`.
-- Right below: **DEFAULT AGENT** as a segmented picker of the configured
-  agents and the muted line "Used by agent_run when a call names neither
-  an agent nor a model of a known agent." Then **AGENTS**: one row per
-  agent (`● claude  3 models · default`); the selected one shows the
-  `Offered to agent_run` switch, its models and efforts as chips, its
-  command dim, and `Every setting of claude in Advanced ›`.
-- Footer: `↑↓ Job  c Cancel  o Output  d Default agent  ^p Commands`.
+- **Actions:** pickers for the kind and the app, a table (time, app, kind,
+  what, result) by day, a page at a time. Enter opens the entry as written.
+- **Logs:** `● Live f` or `❚❚ Paused f`, the level, `Find`, and the journal
+  in a dark box, wrapped. New lines collect behind a button while paused.
 
-### 4 · Connections
+### Settings
 
-- First line: `3 of 8 local clients use pcbridge through pcbridge stdio,
-  a relay to the daemon. No network, no password.`
-- Left: a table (switch, CLIENT, STATE, CONFIG FILE) in two groups under
-  thin rules, `on this computer` and `not found`. States: `● connected`
-  (ok), `▲ old command` (warning), `○ off` (dim), `not installed` (dim, the
-  switch disabled). Dim at the bottom: "Every file is backed up before it
-  changes. A running client picks the change up when it restarts."
-- Right, the selected client: State, Runs (the command it starts), File,
-  Backup; after a change, the badge `▲ restart Codex to pick this up`;
-  **what a change would write**, as a diff in a dark box (`+` lines green,
-  `-` lines red), from `connect --dry-run`; then `Update the entry u`
-  (primary, only for an old command), `Connect` / `Disconnect space`,
-  `Open the file`; for a missing client `Install Hermes, then press Look
-  again g`.
-
-### 5 · Remote
-
-Four numbered sections, in the order the brief set:
-
-1. **TUNNEL:** the switch, `◉ Open` (warning) or `○ Closed` (muted) and a
-   muted detail (`Tailscale Funnel · since 01:40 · reachable from the
-   internet` / `Remote apps cannot reach pcbridge. Local clients are not
-   affected.`); dim: "The tunnel never starts at login: the service listens
-   on 127.0.0.1, the tunnel is what exposes this machine."
-2. **ADDRESS:** the public URL in an input-colored cell, `Copy y`, and
-   `✓ copied with wl-copy` after; the muted line "In claude.ai: Settings ›
-   Connectors › Add custom connector, paste the address, then type the
-   remote password on the approval page. ChatGPT and Gemini work the same
-   way."
-3. **ACCESS:** Password `✓ set · stored as a hash · changed 2026-10-17`
-   and `Replace… p`; Remote tools as a segmented picker `same | full |
-   core | desktop | readonly` with a line per choice (core: 24 tools,
-   desktop: 23, readonly: 13, measured 2026-11-14) ending "Applies to the
-   static token too."
-4. **CONNECTED APPS** (`3 apps hold tokens`): NAME, LIVE, REGISTERED (with
-   `(15 stale)` in warning), LAST SEEN, TOKEN ENDS, and a quiet `Revoke`
-   that asks inline (`sign it out?` `Revoke` / `Keep`). Below:
-   `Clean up 15 stale registrations` with the dim rule "no token, unused
-   for 30 days; live sessions stay", and right-aligned `Revoke every
-   app…`.
-
-Footer: `t Tunnel on/off  y Copy address  p Password  x Revoke`.
-
-### 6 · Tools
-
-- `Search` input (`/` focuses it), then `Profile` as a segmented picker
-  `full | core | desktop | readonly` with `local · remote: readonly`, and
-  at the right `All 41 | Offered N | Hidden N`. Changing the profile saves
-  it and raises the restart notice (daemon + clients).
-- Left: the list (✓ offered or `·` hidden, TOOL bold or dim, GROUP short,
-  TITLE muted), scrolling; under it `N shown · N of 41 offered locally ·
-  name matches first`.
-- Right: the selected tool's name as the section title, its title and
-  group, the four hints as tags (`read-only` green tint, `destructive` red
-  tint, `idempotent` gray, `open world` blue tint), whether the profile
-  offers it ("hidden by the core profile; a call by name is refused and
-  audited"), the docstring, then **PARAMETERS** (name, type and required,
-  description).
-
-### 7 · Activity
-
-- `Kind` segmented `All | Desktop | Shell | File | Agent | Remote access`
-  and `Client` segmented (all and the clients seen on this page).
-- Dim: `Newest first, read from the end of audit.log · 20,351 entries
-  since 2026-08-01 · 3.0 of 5 MB before it rotates`.
-- Table grouped by day (`TODAY`, `YESTERDAY`, then dates): TIME, CLIENT,
-  KIND (each kind its own tint: desktop purple `#c79bff`, shell blue,
-  file amber, agent green, remote pink `#ff9a9a`), EVENT (the audit
-  `event`), WHAT (a short, content-free summary from the entry's fields),
-  RESULT (`ok`, `exit 0`, `refused`, `failed`, `stopped`).
-- **ENTRY**: the selected line as written, the JSON wrapped, with the dim
-  note "as written, one JSON line · contents are never recorded"; then
-  `‹ Newer`, `page 1 · 22 of 20,351`, `Older ›`, `Copy line`.
-- Footer: `k Kind  c Client  pgup/pgdn Newer/Older  y Copy`.
-
-### 8 · Logs
-
-- `● Following f` (ok tint) or `❚❚ Paused` (warning tint), `Level`
-  segmented `all | info+ | warn+ | errors`, a `Find` input that highlights
-  matches, and at the right `N lines shown`.
-- The journal in a dark box, newest at the bottom: timestamp dim, level
-  (DEBUG dim, INFO muted, WARN warning, ERROR error), message.
-- While paused, new lines collect behind a primary button floating near
-  the bottom right: `↓ 12 new lines · follow again`.
-- Under it: `journalctl --user -u pcbridge.service · this boot`, `Copy
-  what is shown`, `Older ›`.
-
-### 9 · Advanced
-
-Today's Settings screen, kept for every key, with the typed controls.
-
-- `Filter` input (key or description) and a toggle `Changed from default
-  only`; the config path dim at the right.
-- Left: the sections (General, Server, Authentication, Paths, Limits, File
-  links, Power, Native helper, Desktop control, Tools, one per
-  `agents.NAME`), a `●` beside a section with unsaved changes. A filter
-  searches every section and prefixes each key with its section.
-- Right: one block per key: a `●` (unsaved) or `◦` (differs from the
-  default) in warning, the key bold, the restart tag, the control at the
-  right, the description muted, the default and range dim.
-- Bottom bar above a rule: `● 2 unsaved changes · checked with the real
-  loader, backed up before writing` or "No unsaved changes. ◦ marks a
-  value that differs from the default.", then `Discard` and `Save ^s`.
-  Saving raises the restart notice when needed.
-- Footer: `/ Filter  ↑↓ Section  space Toggle  +- Number  ^s Save
-  ^z Reset key`.
+- **Desktop** and **Agents:** `.item` rows that save at once. The panel icon
+  row shows only on GNOME, which has that setting.
+- **Tools:** the tool set, search, `All | On | Off`, the list and the
+  selected tool's hints, description and parameters.
+- **All settings:** the sections, their keys with a typed control each,
+  `Search`, `Only changed`, and `Discard` and `Save ^s` while something is
+  unsaved. `●` marks an unsaved key, `◦` one that differs from its default.
 
 ### The command palette (`Ctrl+P`)
 
-Textual's command palette, 84 columns wide, over the dimmed screen. A
-search line `❯ Search commands and tabs` with `N of 28` at the right,
-then four groups, each row with a glyph, the name bold, a muted
-description and the key at the right:
+Our own screen, 84 columns wide or as wide as the terminal, over the dimmed
+page. A search line with `N of 30` at the right, then four groups, each row
+with a glyph, the name bold, a muted description and the key at the right:
 
-- **RUN NOW** (read-only, shows the output; glyph `▶`): status, doctor,
-  clients, keep-awake, lock; tools, logs -f and remote status open their
-  tab instead (glyph `›`).
-- **ASKS FIRST** (changes state; glyph `?`): restart, update, stop,
-  unlock, remote start, remote revoke --all, connect CLIENT, report.
-  Choosing one replaces the list with the question, its consequence
-  ("Jobs 7f3a (claude) and 81c0 (codex) are stopped; their output so far
-  is kept…") and `Cancel esc` / the action `enter` (danger for stop and
-  revoke).
-- **OPENS A DIALOG** (glyph `…`): set auth.password, setup, uninstall.
-- **GO TO:** the nine tabs.
+- **Go to:** every page.
+- **Run now** (read-only, shows the output; glyph `▶`): status, doctor,
+  clients, keep-awake, lock; tools, logs and remote status open their page.
+- **Asks first** (changes state; glyph `?`): restart, update, stop, unlock,
+  remote start, remote revoke --all, connect, report. Choosing one replaces
+  the list with the question, its consequence and `Cancel esc` / the action
+  `enter` (danger for stop and revoke).
+- **Opens a dialog** (glyph `…`): set auth.password, setup, uninstall.
 
 `serve`, `stdio`, `ui` and `list` are not offered. **lock is in Run now,
 not Asks first**: the Commands bullet above lists it as asking, but the
@@ -487,42 +302,32 @@ bold title, muted text, buttons right-aligned with their keys.
 
 ### Building it in Textual
 
-- The tabs are a `TabbedContent` as today; the footer is Textual's
-  `Footer`; the palette is Textual's command palette
-  (`ENABLE_COMMAND_PALETTE = True` with a provider for pcbridge's
-  commands).
-- The logo is one widget with a `glyph` (word or icon) and a `state`. It
-  renders a `Strip` per row: for each cell, `▀` with the upper pixel as
-  foreground and the lower as background (a space with only a background
-  when both halves are the same). The pixel colors are computed as in the
-  table above. A `set_interval(1/30)` runs only during a reaction.
-  `on_resize` picks the word or the icon at 96 columns.
+- One `ContentSwitcher` holds every page; the tabs and the pages of a tab
+  are `Segmented` pickers in the header. `app.panes` holds the pages by id,
+  and `app.open_page` takes a page's id.
+- The footer is our own widget: Textual's `Footer` cannot right-align
+  `? Help` and `q Quit`, nor leave out the keys that do not fit.
+- The logo renders a `Strip` per row: for each cell, `▀` with the upper
+  pixel as foreground and the lower as background. A `set_interval(1/30)`
+  runs only during a reaction.
 - The glow's alpha needs a background to blend against, and the screen's
   background is `ansi_default`, which Textual cannot read. Blend against a
-  fixed dark base (`#0e1216`) and accept slightly visible cells on a
+  fixed dark base (`#1b1b1b`) and accept slightly visible cells on a
   light or colored terminal background, or blend against the terminal's
   background when it can be queried (OSC 11). Decide by trying both on
   the maintainer's green theme.
-- Switches are Textual's `Switch` with our colors:
-  `Switch.-on .switch--slider { color: #62d08a }`, the off slider
-  `#c8434b`, the box `#1b2027`.
 - Slow work stays in workers: status, doctor (and each fix), restart,
   update, lock, unlock, the clients' states, the audit pages, the
   journal.
 
-## Where the code differs from the boards
+## Facts behind it
 
-- The footer is our own widget: Textual's `Footer` cannot right-align
-  `? Help` and `q Quit`.
-- The command palette is our own screen: Textual's cannot show group
-  headings or put a question in place of the list.
-- The tab underline is Textual's one-row bar.
 - The glow's base: the UI asks the terminal for its background (OSC 11)
   before Textual starts and blends over the answer, falling back to
-  `#0e1216` when there is none. Over a fixed `#0e1216` every glow cell
+  `#1b1b1b` when there is none. Over a fixed `#1b1b1b` every glow cell
   showed as a dark halo on a colored terminal background.
 - The int bounds are `settings.BOUNDS`, only what `config.py` enforces,
   each checked against the loader by `test_settings_bounds.py`.
 - The panel icon is the GNOME extension's own GSettings key
-  (`desktop/panelicon.py`), not a `config.toml` key, so it lives in the
-  Desktop tab and not in Advanced.
+  (`desktop/panelicon.py`), not a `config.toml` key, so it is in
+  Settings › Desktop and not in All settings.

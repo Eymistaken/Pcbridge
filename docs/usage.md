@@ -23,7 +23,7 @@ is connected in tens of milliseconds.
 still works, and connecting it again updates it), `switched off`, `not
 connected` or `not installed`. `pcbridge connect NAME...` and `pcbridge
 disconnect NAME...` switch them, and so do the switches on the terminal UI's
-Connections tab, which shows what a change would write first. Every file a change touches is backed up first under
+Connections page, which shows what a change would write first. Every file a change touches is backed up first under
 `~/.local/state/pcbridge/backup-<time>/`, with a `ROLLBACK.md`. A client that
 is running picks the change up when it restarts.
 
@@ -291,7 +291,7 @@ also works without it. `pcbridge list` prints them all by group.
 
 | Command | Does |
 |---|---|
-| `pcbridge` (or `pcbridge ui`) | The terminal UI: overview, desktop, jobs, clients, remote, tools, activity, logs and every setting |
+| `pcbridge` (or `pcbridge ui`) | The terminal UI: home, jobs, connections, activity and settings |
 | `pcbridge list` | Every command, by group |
 | `pcbridge settings [FILTER] [--changed]` | Every setting with its value; FILTER searches keys and descriptions |
 | `pcbridge get KEY` | One setting: value, default, what it does |
@@ -316,86 +316,64 @@ also works without it. `pcbridge list` prints them all by group.
 
 ### The terminal UI
 
-The UI has its own palette for accents and states over the terminal's own
-background, and takes mouse clicks in terminals that report them: measured
-in GNOME Terminal; Konsole, kitty and tmux (with `mouse on`) use the same
-xterm mouse protocol. To select text while it runs, hold Shift. Piped or run
-from a script, `pcbridge` alone prints the help as before. It is laid out for
-120 columns and stays usable at 80: the tabs then use short names and a
-`+N ›` marker shows the ones off to the right.
+`pcbridge` with no arguments opens it. It has its own palette for accents
+and states over the terminal's own background, and takes mouse clicks in
+terminals that report them (GNOME Terminal, Konsole, kitty, and tmux with
+`mouse on`). To select text while it runs, hold Shift. Piped or run from a
+script, `pcbridge` alone prints the help as before.
 
-- **The bar at the top**, on every tab: the daemon, `◉ remote open` while
-  the tunnel is open, and the desktop grant (`◆ Desktop locked`, or
-  `◇ Desktop OPEN` with the time left) with its button. **Unlock 15 min**
-  unlocks at once; its `▾` picks another duration (5 min to the
-  `unlock_max_minutes` ceiling). `l` locks at once but asks before it
-  unlocks, with the same duration picker.
-- **1 Overview**: the live logo (a blue glow that opens and fades smoothly:
-  it breathes while a job runs and glows lighter for a few seconds after a
-  tool call,
-  red for a minute after a call failed or was refused; a click shows the
-  reason; when a newer release is out it turns into a green arrow that
-  upgrades on a click or `u`, then offers **Restart to upgrade**), then the
-  service (Restart, and Load now when the installed version differs from
-  the running one), the grant, the tunnel, keep awake, tools,
-  clients and the config; health from `pcbridge doctor`, where a selected
-  warning shows its explanation and, when doctor can repair it, **Fix this
-  check**; the running jobs and the last three audit entries.
-- **2 Desktop**: the grant with a duration picker; desktop control, the
-  unlock notification and the GUI-launch block as switches; the idle lock
-  and the input guard as numbers; the GNOME panel icon (the extension's own
-  setting, so it changes at once); keep awake; the native helper and the
-  operating system's permissions. Changes save at once; turning desktop
-  control on asks first.
-- **3 Agents & Jobs**: running, recent or all jobs; the selected job's
-  prompt, folder, start, session and live output; **Cancel** asks and keeps
-  the output so far. The default agent and each agent's "Offered to
-  agent_run" switch save at once.
-- **4 Connections**: a switch per client, grouped into the ones on this
-  computer and the ones not found; for the selected client, what a change
-  would write (from `connect --dry-run`) before it writes anything,
-  **Update the entry** for an old command, and a reminder to restart the
-  client afterwards.
-- **5 Remote**: the tunnel's switch (opening asks: it exposes the machine),
-  the public address with **Copy**, the password and the remote tool
-  profile, and the remote apps that hold tokens with **Revoke**, **Revoke
-  every app** and **Clean up** for registrations that hold no token and are
-  30 days old or more. **Replace…** asks for your login password first,
-  then generates a six-word passphrase or takes one typed twice, with live
-  checks; a box, ticked by default, also signs out the apps that hold
-  tokens. A generated password is shown once and stays on screen until "I
-  saved it in a password manager" is ticked.
-- **6 Tools**: all 42 tools, a search box (`/`), the profile as a picker
-  that saves `tools.profile`, All / Offered / Hidden, and the selected
-  tool's hints as tags, whether the profile offers it, its description and
-  parameters.
-- **7 Activity**: the audit log newest first, a page at a time from the end
-  of the file, grouped by day and filtered by kind and client, with the
-  selected entry as written. Nothing new is stored; the log never held
-  contents.
-- **8 Logs**: the daemon's journal of this boot, followed live; pause, a
-  level filter, Find and older lines.
-- **9 Advanced**: every setting of `config.toml` by section, each with the
-  control its type calls for (a switch, a picker, a bounded number with its
-  range, text, or **Replace…** for a secret), when it applies, its default,
-  and a filter. Changes are staged and written together by **Save**
-  (`Ctrl+S`), after the same checks as `pcbridge set`; `desktop.enabled`,
-  `[auth]`, `host`, `port` and `public_url` ask first.
+It follows the terminal's size: text wraps, tables give the space to the
+column that matters, and below 100 columns side-by-side parts stack. It is
+usable down to about 50 x 20.
 
-A saved change that needs a restart raises one notice, on every tab that
-saves settings, with **Restart now**; it stays until the daemon restarted.
+- **The bar at the top**, on every tab: `✕ pcbridge is not running` when it is down,
+  `◉ Remote on` while the tunnel is open, and desktop control
+  (`◆ Locked`, or `◇ Unlocked` with the time left) with its button.
+  **Unlock** unlocks at once; its `▾` picks another duration (5 min to the
+  `unlock_max_minutes` ceiling), and while it is unlocked starts the clock
+  over. `l` locks at once but asks before it unlocks.
+- **1 Home**: what pcbridge does right now (the logo glows blue while a job
+  runs or a tool is used, red for a minute after a call failed), the
+  connected apps, remote access, health, the running jobs and the last
+  actions. **Show** beside Health lists what `pcbridge doctor` found, with
+  **Fix** where it can repair it. When a newer release is out the logo
+  turns into a green arrow; a click or `u` updates.
+- **2 Jobs**: recent, running or all jobs; the selected job's prompt and
+  live output. **Cancel** asks and keeps the output so far.
+- **3 Connections**
+  - *This computer*: a switch per app, what the change writes before it is
+    written, and **Update** for an entry that starts an old pcbridge.
+  - *Remote*: the tunnel's switch (opening asks: it exposes the machine),
+    the address with **Copy**, the password, the tools remote apps get, and
+    the signed-in apps with **Sign out**. **Replace…** asks for your login
+    password first, then generates a six-word passphrase or takes one typed
+    twice; a generated one is shown once.
+- **4 Activity**
+  - *Actions*: the audit log newest first, by kind and app; Enter shows an
+    entry as written. The log never held contents.
+  - *Logs*: the daemon's journal of this boot, live; pause, a level filter,
+    Find and older lines.
+- **5 Settings**
+  - *Desktop*: desktop control, its notification, the idle lock, the pause
+    while you use the computer, keep awake and, on GNOME, the panel icon.
+  - *Agents*: the default agent and which ones `agent_run` may start.
+  - *Tools*: the tool set agents get, and every tool with its description
+    and parameters.
+  - *All settings*: every setting of `config.toml`. Changes are staged and
+    written together by **Save** (`Ctrl+S`), after the same checks as
+    `pcbridge set`; `desktop.enabled`, `[auth]`, `host`, `port` and
+    `public_url` ask first. The other pages save at once.
 
-`Ctrl+P` opens the commands: the read-only ones run at once and show their
-output (`lock` among them: locking never asks), the ones that change state
-show their consequence and ask first, `setup` and `uninstall` say to run
-them in a terminal, and every tab is there too.
+A saved change that needs a restart shows one line under the bar, with
+**Restart**, until the daemon restarted.
 
-Keys: `1`-`9` switch tabs, `l` lock/unlock, `r` restart the daemon, `?` this
-tab's keys, `q` quits (and asks if settings are unsaved). The footer lists
-each tab's own keys; each can be clicked.
+Keys: `1`-`5` switch tabs (the same number again goes to the tab's next
+page), `l` lock/unlock, `r` restart, `Ctrl+P` every command and page, `?`
+this page's keys, `q` quits (and asks if settings are unsaved). The footer
+shows the page's main keys; each can be clicked.
 
 The GNOME extension's panel icon shows the same state and has "Lock desktop
-control now" in its menu. Use **Settings > Panel icon**, ask an agent to hide
+control now" in its menu. Use **Settings › Desktop**, ask an agent to hide
 it (`panel_icon`), or set it yourself:
 
 ```bash
@@ -406,9 +384,19 @@ gsettings --schemadir ~/.local/share/gnome-shell/extensions/pcbridge-gorunur@eym
 Hidden, it still appears whenever desktop control is granted: the icon is
 one of the signals that an agent has the desktop, so neither setting can
 hide it then. (A package install keeps the schema under
-`/usr/share/gnome-shell/extensions/`.) On KDE Plasma the grant shows as a notification
-with a "Lock now" button, and `pcbridge-lock.desktop` can carry a shortcut
-(System Settings > Shortcuts).
+`/usr/share/gnome-shell/extensions/`.) On KDE Plasma the grant shows as a white frame
+around every screen and a notification with a "Lock now" button, and
+`pcbridge-lock.desktop` can carry a shortcut (System Settings > Shortcuts).
+
+### The tray icon
+
+On KDE Plasma, Hyprland (in a bar that has a tray, such as waybar) and Xfce
+pcbridge has a system tray icon while the daemon runs: gray when idle, blue
+while a job runs, amber while desktop control is unlocked. A click opens
+the terminal UI; the menu locks or unlocks desktop control. The terminal is
+`$TERMINAL`, or the first of the usual ones that is installed. To hide the
+icon, use the panel's own tray settings. GNOME and Cinnamon have pcbridge's
+panel item instead.
 
 ## On KDE Plasma
 

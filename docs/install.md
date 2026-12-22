@@ -246,7 +246,7 @@ Printed, it first detects the machine and shows the plan, once:
 ```
 Found: Linux Mint 21.3 (Debian family) · Cinnamon 6.0.4 · X11 · x86_64
 ✓ Terminal, files, tmux, coding agents
-✓ Desktop control: on; agents open a grant each time. To turn it off, type `pcbridge` (Desktop tab).
+✓ Desktop control: on; agents open a grant each time. To turn it off, type `pcbridge` (Settings › Desktop).
 System packages: nothing to install
 Optional components:
   [x] 1. OCR for find_text / wait_for_text (eng): installed
@@ -268,7 +268,7 @@ part reads:
 ```
 Found: Arch Linux · KDE Plasma 6.7.5 · Wayland · x86_64
 ✓ Terminal, files, tmux, coding agents
-✓ Desktop control: on; agents open a grant each time. To turn it off, type `pcbridge` (Desktop tab).
+✓ Desktop control: on; agents open a grant each time. To turn it off, type `pcbridge` (Settings › Desktop).
 System packages: tmux wl-clipboard  (needs sudo)
 Optional components:
   [x] 1. OCR for find_text / wait_for_text (eng + tur): tesseract-data-tur
@@ -382,7 +382,7 @@ Since 2.10.0 `pcbridge setup` turns desktop control on (`[desktop] enabled =
 true`) in the config it creates on a supported desktop. An agent still opens
 a time-limited grant with `desktop_unlock` before each use, and `pcbridge
 lock` closes it at once. To turn desktop control off, type `pcbridge` and use
-the Desktop tab, or run `pcbridge set desktop.enabled false`. An existing
+Settings › Desktop, or run `pcbridge set desktop.enabled false`. An existing
 config keeps its value: an update never turns it on or off. Without the key,
 for example in a config written by hand, desktop control is off.
 
@@ -400,8 +400,8 @@ On GNOME, log out and back in once so the new extension loads; the panel
 icon then shows pcbridge's state and the kill switch. On KDE Plasma nothing
 waits for a login. Screen capture there needs the native helper (every
 package and release wheel has it; a git install builds it when Rust is
-installed and downloads the release's otherwise). While a grant is open, pcbridge shows a notification with a
-"Lock now" button and turns on Qt accessibility, so `ui_dump` sees Qt
+installed and downloads the release's otherwise). While a grant is open, pcbridge draws a white
+frame around every screen, shows a notification with a "Lock now" button and turns on Qt accessibility, so `ui_dump` sees Qt
 applications; the end of the grant closes the one and restores the other.
 
 On Hyprland, the native helper, a session-bound idle watcher, authoritative
@@ -425,13 +425,13 @@ it, so there is none until you turn remote access on. The first `pcbridge
 remote start` asks for it: press Enter for a generated passphrase of six
 words (easy to type on a phone), or choose 2 and type your own, at least 12
 characters. It asks for your own login password first, since whoever sets
-this password gets remote access. The terminal UI's **Remote** tab ("Create…"
+this password gets remote access. The terminal UI's **Remote** page ("Create…"
 under Access) and the last step of `pcbridge setup` do the same.
 
 **The password is shown once.** Only its hash is stored, so no file or
 command can show it again: save it in a password manager or take a
 screenshot before you press Enter. It can be replaced (`pcbridge set
-auth.password`, or **Replace password** in the Remote tab), never recovered.
+auth.password`, or **Replace password** on the Remote page), never recovered.
 
 Give remote clients `<public_url>/mcp`; they authorize with the password.
 The tunnel does not start at login; `pcbridge remote stop` closes it.
@@ -487,7 +487,7 @@ desktop grant is closed. Settings and client connections are left alone.
 
 The terminal UI checks for a newer release each time it opens (three
 seconds at most, answered from a ten-minute cache; nothing is shown without
-a network). When one is out, the Overview's logo turns into a green arrow
+a network). When one is out, the logo on Home turns into a green arrow
 and the bar shows `↑ <version> available` on every tab. A click on the
 arrow, or `u`, installs it while the arrow fills; then **Restart to
 upgrade** restarts the daemon and the terminal UI into the new version.

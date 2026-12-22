@@ -135,36 +135,34 @@ Then, in any connected client, ask for work: "run the tests in ~/src/app
 with Claude Code", "what is on my screen", "open Text Editor and type
 hello". Setup turns desktop control on (`[desktop] enabled = true`); the
 agent then opens a time-limited grant by itself with `desktop_unlock`. To
-turn desktop control off, type `pcbridge` and use the Desktop tab.
+turn desktop control off, type `pcbridge` and use Settings › Desktop.
 
 Kill switch: `pcbridge lock` (alias `bridgekilit`), "Lock now" in the
-terminal UI, the panel icon's "Lock desktop control now" on GNOME, or the
-grant notification's "Lock now" on Plasma.
+terminal UI, the panel icon's "Lock desktop control now" on GNOME, the
+tray icon's menu on Plasma, Hyprland and Xfce, or the grant notification's
+"Lock now" on Plasma.
 
 ## The terminal UI
 
-`pcbridge` alone in a terminal opens it: nine tabs, `1` to `9`, with its own
-palette over the terminal's background, mouse and keyboard.
+`pcbridge` alone in a terminal opens it, with its own palette over the
+terminal's background, mouse and keyboard. It follows the terminal's size.
 
-![The terminal UI's Overview: the live logo, the service, health with fixes, jobs and activity](docs/images/tui-overview.png)
+![The terminal UI's Home: the live logo, the connected apps, remote access, health, the running job and recent activity](docs/images/tui-overview.png)
 
-- **The bar at the top** shows the daemon, the tunnel and the desktop grant
-  on every tab. Its button unlocks (with a duration menu) or locks; `l`
-  locks at once and asks before it unlocks.
-- **Overview** opens on a live logo that breathes softly while agents work and turns
-  red after a refused call; when a newer release is out it becomes a green
-  arrow that upgrades pcbridge on a click (`pcbridge upgrade` does the same
-  in a script). Then the service, `pcbridge doctor`'s health
-  with a fix per check, the running jobs and the latest activity.
-- **Desktop**, **Agents & Jobs**, **Connections**, **Remote** and **Tools**
-  hold the everyday switches and lists: the grant and desktop control, the
-  jobs with their output and Cancel, a switch per MCP client that shows
-  what it would write first, the tunnel and the remote apps, the 42 tools
-  and the profile.
-- **Activity** reads the audit log (what agents did, never the contents),
-  **Logs** follows the daemon's journal, and **Advanced** edits every
-  setting with the right control for its type; Save checks the file with
-  the daemon's own loader and backs up the old one.
+- **The bar at the top** unlocks desktop control (with a duration menu) or
+  locks it, on every tab; `l` locks at once and asks before it unlocks.
+- **Home** says what pcbridge does right now, which apps are connected, and
+  whether anything needs a look, with a fix where there is one. Its logo
+  glows while agents work and turns into a green arrow when a newer release
+  is out (`pcbridge upgrade` does the same in a script).
+- **Jobs** shows the agents' jobs with their output and Cancel.
+- **Connections** has a switch per MCP client that shows what it would write
+  first, and remote access with the apps that are signed in.
+- **Activity** reads the audit log (what agents did, never the contents) and
+  follows the daemon's journal.
+- **Settings** has the everyday switches, the 42 tools, and every setting
+  with the right control for its type; Save checks the file with the
+  daemon's own loader and backs up the old one.
 - **`Ctrl+P`** finds any command: read-only ones run at once, the ones
   that change state ask first.
 - **Without the UI**: `pcbridge settings`, `get`, `set`, `reset`, `tools`,

@@ -21,8 +21,8 @@ without starting.
 
 ## Changing settings
 
-The terminal UI (`pcbridge` alone in a terminal: every setting in its
-Advanced tab, the everyday ones in Desktop, Agents & Jobs, Tools and Remote)
+The terminal UI (`pcbridge` alone in a terminal: every setting under
+Settings › All settings, the everyday ones on the pages beside it)
 and these commands change any setting without opening the file:
 
 ```bash

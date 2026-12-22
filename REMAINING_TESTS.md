@@ -103,3 +103,15 @@ before). If they stay green, delete this item.
 - Whether Codex, OpenCode and the other clients pass an embedded
   `video/mp4` resource on to their model was not checked (ROADMAP, *What
   was learned*, *MCP has no video*).
+
+## The frame and the tray icon on KDE Plasma (after 2.13.0)
+
+The frame, its end on a lock and the tray menu passed on one physical
+Plasma 6.6.6 machine (measured facts, *KDE Plasma*). Still open:
+
+- The frame with two monitors, with a fractional scale, after moving or
+  unplugging a monitor, after locking and unlocking the screen, and on
+  expiry; clicks at the screen's edges reach the window below.
+- The tray icon after `plasmashell --replace`, its color while a job runs,
+  and a real click opening the terminal UI. Hyprland with waybar, and Xfce.
+- What the frame costs KWin while a grant is open.
