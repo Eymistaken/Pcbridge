@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.50.0 - 2026-12-22
+
+The number jumps from 2.13 because this release is halfway to a new
+generation: the whole terminal UI changed. It comes after 2.13.0 and has
+nothing to do with 2.5.0 of September.
 
 ### Added
 
