@@ -395,7 +395,7 @@ def run_screen(args: Any, binary: Path) -> int:
         from .logo import query_terminal_background
 
         background = query_terminal_background()
-    except ImportError:         # no Textual: the screen does without its glow
+    except ImportError:         # no Textual: the stars fade into a fixed dark gray
         background = None
     screen = SetupScreen(ctx, background=background)
     result = screen.run(binary)

@@ -1,4 +1,4 @@
-"""Home's live logo: bitmaps, colors, glow and the click reactions,
+"""Home's live logo: bitmaps, colors and the click reactions,
 drawn headless without a terminal."""
 
 from __future__ import annotations
@@ -21,27 +21,33 @@ BASE = (41, 41, 41)
 
 class LookTests(unittest.TestCase):
     def test_the_letters_keep_their_place_and_every_row_its_width(self) -> None:
-        self.assertEqual({len(r) for r in L.WORD}, {56})
+        self.assertEqual({len(r) for r in L.WORD}, {63})
         self.assertEqual({len(r) for r in L.ARROW}, {13})
-        self.assertEqual(L.Logo().cells, (66, 9))
+        self.assertEqual(len(L.WORD), len(L.ARROW))
+        self.assertEqual(L.Logo().cells, (63, 9))
         for state in ("idle", "active", "error"):
             strips = L.Logo(state, base=BASE)._strips()
-            self.assertEqual({s.cell_length for s in strips}, {66})
+            self.assertEqual({s.cell_length for s in strips}, {63})
 
-    def test_only_a_state_glows_and_only_over_a_known_background(self) -> None:
-        letters = set(L.Logo("idle", base=BASE).pixels())
-        self.assertEqual(set(L.Logo("active").pixels()), letters)        # no OSC 11 answer
+    def test_setup_draws_the_same_letters(self) -> None:
+        source = (ROOT / "rust/crates/pcbridge-ui/src/scenery.rs").read_text(encoding="utf-8")
+        self.assertIn("".join(f'    "{row}",\n' for row in L.WORD), source)
+
+    def test_a_state_colors_the_letters_and_draws_nothing_around_them(self) -> None:
+        letters = L.Logo("idle", base=BASE).pixels()
+        self.assertEqual(len(letters), sum(row.count("#") for row in L.WORD))
         for state, channel in (("active", 2), ("error", 0)):
-            pixels = L.Logo(state, base=BASE).pixels()
-            halo = {p: c for p, c in pixels.items() if p not in letters}
-            self.assertGreater(len(halo), len(letters) / 2)
-            self.assertTrue(all(c[channel] == max(c) for c in halo.values()), state)
+            for base in (BASE, None):       # with and without an OSC 11 answer
+                pixels = L.Logo(state, base=base).pixels()
+                self.assertEqual(set(pixels), set(letters))
+                self.assertTrue(all(c[channel] == max(c) > min(c) for c in pixels.values()), state)
 
-    def test_the_glow_fades_out_without_an_edge(self) -> None:
-        pixels = L.Logo("active", base=BASE).pixels()
-        steps = [abs(pixels.get((x, y), BASE)[2] - BASE[2])
-                 for y in (0, 17) for x in range(66)]
-        self.assertLess(max(steps), 24)      # the canvas cuts nothing bright
+    def test_no_edge_is_half_lit(self) -> None:
+        # Half-lit edges were gray squares: the logo looked broken (2.61.0).
+        for state in ("idle", "active", "error"):
+            pixels = L.Logo(state, base=BASE).pixels()
+            for x in range(63):
+                self.assertLessEqual(len({c for (at, _), c in pixels.items() if at == x}), 1)
 
     def test_osc11_replies_are_parsed(self) -> None:
         self.assertEqual(L.parse_osc11("\x1b]11;rgb:1e1e/2b2b/2222\x07"), (30, 43, 34))
@@ -96,6 +102,14 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(len(logo._frames), drawn)
         self.assertLess(drawn, 50)
 
+    def test_the_arrow_is_green_in_every_state_even_at_the_bottom_of_a_breath(self) -> None:
+        for state in ("idle", "active", "error"):
+            logo = L.Logo(state, base=BASE)
+            logo.upgrade = "arrow"
+            with mock.patch.object(L.time, "monotonic", return_value=logo._t0):
+                self.assertEqual(logo.breath(), L.BREATH_LOW)
+                self.assertTrue(all(c[1] == max(c) > min(c) for c in logo.pixels().values()), state)
+
     def test_a_click_sweeps_once_and_without_motion_nothing_moves(self) -> None:
         async def body(logo, pilot):
             await pilot.click("#logo")
@@ -110,6 +124,8 @@ class MotionTests(unittest.TestCase):
             self.assertEqual((logo.progress, logo.levels["red"], logo._timer), (None, 1.0, None))
             logo.show_arrow()
             self.assertEqual(logo.upgrade, "arrow")
+            with mock.patch.object(L.time, "monotonic", return_value=logo._t0):
+                self.assertEqual(logo.breath(), 1.0)
             logo.launch()
             self.assertEqual((logo.upgrade, logo.pixels()), ("gone", {}))
 

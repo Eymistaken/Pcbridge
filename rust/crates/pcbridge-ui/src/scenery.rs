@@ -1,7 +1,6 @@
 //! What moves: the stars, the bridge between this pc and the agents, the logo.
 
 use std::f64::consts::PI;
-use std::sync::LazyLock;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -225,91 +224,38 @@ impl Bridge<'_> {
     }
 }
 
-/// How much of each pixel is ink, 1 to f (Geist Bold, `pcbridge/tui/logo.py`).
-const WORD: [&str; 12] = [
-    "................44............66......44................",
-    "................ef............ff......fe................",
-    "................ef....................fe................",
-    "ee9ffb1..8fffa1.ef8ffb1.fd9f3.ef.1bff9fe.1bff9ee..9fff8.",
-    "efb6cf8.8fc6bf9.efc6cf8.ffda3.ef.8fc6bfe.8fb5bfe.8fb5bf6",
-    "ef2.3fd.ef2.3a8.ef2.3fd.ff1...ef.df3.2fe.df2.1fe.ef435fc",
-    "ef..1fe.ff......ef..1fe.fe....ef.ef1..fe.ef1..fe.ffffffe",
-    "ef2.3fd.ef2.3b9.ef2.3fd.fe....ef.df3.2fe.cf6.4fe.ef2.121",
-    "efb6cf8.8fc6bf9.efc6cf8.fe....ef.9fc6bfe.5ffcefe.8fb5af9",
-    "ef9ffb1..9fffa1.ee9ffb1.fe....ef.1bff9ee..4993fe..9fffa1",
-    "ef........................................8ea49fb.......",
-    "ee........................................1afffb2.......",
+/// The letters, one character a pixel (`WORD` in `pcbridge/tui/logo.py`).
+const WORD: [&str; 14] = [
+    "..................##..............##.......##..................",
+    "..................##..............##.......##..................",
+    "..................##.......................##..................",
+    "######....#####...######...##.##..##...######...######...#####.",
+    "#######..#######..#######..#####..##..#######..#######..#######",
+    "##...##..##...##..##...##..###....##..##...##..##...##..##...##",
+    "##...##..##.......##...##..##.....##..##...##..##...##..#######",
+    "##...##..##.......##...##..##.....##..##...##..##...##..#######",
+    "##...##..##...##..##...##..##.....##..##...##..##...##..##.....",
+    "#######..#######..#######..##.....##..#######..#######..#######",
+    "######....#####...######...##.....##...######...######...#####.",
+    "##..................................................##.........",
+    "##.............................................#######.........",
+    "##.............................................######..........",
 ];
-const MARGIN_X: usize = 5;
-const MARGIN_Y: usize = 3;
-pub const LOGO_WIDTH: u16 = 66;
+/// Empty pixel rows above and below the letters.
+const MARGIN: usize = 2;
+pub const LOGO_WIDTH: u16 = 63;
 pub const LOGO_HEIGHT: u16 = 9;
-const PIXEL_ROWS: usize = LOGO_HEIGHT as usize * 2;
-type Grid = Vec<Vec<f64>>;
 
-/// The letters, and the light they give off.
-static LOGO: LazyLock<(Grid, Grid)> = LazyLock::new(|| {
-    let mut ink = vec![vec![0.0; LOGO_WIDTH.into()]; PIXEL_ROWS];
-    for (y, row) in WORD.iter().enumerate() {
-        for (x, c) in row.chars().enumerate() {
-            ink[y + MARGIN_Y][x + MARGIN_X] = f64::from(c.to_digit(16).unwrap_or(0)) / 15.0;
-        }
-    }
-    let kernel: Vec<f64> = (-6_i32..=6)
-        .map(|d| (-f64::from(d * d) / 8.0).exp())
-        .collect();
-    let total: f64 = kernel.iter().sum();
-    let blur = |rows: &Grid| -> Grid {
-        rows.iter()
-            .map(|row| {
-                (0..row.len())
-                    .map(|x| {
-                        let near = kernel.iter().enumerate().filter_map(|(i, k)| {
-                            (x + i)
-                                .checked_sub(6)
-                                .and_then(|at| row.get(at))
-                                .map(|v| k * v)
-                        });
-                        near.sum::<f64>() / total
-                    })
-                    .collect()
-            })
-            .collect()
-    };
-    let turn = |rows: &Grid| -> Grid {
-        (0..rows[0].len())
-            .map(|x| rows.iter().map(|row| row[x]).collect())
-            .collect()
-    };
-    let glow = turn(&blur(&turn(&blur(&ink))));
-    (ink, glow)
-});
-
-/// The wordmark, drawn in from the left up to `reveal` pixels. It glows only
-/// over a background the terminal reported: over a guessed one the glow is a
-/// box of the wrong color.
-pub fn logo(buf: &mut Buffer, x0: u16, y0: u16, base: Option<Rgb>, reveal: usize) {
-    let (ink, glow) = &*LOGO;
+/// The wordmark, drawn in from the left up to `reveal` pixels.
+pub fn logo(buf: &mut Buffer, x0: u16, y0: u16, reveal: usize) {
     let pixel = |x: usize, y: usize| -> Option<Rgb> {
-        if x == reveal && (MARGIN_Y..PIXEL_ROWS - MARGIN_Y).contains(&y) {
+        let row = WORD.get(y.checked_sub(MARGIN)?)?;
+        if x == reveal {
             return Some((0x8e, 0xba, 0xf4));
         }
-        let light = if base.is_some() {
-            glow[y][x] * 0.72
-        } else {
-            0.0
-        };
-        if x >= reveal || (ink[y][x] < 0.04 && light < 0.02) {
-            return None;
-        }
         let across = x as f64 / f64::from(LOGO_WIDTH);
-        let letter = if base.is_some() {
-            mix((255, 255, 255), (165, 196, 242), across)
-        } else {
-            mix((236, 236, 236), (150, 150, 150), across)
-        };
-        let under = mix(base.unwrap_or(FIXED_BASE), (92, 146, 226), light);
-        Some(mix(under, letter, ink[y][x]))
+        let letter = || mix((240, 246, 255), (122, 172, 244), across);
+        (x < reveal && row.as_bytes()[x] == b'#').then(letter)
     };
     for row in 0..LOGO_HEIGHT {
         for column in 0..LOGO_WIDTH {

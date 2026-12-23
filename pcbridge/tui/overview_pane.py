@@ -1,6 +1,6 @@
 """The Home tab: is everything fine, and what is running.
 
-The logo, whose glow is the state; the apps, remote access and health, each a
+The logo, whose color is the state; the apps, remote access and health, each a
 row that leads to more; the running jobs; the last actions. Every fact is
 here once: a job is in Running, so no line says that it runs. Health is `pcbridge doctor` in a worker; Fix repairs that one check only.
 
@@ -324,7 +324,7 @@ class OverviewPane(ScrollPane):
 
     def set_state(self, state: str, entry: auditlog.Entry | None, working: bool = True) -> None:
         self.state, self.state_entry = state, entry
-        # A job breathes; a tool call without one glows lighter and still.
+        # A job breathes; a tool call without one is a lighter blue and still.
         self.query_one("#logo", Logo).set_state(state, working=working)
         self._render_logo_line()
 

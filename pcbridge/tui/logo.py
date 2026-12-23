@@ -2,20 +2,19 @@
 
 Drawn with half blocks: one cell holds two pixels stacked, the upper one in
 the cell's foreground color (`▀`) and the lower one in its background, so a
-pixel is close to square. The letters are Geist Bold, rasterized with smooth
-edges: every pixel says how much of it is ink. Behind them lies a bloom, the
-same letters blurred, which is the state: none when idle, blue while a job
-or a tool runs, red after an error. It eases in and out, and breathes while
-a job runs. A click sends one band of light across the letters.
+pixel is close to square. Every pixel is on or off: a half-lit edge is a gray
+square at this size, and so is a glow behind the letters. The state is the
+letters' own color: gray when idle, blue while a job or a tool runs, red after
+an error. It eases in and out, and breathes while a job runs. A click sends
+one band of light across the letters.
 
 When a newer release is out the letters turn into a green arrow
 (`show_arrow`), which fills from the bottom while the upgrade installs
 (`set_fill`) and then rises and fades (`launch`). A click on the arrow posts
 `UpgradeClicked`.
 
-Everything is blended over the terminal's own background (OSC 11). When the
-terminal does not say, there is no bloom: over a guessed color it would be a
-box of the wrong one.
+What fades does so into the terminal's own background (OSC 11), or into a
+dark gray when the terminal does not say.
 """
 
 from __future__ import annotations
@@ -37,52 +36,52 @@ from textual.widget import Widget
 RGB = tuple[int, int, int]
 Grid = list[list[float]]
 
-# How much of each pixel is ink, 1 to f; a dot is none.
+# setup's screen draws the same letters: `WORD` in rust/crates/pcbridge-ui/src/scenery.rs.
 WORD = [
-    "................44............66......44................",
-    "................ef............ff......fe................",
-    "................ef....................fe................",
-    "ee9ffb1..8fffa1.ef8ffb1.fd9f3.ef.1bff9fe.1bff9ee..9fff8.",
-    "efb6cf8.8fc6bf9.efc6cf8.ffda3.ef.8fc6bfe.8fb5bfe.8fb5bf6",
-    "ef2.3fd.ef2.3a8.ef2.3fd.ff1...ef.df3.2fe.df2.1fe.ef435fc",
-    "ef..1fe.ff......ef..1fe.fe....ef.ef1..fe.ef1..fe.ffffffe",
-    "ef2.3fd.ef2.3b9.ef2.3fd.fe....ef.df3.2fe.cf6.4fe.ef2.121",
-    "efb6cf8.8fc6bf9.efc6cf8.fe....ef.9fc6bfe.5ffcefe.8fb5af9",
-    "ef9ffb1..9fffa1.ee9ffb1.fe....ef.1bff9ee..4993fe..9fffa1",
-    "ef........................................8ea49fb.......",
-    "ee........................................1afffb2.......",
+    "..................##..............##.......##..................",
+    "..................##..............##.......##..................",
+    "..................##.......................##..................",
+    "######....#####...######...##.##..##...######...######...#####.",
+    "#######..#######..#######..#####..##..#######..#######..#######",
+    "##...##..##...##..##...##..###....##..##...##..##...##..##...##",
+    "##...##..##.......##...##..##.....##..##...##..##...##..#######",
+    "##...##..##.......##...##..##.....##..##...##..##...##..#######",
+    "##...##..##...##..##...##..##.....##..##...##..##...##..##.....",
+    "#######..#######..#######..##.....##..#######..#######..#######",
+    "######....#####...######...##.....##...######...######...#####.",
+    "##..................................................##.........",
+    "##.............................................#######.........",
+    "##.............................................######..........",
 ]
 ARROW = [
-    "......4......",
-    ".....afa.....",
-    "....9fff9....",
-    "...8fffff8...",
-    "..6fffffff6..",
-    "..dfffffffd..",
-    "...1bfffb1...",
-    "....8fff8....",
-    "....7fff7....",
-    "....7fff7....",
-    "....7fff7....",
-    "....3bdb3....",
+    "......#......",
+    ".....###.....",
+    "....#####....",
+    "...#######...",
+    "..#########..",
+    ".###########.",
+    "#############",
+    "....#####....",
+    "....#####....",
+    "....#####....",
+    "....#####....",
+    "....#####....",
+    "....#####....",
+    "....#####....",
 ]
-# Pixels kept free around the letters for the bloom, and its softness.
-MARGIN_X, MARGIN_TOP, MARGIN_BOTTOM = 5, 3, 3
-SIGMA = 2.0
+MARGIN = 2       # empty pixel rows above and below
 
 WHITE = (255, 255, 255)
-FIXED_BASE = (27, 27, 27)    # what the letters' edges blend into without OSC 11
+FIXED_BASE = (27, 27, 27)    # what fades without OSC 11 fades into
 IDLE = ((236, 236, 236), (150, 150, 150))       # the letters, left to right
-ACTIVE = ((255, 255, 255), (165, 196, 242))
-ERROR = ((255, 246, 245), (240, 168, 165))
+ACTIVE = ((240, 246, 255), (122, 172, 244))
+ERROR = ((255, 222, 220), (232, 116, 112))
 GREEN = ((206, 240, 213), (122, 196, 138))
-BLUE_GLOW, RED_GLOW, GREEN_GLOW = (92, 146, 226), (222, 88, 86), (96, 184, 116)
 GREEN_DIM = (52, 78, 58)     # not filled yet, while the upgrade installs
 
-GLOW = 0.72                  # the bloom's strength behind a full letter
 BLIP = 0.62                  # a tool call without a job: a lighter one
 BREATH_S = 3.6               # one breath while a job runs
-BREATH_LOW = 0.5             # the bloom at the bottom of a breath
+BREATH_LOW = 0.35            # the color at the bottom of a breath
 # The time (s) a level takes to come and to go; red goes slower, so an error
 # is not missed.
 TAU = {"blue": (0.22, 0.40), "red": (0.15, 0.7), "breathe": (0.3, 0.3)}
@@ -105,32 +104,15 @@ def smooth(t: float) -> float:
 
 def _canvas(rows: list[str]) -> Grid:
     """The bitmap on the logo's canvas, centered, as ink from 0 to 1."""
-    left = MARGIN_X + (len(WORD[0]) - len(rows[0])) // 2
-    out = [[0.0] * (len(WORD[0]) + 2 * MARGIN_X) for _ in range(len(WORD) + MARGIN_TOP + MARGIN_BOTTOM)]
+    left = (len(WORD[0]) - len(rows[0])) // 2
+    out = [[0.0] * len(WORD[0]) for _ in range(len(WORD) + 2 * MARGIN)]
     for y, row in enumerate(rows):
         for x, ch in enumerate(row):
-            if ch != ".":
-                out[y + MARGIN_TOP][x + left] = int(ch, 16) / 15
+            out[y + MARGIN][x + left] = float(ch == "#")
     return out
 
 
-def _bloom(ink: Grid) -> Grid:
-    """The ink blurred: the light the letters give off."""
-    reach = math.ceil(3 * SIGMA)
-    kernel = [math.exp(-(d * d) / (2 * SIGMA * SIGMA)) for d in range(-reach, reach + 1)]
-    total = sum(kernel)
-
-    def blur(rows: Grid) -> Grid:
-        return [[sum(k * row[x + i - reach] for i, k in enumerate(kernel)
-                     if 0 <= x + i - reach < len(row)) / total for x in range(len(row))] for row in rows]
-
-    across = blur(ink)
-    down = blur([list(column) for column in zip(*across)])
-    return [list(row) for row in zip(*down)]
-
-
 WORD_INK, ARROW_INK = _canvas(WORD), _canvas(ARROW)
-WORD_BLOOM, ARROW_BLOOM = _bloom(WORD_INK), _bloom(ARROW_INK)
 
 
 def query_terminal_background(timeout: float = 0.15) -> RGB | None:
@@ -196,7 +178,7 @@ def parse_osc11(reply: str) -> RGB | None:
 
 
 class Logo(Widget):
-    """The wordmark and its bloom.
+    """The wordmark.
 
     `state` is "idle", "active" or "error"; `base` is the terminal's
     background, None when it is not known. One timer runs while something
@@ -334,8 +316,11 @@ class Logo(Widget):
     # -- drawing -----------------------------------------------------------------
 
     def breath(self) -> float:
-        """The breathing's factor on the bloom now, from BREATH_LOW to 1."""
-        amount = 1.0 if self.upgrade == "arrow" else self.levels["breathe"]
+        """How much of the state's color shows now, from BREATH_LOW to 1."""
+        if self.is_attached and not self._motion():
+            return 1.0
+        arrow = {"morph": smooth(self.progress or 0.0), "arrow": 1.0}.get(self.upgrade or "", 0.0)
+        amount = max(arrow, self.levels["breathe"])
         wave = 0.5 - 0.5 * math.cos(2 * math.pi * (time.monotonic() - self._t0) / BREATH_S)
         return 1 - amount * (1 - BREATH_LOW) * (1 - wave)
 
@@ -351,16 +336,14 @@ class Logo(Widget):
         mode, progress = self.upgrade, self.progress or 0.0
         if mode == "gone":
             return {}
-        blue, red = self.levels["blue"], self.levels["red"]
         arrow = 0.0 if mode is None else smooth(progress) if mode == "morph" else 1.0
         rise = smooth(progress) * self.ph if mode == "launch" else 0.0
-        left, right = (mix(mix(mix(IDLE[i], ACTIVE[i], blue), ERROR[i], red), GREEN[i], arrow)
-                       for i in (0, 1))
-        glow = mix(mix(BLUE_GLOW, RED_GLOW, red / (blue + red) if red else 0.0), GREEN_GLOW, arrow)
-        strength = GLOW * self.breath() * max(blue, red, arrow) * (1 - rise / self.ph)
+        breath = self.breath()
+        blue, red = self.levels["blue"] * breath, self.levels["red"]
+        left, right = (mix(mix(mix(IDLE[i], ACTIVE[i], blue), ERROR[i], red),
+                           mix(IDLE[i], GREEN[i], breath), arrow) for i in (0, 1))
         band = -8 + progress * (self.pw + 16) if mode is None and self.progress is not None else None
-        filled = self.ph - MARGIN_BOTTOM - self.fill * len(ARROW) if mode == "fill" else 0.0
-        base = self.base or FIXED_BASE
+        filled = self.ph - MARGIN - self.fill * len(ARROW) if mode == "fill" else 0.0
         out: dict[tuple[int, int], RGB] = {}
         for y in range(self.ph):
             source = y + round(rise)
@@ -368,16 +351,13 @@ class Logo(Widget):
                 break
             for x in range(self.pw):
                 ink = WORD_INK[source][x] * (1 - arrow) + ARROW_INK[source][x] * arrow
-                bloom = WORD_BLOOM[source][x] * (1 - arrow) + ARROW_BLOOM[source][x] * arrow
-                near = math.exp(-((x - band) / 5) ** 2) if band is not None else 0.0
-                light = bloom * max(strength, 0.5 * near) if self.base else 0.0
-                if ink < 0.04 and light < 0.02:
+                if ink < 0.04:
                     continue
-                color = mix(base, mix(glow, WHITE, 0.4 * near), light) if light else base
+                near = math.exp(-((x - band) / 5) ** 2) if band is not None else 0.0
                 letter = mix(mix(left, right, x / self.pw), WHITE, 0.85 * near)
                 if mode == "fill":
                     letter = mix(GREEN_DIM, letter, y - filled + 1)
-                out[(x, y)] = mix(color, letter, ink * (1 - rise / self.ph))
+                out[(x, y)] = mix(self.base or FIXED_BASE, letter, ink * (1 - rise / self.ph))
         return out
 
     def _strips(self) -> list[Strip]:

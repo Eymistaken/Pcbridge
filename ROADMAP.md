@@ -75,11 +75,10 @@ at the machine* checks, batched for a session at the machine.
   command palette in place of the Commands tab, and the four dialogs, built
   from the design now kept in
   [docs/dev/tui-design.md](docs/dev/tui-design.md). Since then simplified to
-  five tabs that follow the terminal's size. Left for a person at the machine: the logo's glow over the
-  real terminal's background, and new screenshots for the README.
+  five tabs that follow the terminal's size.
 - ~~**Responsive Overview with a live Pcbridge logo.**~~ Done with the
   update above: the wordmark from 96 columns, the icon below; idle, active
-  (blue) and error (red) glows from the jobs and the audit log; a click
+  (blue) and error (red) states from the jobs and the audit log; a click
   plays a short reaction and shows the reason; the grant and daemon
   safety behavior is unchanged.
 - ~~**An installer with its own terminal UI.**~~ Done (2.9.4): `pcbridge

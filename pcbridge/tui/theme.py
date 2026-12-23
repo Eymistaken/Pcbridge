@@ -12,7 +12,7 @@ import dataclasses
 
 from textual.theme import BUILTIN_THEMES, Theme
 
-# One accent, the blue of the logo's glow. The states are the same lightness
+# One accent, the logo's blue. The states are the same lightness
 # and strength (OKLCH L 0.74-0.80, C 0.10-0.12), so none shouts over the others,
 # and they color only states.
 PALETTE: dict[str, str] = {

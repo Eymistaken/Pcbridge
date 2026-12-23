@@ -29,7 +29,7 @@ def run(argv: list[str]) -> int:
         return 1
     from .logo import query_terminal_background
 
-    # Asked before Textual takes the terminal: the logo's glow blends over it.
+    # Asked before Textual takes the terminal: the logo fades into it.
     result = PcbridgeApp(terminal_background=query_terminal_background()).run()
     if result == "reexec":
         # "Restart to upgrade": the new version's code opens the UI again.
