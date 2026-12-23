@@ -659,6 +659,25 @@ class PathFixTests(unittest.TestCase):
         self.assertIn("already in", inst.apply_path_fix(fix, backup))
 
 
+class OrphanTests(unittest.TestCase):
+    def test_it_ends_when_pcbridge_and_the_terminal_are_gone(self) -> None:
+        import pty
+
+        ours, theirs = pty.openpty()
+        read, their_write = os.pipe()
+        their_read, write = os.pipe()
+        process = subprocess.Popen([str(ui_program()), "setup", str(their_read), str(their_write)],
+                                   stdin=theirs, stdout=theirs, stderr=theirs, pass_fds=(their_read, their_write))
+        self.addCleanup(lambda: (process.kill(), process.wait()))
+        for fd in (theirs, their_read, their_write):
+            os.close(fd)
+        os.write(write, b'{"t": "facts", "motion": true, "steps": ["welcome", "done"]}\n')
+        self.assertTrue(os.read(ours, 100))
+        for fd in (ours, write, read):
+            os.close(fd)
+        self.assertIsNotNone(process.wait(5))
+
+
 class SkyTests(unittest.TestCase):
     def test_the_same_stars_stay_and_more_come_as_the_bridge_grows(self) -> None:
         def sky(rows: list[str]) -> set[tuple[int, int]]:

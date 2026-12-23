@@ -51,6 +51,12 @@ impl Pipe {
                     Err(error) => eprintln!("pcbridge-ui: {error}"),
                 }
             }
+            // pcbridge is gone. The screen notices and ends, unless its
+            // terminal is gone too: reading that one never returns.
+            drop(send);
+            std::thread::sleep(Duration::from_secs(1));
+            leave();
+            std::process::exit(1);
         });
         Self { from: receive, to }
     }
