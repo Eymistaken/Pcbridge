@@ -28,7 +28,7 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::glow::appearance::{Edge, depth, pixels};
+use crate::glow::appearance::{Edge, Plane, depth};
 use crate::platform::linux::x11::X11;
 
 /// The bar width without a compositing manager, in pixels.
@@ -43,7 +43,7 @@ const MAP_TIMEOUT: Duration = Duration::from_secs(2);
 struct Strip {
     window: Window,
     gc: u32,
-    edge: Edge,
+    plane: Plane,
     rect: (i16, i16, u16, u16),
 }
 
@@ -126,25 +126,14 @@ impl X11Overlay {
                 SOLID_DEPTH
             };
             for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-                let (x, y, width, height) = match edge {
-                    Edge::Top => (monitor.x, monitor.y, monitor.width, thickness),
-                    Edge::Bottom => (
-                        monitor.x,
-                        monitor.y + i32::try_from(monitor.height - thickness).unwrap_or(0),
-                        monitor.width,
-                        thickness,
-                    ),
-                    Edge::Left => (monitor.x, monitor.y, thickness, monitor.height),
-                    Edge::Right => (
-                        monitor.x + i32::try_from(monitor.width - thickness).unwrap_or(0),
-                        monitor.y,
-                        thickness,
-                        monitor.height,
-                    ),
+                let (x, y, width, height) = edge.rect(monitor.width, monitor.height, thickness);
+                let place = |origin: i32, offset: u32| {
+                    i16::try_from(i64::from(origin) + i64::from(offset))
+                        .map_err(|_| "Monitor outside the X11 range")
                 };
                 let rect = (
-                    i16::try_from(x).map_err(|_| "Monitor outside the X11 range")?,
-                    i16::try_from(y).map_err(|_| "Monitor outside the X11 range")?,
+                    place(monitor.x, x)?,
+                    place(monitor.y, y)?,
                     u16::try_from(width).map_err(|_| "Monitor outside the X11 range")?,
                     u16::try_from(height).map_err(|_| "Monitor outside the X11 range")?,
                 );
@@ -216,7 +205,7 @@ impl X11Overlay {
                 strips.push(Strip {
                     window,
                     gc,
-                    edge,
+                    plane: Plane::new(edge, (monitor.width, monitor.height), thickness, 1),
                     rect,
                 });
             }
@@ -327,7 +316,7 @@ impl X11Overlay {
         } else {
             let key = (
                 (opacity * 100.0).round() as i64,
-                (breathing * 200.0).round() as i64,
+                (breathing * 5000.0).round() as i64,
             );
             if self.drawn != Some(key) {
                 self.upload(opacity, breathing)?;
@@ -358,11 +347,10 @@ impl X11Overlay {
             .saturating_sub(64)
             .max(4096);
         for strip in &self.strips {
-            let (width, height) = (u32::from(strip.rect.2), u32::from(strip.rect.3));
             // The same premultiplied white as the Wayland buffers: on a
             // little-endian ARGB visual the byte order is B, G, R, A.
-            let data = pixels(strip.edge, width, height, opacity, breathing);
-            let row = width as usize * 4;
+            let data = strip.plane.pixels(opacity, breathing);
+            let row = usize::from(strip.rect.2) * 4;
             let rows = (limit / row).max(1);
             for (band, chunk) in data.chunks(row * rows).enumerate() {
                 let top = band * rows;

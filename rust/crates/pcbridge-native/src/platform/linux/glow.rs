@@ -1,4 +1,4 @@
-//! Input-transparent white edge strips, matching the GNOME reference frame.
+//! Input-transparent white edge strips.
 //!
 //! This renderer grants no control. Its owner must bind presentation health to
 //! a lease before enabling protected operations. No seat or input object is
@@ -7,11 +7,8 @@
 use crate::glow::appearance;
 mod x11;
 
-pub use appearance::{
-    BREATH_HALF_MS, EDGE_ALPHA, FADE_IN_MS, FADE_OUT_MS, FALLOFF, breath, depth, fade_in, fade_out,
-    falloff,
-};
-use appearance::{Edge, pixels};
+use appearance::{Edge, Plane};
+pub use appearance::{breath, depth, fade_in, fade_out};
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -103,8 +100,8 @@ impl Edge {
         match self {
             Self::Top => A::Top | A::Left | A::Right,
             Self::Bottom => A::Bottom | A::Left | A::Right,
-            Self::Left => A::Left | A::Top | A::Bottom,
-            Self::Right => A::Right | A::Top | A::Bottom,
+            Self::Left => A::Left | A::Top,
+            Self::Right => A::Right | A::Top,
         }
     }
 }
@@ -125,13 +122,16 @@ struct Strip {
     file: File,
     buffers: [wl_buffer::WlBuffer; 2],
     available: [bool; 2],
-    edge: Edge,
+    plane: Plane,
     width: u32,
     height: u32,
     scale: u32,
     configured: bool,
     last_presented: Option<(Instant, f64)>,
     generation: u64,
+    /// The last draw that was not fully visible: a presentation of an
+    /// earlier one, arriving late, proves nothing about the frame now.
+    faded: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -222,6 +222,14 @@ impl WaylandOverlay {
             }
         });
         queue.roundtrip(&mut state).map_err(|e| e.to_string())?;
+        // KWin reads the window type from this name and takes an unknown one for
+        // a normal window: effects such as rounded corners then draw an outline
+        // around every strip.
+        let scope = if plasma {
+            "on-screen-display"
+        } else {
+            "pcbridge-glow"
+        };
         let mut total_bytes = 0_u64;
         for monitor in monitors {
             let matches: Vec<_> = state
@@ -239,16 +247,7 @@ impl WaylandOverlay {
             let scale = monitor.scale.ceil().max(1.0) as u32;
             let depth = depth(monitor.width, monitor.height);
             for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-                let width = if edge.horizontal() {
-                    monitor.width
-                } else {
-                    depth
-                };
-                let height = if edge.horizontal() {
-                    depth
-                } else {
-                    monitor.height
-                };
+                let (_, _, width, height) = edge.rect(monitor.width, monitor.height, depth);
                 let bytes = u64::from(width) * u64::from(height) * u64::from(scale).pow(2) * 4 * 2;
                 total_bytes = total_bytes
                     .checked_add(bytes)
@@ -282,7 +281,7 @@ impl WaylandOverlay {
                     &surface,
                     Some(&output),
                     zwlr_layer_shell_v1::Layer::Overlay,
-                    "pcbridge-glow".into(),
+                    scope.into(),
                     &handle,
                     index,
                 );
@@ -293,6 +292,9 @@ impl WaylandOverlay {
                 // shift the glow inward around that panel.
                 layer.set_exclusive_zone(-1);
                 layer.set_anchor(edge.anchor());
+                if matches!(edge, Edge::Left | Edge::Right) {
+                    layer.set_margin(depth as i32, 0, 0, 0);
+                }
                 layer.set_size(width, height);
                 surface.commit();
                 state.strips.push(Strip {
@@ -301,13 +303,14 @@ impl WaylandOverlay {
                     file,
                     buffers,
                     available: [true, true],
-                    edge,
+                    plane: Plane::new(edge, (monitor.width, monitor.height), depth, scale),
                     width,
                     height,
                     scale,
                     configured: false,
                     last_presented: None,
                     generation: 0,
+                    faded: 0,
                 });
             }
         }
@@ -349,7 +352,7 @@ impl WaylandOverlay {
             };
             let width = strip.width * strip.scale;
             let height = strip.height * strip.scale;
-            let bytes = pixels(strip.edge, width, height, opacity, breathing);
+            let bytes = strip.plane.pixels(opacity, breathing);
             strip
                 .file
                 .write_all_at(&bytes, (slot * bytes.len()) as u64)
@@ -358,6 +361,7 @@ impl WaylandOverlay {
             strip.generation = strip.generation.saturating_add(1);
             if opacity < 0.99 {
                 strip.last_presented = None;
+                strip.faded = strip.generation;
             }
             self.presentation.feedback(
                 &strip.surface,
@@ -555,7 +559,7 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Feedback> for St
     ) {
         if matches!(event, wp_presentation_feedback::Event::Presented { .. }) {
             let strip = &mut state.strips[data.strip];
-            if data.generation == strip.generation {
+            if data.generation > strip.faded {
                 state.presentation_serial = state.presentation_serial.saturating_add(1);
                 // An old event drained after a stalled observer/compositor is
                 // not a fresh presentation. Its request time bounds the age.

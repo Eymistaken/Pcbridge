@@ -10,6 +10,11 @@ use super::display::{DisplayReader, DisplaySnapshot};
 use super::glow::{Overlay, breath, fade_in, fade_out};
 use super::glow_state::{FrameRecord, FrameSession, parent_pid};
 use super::idle::{unix_ms, writer_start_ticks};
+use crate::glow::appearance::FADE_IN_MS;
+
+/// Fades follow the screen; the breath moves far less than one level a frame.
+const FADE_FRAME: Duration = Duration::from_millis(16);
+const BREATH_FRAME: Duration = Duration::from_millis(50);
 
 fn lease_valid(directory: &Path, token: &LeaseToken) -> bool {
     DesktopLease::read(&directory.join(LEASE_STATE_FILE))
@@ -27,9 +32,12 @@ fn close_frame(overlay: &mut Overlay) {
             {
                 break;
             }
-            next_draw = Instant::now() + Duration::from_millis(50);
+            next_draw += FADE_FRAME;
         }
-        if overlay.poll(Duration::from_millis(25)).is_err() {
+        if overlay
+            .poll(next_draw.saturating_duration_since(Instant::now()))
+            .is_err()
+        {
             break;
         }
     }
@@ -80,7 +88,7 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
     // lock read is a D-Bus call; nothing there waits for this frame's proof.
     let plasma = matches!(session, FrameSession::Plasma { .. });
     let topology_period = Duration::from_millis(if plasma { 2000 } else { 500 });
-    let lock_period = Duration::from_millis(if plasma { 250 } else { 0 });
+    let lock_period = Duration::from_millis(if plasma { 250 } else { 25 });
     let reader = DisplayReader::connect().map_err(|e| e.to_string())?;
     let snapshot = reader.snapshot().map_err(|e| e.to_string())?;
     let mut overlay = Overlay::connect(&snapshot.monitors)?;
@@ -167,13 +175,14 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
                 break Err(error);
             }
             next_draw = Instant::now()
-                + if elapsed < 700.0 {
-                    Duration::from_millis(50)
+                + if elapsed < FADE_IN_MS {
+                    FADE_FRAME
                 } else {
-                    Duration::from_millis(250)
+                    BREATH_FRAME
                 };
         }
-        if let Err(error) = overlay.poll(Duration::from_millis(25)) {
+        let pause = next_draw.saturating_duration_since(Instant::now());
+        if let Err(error) = overlay.poll(pause.min(Duration::from_millis(25))) {
             record.ready = false;
             record.presented_unix_ms = 0;
             if let Err(error) = record.write(&directory) {
