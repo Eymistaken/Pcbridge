@@ -10,6 +10,8 @@ comes from configuration.nix: setup shows the lines, waits for
 from __future__ import annotations
 
 import asyncio
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -179,6 +181,7 @@ class UinputTests(unittest.TestCase):
         body = [line for line in rule.splitlines() if line.strip() and not line.startswith("#")]
         self.assertEqual(len(body), 1)
         self.assertIn(body[0].strip(), nixos.UINPUT_SNIPPET)
+        self.assertIn(body[0].strip(), "\n".join(nixos.UINPUT_MODULE_LINES))
         self.assertIn('boot.kernelModules = [ "uinput" ];', nixos.UINPUT_SNIPPET)
         self.assertNotIn("\n", nixos.uinput_hint())
 
@@ -191,7 +194,157 @@ class UinputTests(unittest.TestCase):
             self.assertIn("/etc/udev/rules.d", doctor.udev_hint())
 
 
+INSTALLER = """\
+{ config, pkgs, ... }:
+
+{
+  imports =
+    [ # Include the results of the hardware scan.
+      ./hardware-configuration.nix
+    ];
+
+  boot.kernelModules = [ "kvm-amd" ];
+}
+"""
+
+
+class ModuleTests(unittest.TestCase):
+    """Where the module goes. Each accepted result was read by Nix once
+    (`nix-instantiate --parse`); CI has no Nix."""
+
+    def test_it_joins_the_imports_and_changes_nothing_else(self) -> None:
+        new = nixos.with_uinput(INSTALLER)
+        block = [line for line in new.splitlines() if line not in INSTALLER.splitlines()]
+        self.assertEqual([line.strip() for line in block], [line.strip() for line in nixos.UINPUT_MODULE_LINES])
+        self.assertEqual("\n".join(line for line in new.splitlines() if line not in block) + "\n", INSTALLER)
+        self.assertLess(new.index("./hardware-configuration.nix"), new.index("({ pkgs, ... }: {"))
+        self.assertEqual(nixos.with_uinput(new), new)                    # only once
+        self.assertEqual(nixos.with_uinput(f"{{ pkgs, ... }}: {{\n{nixos.UINPUT_SNIPPET}\n}}"),
+                         f"{{ pkgs, ... }}: {{\n{nixos.UINPUT_SNIPPET}\n}}")   # or by hand
+
+    def test_the_shapes_a_configuration_takes(self) -> None:
+        one_line = nixos.with_uinput("{ ... }: {\n  imports = [ ./h.nix ]; # note\n}\n")
+        self.assertTrue(one_line.startswith("{ ... }: {\n  imports = [ ./h.nix\n    # Added by pcbridge"), one_line)
+        self.assertIn("    })\n  ]; # note\n", one_line)
+        # No imports of its own: the ones in a comment and in a nested set are not it.
+        none = nixos.with_uinput("{ ... }:\n{\n  # imports = [ ];\n  a = { imports = [ ]; };\n}\n")
+        self.assertIn("{\n  imports = [\n    # Added by pcbridge", none)
+        self.assertIn("  a = { imports = [ ]; };", none)
+        # let, with, strings that hold brackets, identifiers with quotes, CRLF.
+        text = ("{ lib, ... }:\r\nlet a = ''x ''${ } ${\"}\"} ''' [''; b = foldl' \"\\\"{\" ''{''; in\r\n"
+                "with lib; rec {\r\n  imports = [\r\n    ./h.nix # ]\r\n  ];\r\n}\r\n")
+        new = nixos.with_uinput(text)
+        self.assertIn("    ./h.nix # ]\r\n    # Added by pcbridge", new)
+        self.assertEqual(new.count("\n"), new.count("\r\n"))
+
+    def test_what_it_does_not_understand_is_left_to_the_person(self) -> None:
+        for text in ("{ ... }: { } // { }", "{ lib, ... }: lib.mkMerge [ { } ]", "{ ... }: { imports = x; }",
+                     "{ a = \"x; }", "{ a = [ }", "", "/* {"):
+            with self.subTest(text=text), self.assertRaises(nixos.ConfigError):
+                nixos.with_uinput(text)
+
+
+class AddTests(unittest.TestCase):
+    """`add_uinput` with stand-ins for Nix and sudo; the shell script is the real one."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.etc, self.rule, stubs = self.tmp / "etc", self.tmp / "rule", self.tmp / "bin"
+        self.etc.mkdir()
+        stubs.mkdir()
+        self.config = self.etc / "configuration.nix"
+        self.config.write_text(INSTALLER)
+        self.version = "26.05.16219.d2459b10f99a (Yarara)"
+        self.rebuild = f"touch {self.rule}"
+        self.stubs = stubs
+        self.backup = inst.Backup(root=self.tmp / "state" / "backup-1")
+        for patch in (mock.patch.object(nixos, "CONFIGURATION", str(self.config)),
+                      mock.patch.object(nixos, "UINPUT_RULE", self.rule),
+                      mock.patch.object(nixos, "uinput_state", lambda: (self.rule.exists(), "the state")),
+                      mock.patch.object(planlib, "run_sudo", self.sudo),
+                      mock.patch.dict("os.environ", PATH=f"{stubs}:/run/current-system/sw/bin:/usr/bin:/bin")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        nixos.os.environ.pop("NIXOS_CONFIG", None)
+
+    def sudo(self, argv: list[str]) -> bool:
+        self.assertEqual(argv[:3], ["sudo", "sh", "-c"])
+        return subprocess.run(argv[1:], check=False).returncode == 0
+
+    def add(self, parse: str = "exit 0") -> tuple[bool, str]:
+        for name, body in (("nixos-version", f"echo '{self.version}'"), ("nixos-rebuild", self.rebuild),
+                           ("nix-instantiate", f'[ "$1" = --parse ] || exit 1; {parse}')):
+            (self.stubs / name).write_text(f"#!/bin/sh\n{body}\n")
+            (self.stubs / name).chmod(0o755)
+        return nixos.add_uinput(self.backup)
+
+    def test_it_backs_up_in_its_own_folder_adds_and_rebuilds(self) -> None:
+        self.assertEqual(self.add(), (True, "the state"))
+        self.assertEqual(self.config.read_text(), nixos.with_uinput(INSTALLER))
+        self.assertEqual([p.name for p in self.etc.iterdir()], ["configuration.nix"])
+        (kind, original, saved), = self.backup.entries
+        self.assertEqual((kind, original, Path(saved).parent), ("nixos", str(self.config), self.backup.root))
+        self.assertEqual(Path(saved).read_text(), INSTALLER)
+        self.assertEqual(self.backup.root.stat().st_mode & 0o777, 0o700)
+        undo = self.backup.write_rollback()
+        self.assertIn(f"sudo cp '{saved}' '{self.config}' && sudo nixos-rebuild switch", undo.read_text())
+        self.assertNotIn("systemctl", undo.read_text())
+
+    def test_a_failed_rebuild_puts_the_old_file_back(self) -> None:
+        self.rebuild = "exit 1"
+        ok, why = self.add()
+        self.assertFalse(ok)
+        self.assertIn("is as it was", why)
+        self.assertEqual((self.config.read_text(), self.backup.entries), (INSTALLER, []))
+
+    def test_a_switch_that_took_effect_keeps_the_file_whatever_it_returns(self) -> None:
+        self.rebuild += "; exit 4"          # some unit did not start
+        self.assertEqual(self.add(), (True, "the state"))
+        self.assertEqual(self.config.read_text(), nixos.with_uinput(INSTALLER))
+
+    def test_nothing_is_touched_where_a_person_has_to_do_it(self) -> None:
+        def refused(words: str, **kw) -> None:
+            ok, why = self.add(**kw)
+            self.assertFalse(ok)
+            self.assertIn(words, why)
+            self.assertEqual(self.config.read_text(), before)
+            self.assertFalse(self.backup.root.exists())
+
+        self.rebuild = "echo must not run >&2; exit 9"
+        before = INSTALLER
+        refused("Nix cannot read the result. error: x", parse="echo 'error: x' >&2; exit 1")
+        self.version = "26.05.20261218.5d67bbb (Yarara)"
+        refused("built from a flake")
+        self.version = "26.05.16219.d2459b10f99a"
+        with mock.patch.dict("os.environ", NIXOS_CONFIG="/home/u/other.nix"):
+            refused("built from /home/u/other.nix")
+        before = "{ ... }: { imports = x; }"
+        self.config.write_text(before)
+        refused("not a plain list")
+
+    def test_doctor_fix_asks_first(self) -> None:
+        from pcbridge.cli import doctor
+
+        for answer, called in (("n", False), ("", True)):
+            with mock.patch.object(distro, "family", return_value=distro.NIXOS), \
+                    mock.patch.object(setupflow, "nixos_config_reason", return_value=""), \
+                    mock.patch.object(planlib, "interactive", return_value=True), \
+                    mock.patch.object(planlib, "_read_tty", return_value=answer), \
+                    mock.patch.object(inst, "_emit", return_value=True), \
+                    mock.patch.object(nixos, "add_uinput", return_value=(True, "ok")) as add:
+                doctor.offer_uinput()
+            self.assertEqual(add.called, called, answer)
+
+
 class SetupStepTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # A machine where a person has to add the lines, unless a test says otherwise.
+        self.reason = "this system is built from a flake"
+        patch = mock.patch.object(setupflow, "nixos_config_reason", lambda: self.reason)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def context(self) -> setupflow.Context:
         ctx = screen.context()
         found = nixos_platform(desktop="GNOME", desktop_kind="gnome")
@@ -267,6 +420,55 @@ class SetupStepTests(unittest.TestCase):
 
         with mock.patch.object(nixos, "uinput_state", lambda: next(states)):
             screen.run(body, ctx=ctx, fake=Fake())
+
+    def test_the_printed_setup_adds_them_after_a_yes(self) -> None:
+        self.reason = ""
+        ctx, outcome = self.context(), self.outcome()
+        with mock.patch("builtins.input", return_value=""), \
+                mock.patch.object(nixos, "add_uinput", return_value=(True, "/dev/uinput is writable")), \
+                mock.patch.object(nixos, "uinput_state", return_value=(True, "/dev/uinput is writable")), \
+                mock.patch.object(inst, "_emit", return_value=True):
+            setupflow._nixos_config_plain(ctx, outcome)
+        self.assertEqual((outcome.nixos_config, outcome.notes), ("", ["other"]))
+
+    def test_the_screen_adds_them_and_falls_back_to_by_hand(self) -> None:
+        self.reason = ""
+        ctx = self.context()
+        results = iter([(False, "the rebuild did not finish"), (True, "/dev/uinput is writable by this user")])
+
+        class Fake(screen.FakeInstall):
+            def __call__(self, ctx, install_now, clients):
+                out = super().__call__(ctx, install_now, clients)
+                return replace(out, nixos_config=nixos.UINPUT_SNIPPET, notes=[nixos.uinput_hint()])
+
+        def add(ctx, outcome):
+            inst._emit("out", "building the system configuration...")
+            return next(results)
+
+        def page(want_add: bool):
+            async def body(app, pilot):
+                await pilot.press("enter", "enter", "enter", "enter")
+                await screen.settle(app, pilot)
+                await pilot.press("enter")
+                await screen.settle(app, pilot)
+                self.assertIn("Add them for me", screen.flat(app))
+                await pilot.press("enter")
+                await screen.settle(app, pilot)
+                text = screen.flat(app)
+                if want_add:
+                    self.assertIn("✓ /dev/uinput is writable by this user", text)
+                    self.assertTrue(app.nixos_done)
+                else:
+                    self.assertIn("✕ The rebuild did not finish.", text)
+                    self.assertIn("pcbridge cannot add them itself", text)
+                    self.assertNotIn("Add them for me", text)
+                    self.assertFalse(app.nixos_done)
+            return body
+
+        with mock.patch.object(setupflow, "nixos_config_add", add), \
+                mock.patch.object(nixos, "uinput_state", return_value=(False, "missing")):
+            screen.run(page(False), ctx=ctx, fake=Fake())
+            screen.run(page(True), ctx=ctx, fake=Fake())
 
     def test_skip_leaves_the_note(self) -> None:
         ctx = self.context()

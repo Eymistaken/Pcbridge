@@ -12,6 +12,8 @@ small terminal the logo makes room; the bar and `u` offer the same.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
 from typing import Any
 
@@ -615,7 +617,7 @@ class OverviewPane(ScrollPane):
         go = self.query_one("#row-health .row-go", Static)
         go.update("⌄" if self.health_open() else "›" if self.problems() else "")
         check = self.selected_check()
-        fixable = check is not None and bool(check.get("fixable"))
+        fixable = check is not None and (bool(check.get("fixable")) or self._asks(check))
         hint = check.get("fix") if check is not None and not fixable else ""
         fix = self.query_one("#health-fix", Button)
         fix.display = fixable
@@ -624,11 +626,29 @@ class OverviewPane(ScrollPane):
         self.query_one("#health-fix-command", Static).update(Text(f"To fix it: {hint}") if hint else "")
         self.app._update_footer()
 
+    @staticmethod
+    def _asks(check: dict) -> bool:
+        """`doctor --fix` repairs it, but asks or needs a password."""
+        return not check.get("fixable") and str(check.get("fix") or "").startswith("pcbridge doctor --fix")
+
+    def _fix_in_terminal(self) -> None:
+        with self.app.suspend():
+            subprocess.run([sys.executable, "-m", "pcbridge", "doctor", "--fix"], check=False)
+            try:
+                input("\nPress Enter to go back to pcbridge. ")
+            except (EOFError, KeyboardInterrupt):
+                pass
+        self.run_doctor()
+
     @on(Button.Pressed, "#health-fix")
     def press_f(self) -> None:
         check = self.selected_check()
-        if (check is None or not self.health_open() or not check.get("fixable") or self.fix_busy
-                or self.doctor_busy):
+        if check is None or not self.health_open() or self.fix_busy or self.doctor_busy:
+            return
+        if self._asks(check):
+            self._fix_in_terminal()
+            return
+        if not check.get("fixable"):
             return
         self.fix_busy = self.doctor_busy = True
         self.query_one("#health-fix", Button).disabled = True

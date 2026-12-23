@@ -290,26 +290,29 @@ class Backup:
         if not self.entries and not extra:
             return None
         self.root.mkdir(parents=True, exist_ok=True)
+        # configuration.nix alone is no reason to stop pcbridge.
+        ours = any(kind != "nixos" for kind, _, _ in self.entries) or not self.entries
         lines = [
             f"# Rollback for `pcbridge setup` ({__version__}), {self.root.name}",
             "",
             "Every file this run changed or moved is saved in this directory.",
-            "To undo the run, stop pcbridge and put the saved files back:",
+            "To undo the run, stop pcbridge and put the saved files back:"
+            if ours else "To undo the run, put the saved file back:",
             "",
             "```bash",
-            "systemctl --user stop pcbridge.service pcbridge.socket",
-            "systemctl --user disable pcbridge.socket",
+            *(["systemctl --user stop pcbridge.service pcbridge.socket",
+               "systemctl --user disable pcbridge.socket"] if ours else []),
         ]
         for kind, original, saved in self.entries:
             if kind == "create":
                 lines.append(f"rm -f '{original}'   # did not exist before")
+            elif kind == "nixos":
+                lines.append(f"sudo cp '{saved}' '{original}' && sudo nixos-rebuild switch")
             else:
                 lines.append(f"rm -rf '{original}' 2>/dev/null; cp -a '{saved}' '{original}'   # was {kind}d")
-        lines += [
-            "systemctl --user daemon-reload",
-            "systemctl --user restart pcbridge.service",
-            "```",
-        ]
+        if ours:
+            lines += ["systemctl --user daemon-reload", "systemctl --user restart pcbridge.service"]
+        lines.append("```")
         if extra:
             lines += ["", *extra]
         path = self.root / "ROLLBACK.md"

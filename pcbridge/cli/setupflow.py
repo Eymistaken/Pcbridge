@@ -343,12 +343,49 @@ def nixos_config_check(ctx: Context, outcome: Outcome) -> tuple[bool, str]:
     return ok, why
 
 
+def nixos_config_add(ctx: Context, outcome: Outcome) -> tuple[bool, str]:
+    """The user said yes: pcbridge adds the lines and rebuilds. (ok, the result)."""
+    result = nixoslib.add_uinput(ctx.backup)
+    if result[0]:
+        nixos_config_check(ctx, outcome)
+    write_rollback(ctx, outcome)
+    return result
+
+
+def nixos_config_reason() -> str:
+    """Why pcbridge cannot add the lines itself; "" when it can."""
+    try:
+        nixoslib.planned_uinput()
+    except nixoslib.ConfigError as exc:
+        return str(exc)
+    return ""
+
+
+NIXOS_OFFER = ("pcbridge can add them: it saves the old file in its own folder, adds one module to "
+               "`imports`, and runs sudo nixos-rebuild switch. Any other change waiting in that file "
+               "applies too. If the rebuild fails, the old file comes back.")
+
+
 def _nixos_config_plain(ctx: Context, outcome: Outcome) -> None:
     inst.say(f"\nNixOS: keyboard and pointer control need /dev/uinput, which only {nixoslib.CONFIGURATION} can give.")
     inst.say(f"  Add these lines inside the {{ ... }} of {nixoslib.CONFIGURATION}:\n")
     for line in nixoslib.UINPUT_SNIPPET.splitlines():
         inst.say(f"    {line}")
-    inst.say(f"\n  {nixoslib.MERGE_NOTE}")
+    why_not = nixos_config_reason()
+    if why_not:
+        inst.say(f"\n  pcbridge cannot add them itself: {why_not}.")
+    else:
+        inst.say(f"\n  {NIXOS_OFFER}")
+        try:
+            answer = input("  Add them now? [Y/n] ").strip().lower()
+        except EOFError:
+            answer = "n"
+        if answer in ("", "y", "yes"):
+            ok, why = nixos_config_add(ctx, outcome)
+            (inst.ok if ok else inst.warn)(why)
+            if ok:
+                return
+    inst.say(f"\n  By hand: {nixoslib.MERGE_NOTE}")
     inst.say("  Then run: sudo nixos-rebuild switch")
     while True:
         try:
@@ -404,7 +441,8 @@ def run_plain(args: argparse.Namespace) -> int:
     if outcome.nixos_config and not args.yes and planlib.interactive():
         _nixos_config_plain(ctx, outcome)
     elif outcome.nixos_config:
-        inst.say(f"\nNixOS: add these lines to {nixoslib.CONFIGURATION}, then run sudo nixos-rebuild switch:")
+        inst.say(f"\nNixOS: `pcbridge doctor --fix` in a terminal adds these lines to {nixoslib.CONFIGURATION} "
+                 "and rebuilds. By hand: add them, then run sudo nixos-rebuild switch:")
         for line in nixoslib.UINPUT_SNIPPET.splitlines():
             inst.say(f"    {line}")
     if outcome.rollback:
@@ -421,5 +459,5 @@ def run_plain(args: argparse.Namespace) -> int:
 
 
 __all__ = ["Context", "Outcome", "add_path_line", "desktop_enabled", "desktop_title", "execute",
-           "needs_nixos_config", "nixos_config_check", "parser", "prepare", "run_plain", "steps",
+           "needs_nixos_config", "nixos_config_add", "nixos_config_check", "nixos_config_reason", "parser", "prepare", "run_plain", "steps",
            "wants_screen", "write_rollback"]

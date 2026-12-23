@@ -783,7 +783,7 @@ Screen.narrow RevealLogo {
 #go-continue.shown, #path-continue.shown, #nixos-continue.shown {
     display: block;
 }
-#path-line, #nixos-lines, #nixos-result {
+#path-line, #nixos-lines, #nixos-how, #nixos-result {
     margin-top: 1;
 }
 #done-cols {
@@ -858,6 +858,9 @@ class SetupApp(App[str]):
         self.path_choice: str | None = None
         self.path_result = ""
         self.nixos_done = False
+        self.nixos_adds = False     # pcbridge can still offer to add the lines
+        self.nixos_busy = 0.0       # since when it does
+        self.nixos_line = ""        # the rebuild's last line
         self.done_since: int | None = None
         args = ctx.args
         self.keys = ["welcome", "parts"] + ([] if args.no_connect else ["clients"]) + ["review", "install"]
@@ -1080,16 +1083,15 @@ class SetupApp(App[str]):
             yield Static(Text("One more thing for NixOS: the keyboard and pointer", style="bold"))
             why = Text("Desktop control types and clicks through /dev/uinput, which only ", style=C["muted"])
             why.append(nixoslib.CONFIGURATION, style=C["text"])
-            why.append(" can give. Add these lines inside its { ... }, then run ", style=C["muted"])
-            why.append("sudo nixos-rebuild switch", style=C["text"])
-            why.append(":", style=C["muted"])
+            why.append(" can give. These lines do it:", style=C["muted"])
             yield Static(why)
             yield Static(Text(nixoslib.UINPUT_SNIPPET), id="nixos-lines", classes="cmdbox")
-            yield Static(Text(nixoslib.MERGE_NOTE, style=C["dim"]))
+            yield Static("", id="nixos-how")
             yield Static("", id="nixos-result")
             yield SkyFill("nixos")
-            yield self._buttons(Button(key_label("I ran it: check", "⏎"), id="go-nixos-check", compact=True,
+            yield self._buttons(Button(key_label("Add them for me", "⏎"), id="go-nixos-add", compact=True,
                                        classes="primary"),
+                                Button(key_label("I ran it: check", "⏎"), id="go-nixos-check", compact=True),
                                 Button(key_label("Copy the lines", "c"), id="go-nixos-copy", compact=True),
                                 Button(key_label("Skip", "s"), id="go-nixos-skip", compact=True),
                                 Button(key_label("Continue", "⏎"), id="nixos-continue", compact=True,
@@ -1199,8 +1201,8 @@ class SetupApp(App[str]):
             + [("esc", "back")],
             "install": [("l", "hide the output" if self._log_shown() else "show the output")]
             + ([("⏎", "continue")] if self.finished else []),
-            "nixos": [("⏎", "check"), ("c", "copy the lines"), ("s", "skip")] if not self.nixos_done
-            else [("⏎", "continue")],
+            "nixos": [("⏎", "continue")] if self.nixos_done else [] if self.nixos_busy
+            else [("⏎", "add the lines" if self.nixos_adds else "check"), ("c", "copy the lines"), ("s", "skip")],
             "path": [("y", "add the line"), ("n", "leave it")] if self.path_choice is None
             else [("⏎", "continue")],
             "done": [("⏎", "open pcbridge"), ("q", "exit")],
@@ -1244,6 +1246,13 @@ class SetupApp(App[str]):
             end = self.finished_at if self.finished else time.monotonic()
             secs = int(end - self.started_at)
             self.query_one("#elapsed", Static).update(f"{secs // 60}:{secs % 60:02d}")
+        elif self.step == "nixos" and self.nixos_busy:
+            secs = int(time.monotonic() - self.nixos_busy)
+            live = Text(f"{SPINNER[self.frame % len(SPINNER)]}  ", style=C["working"])
+            live.append(f"Rebuilding NixOS  {secs // 60}:{secs % 60:02d}\n", style=C["text"])
+            live.append(f"   {self.nixos_line}", style=C["dim"])
+            live.no_wrap, live.overflow = True, "ellipsis"
+            self.query_one("#nixos-result", Static).update(live)
         elif self.step == "done":
             self._fill_done()
         elif self.step in ("parts", "clients"):
@@ -1564,6 +1573,7 @@ class SetupApp(App[str]):
     def after_install(self) -> None:
         if self.outcome is not None and self.outcome.nixos_config and "nixos" in self.keys:
             self.goto("nixos")
+            self._nixos_offer(setupflow.nixos_config_reason())
         else:
             self.after_nixos()
 
@@ -1575,10 +1585,61 @@ class SetupApp(App[str]):
 
     # -- nixos --------------------------------------------------------------------------
 
-    def action_nixos_check(self) -> None:
-        if self.step != "nixos" or self.nixos_done or self.outcome is None:
+    def _nixos_offer(self, why_not: str) -> None:
+        """Offer to add the lines, or say how to do it by hand and why."""
+        self.nixos_adds = not why_not
+        by_hand = "Add them inside its { ... } and run sudo nixos-rebuild switch. " + nixoslib.MERGE_NOTE
+        how = Text(setupflow.NIXOS_OFFER.replace("`", "") if not why_not
+                   else f"pcbridge cannot add them itself: {why_not}. {by_hand}", style=C["muted"])
+        self.query_one("#nixos-how", Static).update(how)
+        self.query_one("#go-nixos-add").display = self.nixos_adds
+        check = self.query_one("#go-nixos-check", Button)
+        check.label = "I ran it: check" if self.nixos_adds else key_label("I ran it: check", "⏎")
+        check.set_class(not self.nixos_adds, "primary")
+        self._update_keys()
+
+    def action_nixos_add(self) -> None:
+        if self.step != "nixos" or self.nixos_done or self.nixos_busy or not self.nixos_adds:
             return
-        ok, why = setupflow.nixos_config_check(self.ctx, self.outcome)
+        self.nixos_busy, self.nixos_line = time.monotonic(), ""
+        self._nixos_buttons(False)
+        self._nixos_worker()
+
+    @work(thread=True, exclusive=True, group="install")
+    def _nixos_worker(self) -> None:
+        def line(kind: str, msg: str) -> None:
+            self.nixos_line = msg.strip() if kind == "out" else self.nixos_line
+
+        inst.set_sink(line)
+        inst.sudo_prompt = self._sudo_from_thread
+        try:
+            result = setupflow.nixos_config_add(self.ctx, self.outcome)
+        except Exception as exc:  # noqa: BLE001 - shown on the screen, not lost
+            result = False, str(exc) or exc.__class__.__name__
+        finally:
+            inst.set_sink(None)
+            inst.sudo_prompt = None
+        self.call_from_thread(self._nixos_added, *result)
+
+    def _nixos_added(self, ok: bool, why: str) -> None:
+        self.nixos_busy = 0.0
+        self._nixos_buttons(True)
+        if not ok:
+            # The same again would end the same way; a person can look at it.
+            self._nixos_offer(why)
+        self._nixos_result(ok, why)
+
+    def _nixos_buttons(self, usable: bool) -> None:
+        for bid in ("#go-nixos-add", "#go-nixos-check", "#go-nixos-copy", "#go-nixos-skip"):
+            self.query_one(bid, Button).disabled = not usable
+        self._update_keys()
+
+    def action_nixos_check(self) -> None:
+        if self.step != "nixos" or self.nixos_done or self.nixos_busy or self.outcome is None:
+            return
+        self._nixos_result(*setupflow.nixos_config_check(self.ctx, self.outcome))
+
+    def _nixos_result(self, ok: bool, why: str) -> None:
         result = Text()
         result.append("✓  " if ok else "✕  ", style=C["ok"] if ok else C["error"])
         result.append(why[0].upper() + why[1:] + (": keyboard and pointer control can work." if ok else "."))
@@ -1587,7 +1648,7 @@ class SetupApp(App[str]):
             self._nixos_finish()
 
     def action_nixos_skip(self) -> None:
-        if self.step != "nixos" or self.nixos_done:
+        if self.step != "nixos" or self.nixos_done or self.nixos_busy:
             return
         result = Text("○  ", style=C["dim"])
         result.append("Skipped. Keyboard and pointer control do not work until the lines are in; "
@@ -1597,7 +1658,7 @@ class SetupApp(App[str]):
 
     def _nixos_finish(self) -> None:
         self.nixos_done = True
-        for bid in ("#go-nixos-check", "#go-nixos-copy", "#go-nixos-skip"):
+        for bid in ("#go-nixos-add", "#go-nixos-check", "#go-nixos-copy", "#go-nixos-skip"):
             self.query_one(bid).display = False
         cont = self.query_one("#nixos-continue")
         cont.add_class("shown")
@@ -1767,6 +1828,8 @@ class SetupApp(App[str]):
             self.action_path_answer("no")
         elif bid == "path-continue":
             self.goto("done")
+        elif bid == "go-nixos-add":
+            self.action_nixos_add()
         elif bid == "go-nixos-check":
             self.action_nixos_check()
         elif bid == "go-nixos-copy":
@@ -1794,6 +1857,8 @@ class SetupApp(App[str]):
         elif key == "nixos":
             if self.nixos_done:
                 self.after_nixos()
+            elif self.nixos_adds:
+                self.action_nixos_add()
             else:
                 self.action_nixos_check()
         elif key == "path" and self.path_choice is not None:
@@ -1806,7 +1871,7 @@ class SetupApp(App[str]):
             self.goto(self.keys[self.keys.index(self.step) - 1])
 
     async def action_quit(self) -> None:
-        if self.installing:
+        if self.installing or self.nixos_busy:
             self.notify("Setup is still running; it stops by itself when the steps are done.",
                         severity="warning")
             return

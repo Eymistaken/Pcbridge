@@ -779,7 +779,38 @@ def main(argv: list[str]) -> int:
         inst.say(f"\n{counts['ok']} ok, {counts['warn']} warning(s), {counts['fail']} failure(s)")
         if args.fix:
             offer_missing()
+            if any(c.name == "/dev/uinput" and c.status == "fail" for c in checks):
+                offer_uinput()
     return 1 if counts["fail"] else 0
+
+
+def offer_uinput() -> None:
+    """On NixOS: add /dev/uinput to configuration.nix, after a yes on a terminal."""
+    from .. import nixos
+    from . import plan as planlib
+    from . import setupflow
+
+    if distrolib.family() != distrolib.NIXOS:
+        return
+    why_not = setupflow.nixos_config_reason()
+    if why_not:
+        inst.say(f"\n/dev/uinput: pcbridge cannot set it up itself: {why_not}.")
+        return
+    inst.say(f"\nThe virtual keyboard and pointer need lines in {nixos.CONFIGURATION}.\n{setupflow.NIXOS_OFFER}")
+    if not planlib.interactive():
+        inst.say("Not a terminal, so nothing was asked.")
+        return
+    try:
+        answer = planlib._read_tty("Add them now? [Y/n] ").strip().lower()
+    except EOFError:
+        answer = "n"
+    if answer not in ("", "y", "yes"):
+        return
+    backup = inst.Backup()
+    ok, why = nixos.add_uinput(backup)
+    (inst.ok if ok else inst.warn)(why)
+    if backup.entries:
+        inst.say(f"The old file, and how to go back: {backup.write_rollback()}")
 
 
 def offer_missing() -> bool:
