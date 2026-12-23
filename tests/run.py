@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,20 @@ def commands(words: list[str], integration: bool) -> list[tuple[str, list[str]]]
     return [c for c in out if not words or any(w in c[0] for w in words)]
 
 
+def build_once(names: list[str]) -> None:
+    """Build what these modules would each build with cargo, before they start.
+
+    They run side by side, and where the toolchain is missing (a CI runner)
+    each would have rustup install it: those installs break one another. A
+    failure is left to the modules, which say what is wrong.
+    """
+    uses = ("test_setup_screen", "test_nixos", "integration")
+    if not any(name.startswith(uses) for name in names) or not (ROOT / "rust").is_dir() or not shutil.which("cargo"):
+        return
+    subprocess.run(["cargo", "build", "--quiet", "--locked", "-p", "pcbridge-ui"], cwd=ROOT / "rust",
+                   stdin=subprocess.DEVNULL, capture_output=True, check=False)
+
+
 def environment(home: str) -> dict[str, str]:
     """This environment with a home and a runtime directory of its own, and
     no way to the desktop: no session bus, no display, no live-test flag."""
@@ -111,6 +126,7 @@ def main() -> int:
     if not todo:
         ap.error("no test module has such a name")
     began, tests, failed, times = time.monotonic(), 0, [], []
+    build_once([name for name, _ in todo])
     with ThreadPoolExecutor(max(1, args.jobs)) as pool:
         for future in as_completed([pool.submit(run_one, *c) for c in todo]):
             name, code, took, text = future.result()
