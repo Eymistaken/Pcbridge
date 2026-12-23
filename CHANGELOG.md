@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.61.1 - 2026-12-23
+
+### Fixed
+
+- **The logo is sharp.** Its letters had gray, half-lit edges and a blotchy
+  glow behind them, so it looked blurred and broken. They are now drawn with
+  whole pixels, on Home and in setup, and their color says what pcbridge is
+  doing: gray when idle, blue while something runs, red after an error.
+
 ## 2.61.0 - 2026-12-23
 
 ### Changed
