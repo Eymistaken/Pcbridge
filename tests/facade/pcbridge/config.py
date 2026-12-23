@@ -170,3 +170,23 @@ def _unknown_key_warnings(raw):
 
 def _backup(path):
     return _path(call("config.backup", path, error=OSError))
+
+
+def complete(cfg):
+    """A config with every field, from one that a test made with some of them."""
+    if isinstance(cfg, Config):
+        return cfg
+    given = vars(cfg)
+    base = Config(public_url="http://localhost:8765", host="127.0.0.1", port=8765, mcp_path="/mcp", password="",
+                  static_token="", access_token_ttl=60, refresh_token_ttl=60, auth_code_ttl=60,
+                  max_failed_attempts=3, lockout_seconds=60, manual_redirect=False, default_workdir=Path("/"),
+                  state_dir=Path("/"), max_output_chars=12000, default_job_timeout=1800, max_sync_timeout=120,
+                  agents={})
+    names = {f.name for f in dataclasses.fields(Config)}
+    for name in names & set(given):
+        value = given[name]
+        if name in ("desktop", "native") and not dataclasses.is_dataclass(value):
+            spec = getattr(base, name)
+            value = dataclasses.replace(spec, **{k: v for k, v in vars(value).items() if hasattr(spec, k)})
+        setattr(base, name, value)
+    return base

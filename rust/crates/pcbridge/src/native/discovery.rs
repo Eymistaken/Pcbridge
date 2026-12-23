@@ -13,8 +13,10 @@ use regex::bytes::Regex;
 use crate::assets;
 use crate::config::NativeSpec;
 use crate::desktop::errors::{Category, Code, Error, Result};
-use crate::executables::is_executable;
+use crate::executables::{is_executable, which};
+use crate::install;
 use crate::paths;
+use crate::seam;
 
 pub const TARGET: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("x86_64-unknown-linux-gnu")
@@ -104,6 +106,12 @@ pub fn packaged_path() -> Option<PathBuf> {
 
 /// The helper to use: the environment's, the config's, this installation's.
 pub fn discover(spec: &NativeSpec) -> Result<PathBuf> {
+    if let Some(answer) = seam::replaced("native.discover", spec) {
+        return answer.map_err(|raised| match raised {
+            seam::Raised::Desktop(error) => error,
+            seam::Raised::Other(text) => missing(text, "configure_native_binary"),
+        });
+    }
     let named = env::var("PCBRIDGE_NATIVE_BIN").unwrap_or_default();
     let named = Some(named.trim())
         .filter(|name| !name.is_empty())
@@ -132,10 +140,11 @@ pub fn discover(spec: &NativeSpec) -> Result<PathBuf> {
         let why = why.replacen('t', "T", 1);
         return Err(missing(format!("{why}."), "build_native_helper"));
     }
+    let remedy = install::helper_remedy(install::kind(), which("cargo", None).is_some());
     Err(missing(
-        "The pcbridge native helper was not found. Desktop control needs it. Fix: run `pcbridge \
-         doctor --fix`, or build it with scripts/build-native.sh in a checkout."
-            .into(),
+        format!(
+            "The pcbridge native helper was not found. Desktop control needs it. Fix: {remedy}."
+        ),
         "configure_native_binary",
     ))
 }

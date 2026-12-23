@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import multiprocessing
 import os
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -142,12 +144,23 @@ class LeaseContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             gate = safetylib.SafetyGate(_config(Path(raw)))
             gate.unlock(5)
+            looked = []
+
+            def lock_and_revoke() -> bool:
+                """The grant ends between the first look at it and the last."""
+                looked.append(1)
+                return False
+
+            def end_the_grant() -> int:
+                LeaseStore(Path(raw)).revoke()
+                return 999_000
+
             with (
-                mock.patch.object(safetylib, "screen_locked", return_value=False),
-                mock.patch.object(safetylib, "idle_ms", return_value=999_000),
-                mock.patch.object(gate._lease, "touch", return_value=False),
+                mock.patch.object(safetylib, "screen_locked", side_effect=lock_and_revoke),
+                mock.patch.object(safetylib, "idle_ms", side_effect=end_the_grant),
             ):
-                decision = gate.check("screen_capture", write=False)
+                decision = gate.check("mouse", write=True)
+            self.assertTrue(looked)
 
             self.assertFalse(decision.allowed)
             self.assertEqual(decision.code, safetylib.ErrorCode.GRANT_REQUIRED)
@@ -208,41 +221,42 @@ class NativeRegistryContractTests(unittest.TestCase):
     def test_pid_reuse_identity_mismatch_is_never_signaled(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             registry = NativeRegistry(Path(raw))
-            entry = registry.register(os.getpid(), "native-contract")
-            forged = NativeProcessEntry(
-                pid=entry.pid,
-                process_start_id=entry.process_start_id + "-reused",
-                instance_id=entry.instance_id,
-                path=entry.path,
-            )
+            process = self.child()
+            entry = registry.register(process.pid, "native-contract")
+            reused = dataclasses.replace(entry, process_start_id="1")
+            self.assertFalse(registry.is_same_process(reused))
+            self.assertFalse(registry.terminate(reused))
+            with self.assertRaises(subprocess.TimeoutExpired):
+                process.wait(0.3)
+            self.assertTrue(registry.is_same_process(entry))
 
-            with mock.patch("pcbridge.native.registry.signal.pidfd_send_signal") as send:
-                self.assertFalse(registry.terminate(forged))
-            send.assert_not_called()
+    def child(self) -> subprocess.Popen:
+        process = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
 
     def test_matching_process_is_signaled_through_a_pinned_pidfd(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             registry = NativeRegistry(Path(raw))
-            entry = registry.register(os.getpid(), "native-contract")
-
-            with mock.patch("pcbridge.native.registry.signal.pidfd_send_signal") as send:
-                self.assertTrue(registry.terminate(entry))
-
-            send.assert_called_once()
-            self.assertIsInstance(send.call_args.args[0], int)
-            self.assertEqual(send.call_args.args[1], signal.SIGTERM)
+            for sent in (signal.SIGTERM, signal.SIGKILL):
+                process = self.child()
+                entry = registry.register(process.pid, "native-contract")
+                self.assertTrue(registry.terminate(entry, sent))
+                self.assertEqual(process.wait(5), -sent)
+                self.assertFalse(registry.terminate(entry, sent))
 
     def test_stale_registry_file_is_pruned_without_signaling(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             registry = NativeRegistry(Path(raw))
-            entry = registry.register(os.getpid(), "native-contract")
+            process = self.child()
+            entry = registry.register(process.pid, "native-contract")
             payload = json.loads(entry.path.read_text(encoding="utf-8"))
             payload["process_start_id"] = "stale"
             entry.path.write_text(json.dumps(payload), encoding="utf-8")
 
-            with mock.patch("pcbridge.native.registry.signal.pidfd_send_signal") as send:
-                self.assertEqual(registry.prune_stale(), 1)
-            send.assert_not_called()
+            self.assertEqual(registry.prune_stale(), 1)
+            self.assertIsNone(process.poll())
             self.assertEqual(registry.entries(), [])
 
 

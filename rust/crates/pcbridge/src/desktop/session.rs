@@ -21,6 +21,8 @@ use serde_json::{Value as Json, json};
 
 use crate::command;
 use crate::paths::{self, uid};
+use crate::platform::{desktop_version, version_in};
+use crate::seam;
 
 pub type Vars = BTreeMap<String, String>;
 
@@ -72,6 +74,67 @@ impl Kind {
         }
     }
 
+    /// The names of what answers here, for the capability report.
+    #[must_use]
+    pub const fn backends(self) -> Backends {
+        match self {
+            Self::Gnome => Backends {
+                name: "GNOME Shell",
+                lock: "linux.gnome-screen-saver",
+                idle: "linux.mutter-idle-monitor",
+                display: "linux.mutter-display-config",
+                focus: "linux.gnome-shell-extension",
+                search: "linux.gnome-search",
+                focus_path: "the GNOME Shell extension",
+                search_path: "GNOME search",
+            },
+            Self::Kde => Backends {
+                name: "KWin",
+                lock: "linux.freedesktop-screen-saver",
+                idle: "linux.freedesktop-screen-saver",
+                display: "linux.kscreen",
+                focus: "linux.kwin-script",
+                search: "linux.krunner",
+                focus_path: "a KWin script",
+                search_path: "KRunner",
+            },
+            Self::Hyprland => Backends {
+                name: "Hyprland",
+                lock: "linux.hyprland-ipc",
+                idle: "linux.ext-idle-notifier",
+                display: "linux.hyprland-ipc",
+                focus: "linux.hyprland-ipc",
+                search: "linux.hyprland-ipc",
+                focus_path: "Hyprland IPC",
+                search_path: "Hyprland IPC",
+            },
+            Self::Cinnamon | Self::Xfce => Backends {
+                name: self.name(),
+                lock: if matches!(self, Self::Xfce) {
+                    "linux.xfce-screensaver+logind"
+                } else {
+                    "linux.cinnamon-screensaver+logind"
+                },
+                idle: "linux.x11-screensaver",
+                display: "linux.x11.randr",
+                focus: "linux.x11.ewmh",
+                search: "linux.x11.ewmh",
+                focus_path: "EWMH window activation",
+                search_path: "EWMH window activation",
+            },
+            Self::Unknown => Backends {
+                name: "Unknown desktop",
+                lock: "unavailable",
+                idle: "unavailable",
+                display: "unavailable",
+                focus: "unavailable",
+                search: "unavailable",
+                focus_path: "an unsupported compositor",
+                search_path: "an unsupported compositor",
+            },
+        }
+    }
+
     /// Driven through X11; the others through Wayland.
     #[must_use]
     pub const fn is_x11(self) -> bool {
@@ -85,6 +148,20 @@ impl Kind {
         let session_type = session_type.trim().to_lowercase();
         session_type.is_empty() || session_type == if self.is_x11() { "x11" } else { "wayland" }
     }
+}
+
+/// What answers for one desktop.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Backends {
+    pub name: &'static str,
+    pub lock: &'static str,
+    pub idle: &'static str,
+    pub display: &'static str,
+    pub focus: &'static str,
+    pub search: &'static str,
+    /// For a sentence: "through ...".
+    pub focus_path: &'static str,
+    pub search_path: &'static str,
 }
 
 fn runtime_folder(vars: &Vars) -> Option<PathBuf> {
@@ -141,6 +218,9 @@ pub struct Instance {
 }
 
 fn hyprctl_instances(vars: &Vars) -> Vec<Instance> {
+    if let Some(answer) = seam::replaced("session.hyprctl_instances", ()) {
+        return answer.unwrap_or_default();
+    }
     let out: Json =
         serde_json::from_str(&said("hyprctl", &["-j", "instances"], vars)).unwrap_or_default();
     let instances = out.as_array().into_iter().flatten();
@@ -153,6 +233,9 @@ fn hyprctl_instances(vars: &Vars) -> Vec<Instance> {
 /// session's compositor must never be driven by mistake.
 #[must_use]
 pub fn hyprland_instance(vars: &Vars) -> Option<Instance> {
+    if let Some(answer) = seam::replaced("session.hyprland_instance", ()) {
+        return answer.ok().flatten();
+    }
     let runtime = runtime_folder(vars)?;
     if fs::metadata(&runtime).ok()?.uid() != uid() {
         return None;
@@ -360,6 +443,9 @@ fn logind_x11_session(vars: &Vars) -> Option<(String, String)> {
 /// The display and the key file of the running Xwayland, from its own command
 /// line: both change with the session. The lowest number when there are more.
 fn xwayland() -> Option<(String, String)> {
+    if let Some(answer) = seam::replaced("session.xwayland", ()) {
+        return answer.ok().flatten();
+    }
     let processes = fs::read_dir("/proc").into_iter().flatten().flatten();
     let found = processes.filter_map(|process| {
         let raw = fs::read(process.path().join("cmdline")).ok()?;
@@ -468,9 +554,133 @@ fn kind_of(tokens: &[String]) -> Kind {
     }
 }
 
+/// `zorin:GNOME`, as `XDG_CURRENT_DESKTOP` has it.
+#[must_use]
+pub fn kind_of_name(name: &str) -> Kind {
+    kind_of(&desktop_tokens(&Vars::from([(
+        "XDG_CURRENT_DESKTOP".into(),
+        name.into(),
+    )])))
+}
+
+/// The versions pcbridge has really run on; another one is named so and not
+/// refused.
+fn is_tested(kind: Kind, version: &str) -> bool {
+    let major = version.split('.').next().unwrap_or_default();
+    match kind {
+        Kind::Gnome => ["46", "50"].contains(&major),
+        Kind::Kde => major == "6",
+        Kind::Hyprland => version == "0.56.2",
+        Kind::Cinnamon => ["5", "6"].contains(&major),
+        Kind::Xfce => major == "4",
+        Kind::Unknown => true,
+    }
+}
+
+fn version_of(kind: Kind, vars: &Vars) -> String {
+    if let Some(answer) = seam::replaced("session.version_of", (kind,)) {
+        return answer.unwrap_or_default();
+    }
+    match kind {
+        Kind::Gnome => {
+            let name = "org.gnome.Shell";
+            let version = busctl(&[
+                "get-property",
+                name,
+                "/org/gnome/Shell",
+                name,
+                "ShellVersion",
+            ]);
+            version
+                .and_then(|version| version.as_str().map(String::from))
+                .unwrap_or_default()
+        }
+        Kind::Kde => version_in(&said("plasmashell", &["--version"], vars)),
+        Kind::Hyprland => {
+            let version = || {
+                let instance = hyprland_instance(vars)?.instance;
+                let reply = said("hyprctl", &["-i", &instance, "-j", "version"], vars);
+                let reply: Json = serde_json::from_str(&reply).ok()?;
+                Some(reply["version"].as_str()?.to_owned())
+            };
+            version().unwrap_or_default()
+        }
+        Kind::Unknown => String::new(),
+        kind => desktop_version(kind.name()),
+    }
+}
+
+/// The desktop, its version and the interfaces that pcbridge uses, for the
+/// capability report. Kept for a minute.
+#[must_use]
+pub fn summary() -> Json {
+    static LAST: Mutex<Option<(Instant, Json)>> = Mutex::new(None);
+    if let Some(Ok(answer)) = seam::replaced("session.summary", ()) {
+        return answer;
+    }
+    let Ok(mut last) = LAST.lock() else {
+        return summary_of(&environment(), kind());
+    };
+    if let Some((_, summary)) = last.as_ref().filter(|(at, _)| at.elapsed() < KEPT) {
+        return summary.clone();
+    }
+    let summary = summary_of(&environment(), kind());
+    *last = Some((Instant::now(), summary.clone()));
+    summary
+}
+
+#[must_use]
+pub fn summary_of(vars: &Vars, kind: Kind) -> Json {
+    let names = bus_names();
+    let has = |name: &str| names.iter().any(|other| other == name);
+    let version = version_of(kind, vars);
+    let mut notes = vec![support_note(vars)];
+    if version.is_empty() {
+        notes.push(match kind {
+            Kind::Kde => "KDE Plasma did not report its version (plasmashell --version).".into(),
+            Kind::Hyprland => "Hyprland IPC did not report its version in this session.".into(),
+            Kind::Gnome => "GNOME Shell did not answer on the session bus.".into(),
+            _ => String::new(),
+        });
+    } else if !is_tested(kind, &version) {
+        notes.push(match kind {
+            Kind::Hyprland => {
+                format!("Hyprland {version} is untested; capabilities must be probed.")
+            }
+            Kind::Gnome => format!(
+                "GNOME Shell {version} is untested (pcbridge was tested on 46, 50); the \
+                 capabilities above are what was actually found."
+            ),
+            kind => format!(
+                "{} {version} is untested; the capabilities above are what was actually found.",
+                kind.name()
+            ),
+        });
+    }
+    notes.retain(|note| !note.is_empty());
+    let version = Some(version).filter(|version| !version.is_empty());
+    let of = |wanted: bool| version.as_ref().filter(|_| wanted);
+    let own = |name: &str| vars.get(name).filter(|value| !value.is_empty());
+    json!({
+        "environment": kind,
+        "gnome_shell": of(kind == Kind::Gnome),
+        "plasma": of(kind == Kind::Kde),
+        "hyprland": of(kind == Kind::Hyprland),
+        "x11_desktop": of(kind.is_x11()),
+        "session_type": own("XDG_SESSION_TYPE"),
+        "desktop": own("XDG_CURRENT_DESKTOP"),
+        "screencast": has("org.gnome.Mutter.ScreenCast"),
+        "remote_desktop": has("org.gnome.Mutter.RemoteDesktop"),
+        "notes": notes,
+    })
+}
+
 /// One call on the session bus; what is returned, without its type.
 #[must_use]
 pub fn busctl(args: &[&str]) -> Option<Json> {
+    if let Some(answer) = seam::replaced("session.busctl", args) {
+        return answer.ok().flatten();
+    }
     let mut command = Command::new("busctl");
     command.args(["--user", "--json=short"]).args(args);
     let done = command::run(&mut command, Duration::from_secs(5)).ok()?;
@@ -482,6 +692,9 @@ pub fn busctl(args: &[&str]) -> Option<Json> {
 
 #[must_use]
 pub fn bus_names() -> Vec<String> {
+    if let Some(answer) = seam::replaced("session.bus_names", ()) {
+        return answer.unwrap_or_default();
+    }
     let bus = "org.freedesktop.DBus";
     let names = busctl(&["call", bus, "/org/freedesktop/DBus", bus, "ListNames"]);
     let names = names.and_then(|names| Vec::<String>::deserialize(&names[0]).ok());
@@ -532,6 +745,9 @@ const KEPT: Duration = Duration::from_mins(1);
 /// is kept for a minute.
 #[must_use]
 pub fn kind() -> Kind {
+    if let Some(answer) = seam::replaced("session.kind", ()) {
+        return answer.unwrap_or(Kind::Unknown);
+    }
     static LAST: Mutex<Option<(Instant, Vars, Kind)>> = Mutex::new(None);
     const ASKED: [&str; 6] = [
         "XDG_CURRENT_DESKTOP",
@@ -593,6 +809,9 @@ pub fn grant_context(state: &Path) -> Json {
 /// the screen lock. Empty when it can be, and when nothing is known.
 #[must_use]
 pub fn support_note(vars: &Vars) -> String {
+    if let Some(answer) = seam::replaced("session.support_note", ()) {
+        return answer.unwrap_or_default();
+    }
     let session_type = var(vars, "XDG_SESSION_TYPE").to_lowercase();
     let tokens = desktop_tokens(vars);
     let kind = kind_of(&tokens);

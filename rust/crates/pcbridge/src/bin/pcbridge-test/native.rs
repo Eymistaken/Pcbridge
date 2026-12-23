@@ -40,13 +40,13 @@ impl Write for Stream {
 }
 
 /// A desktop error as text that the test can read back.
-fn refused(error: Box<Error>) -> String {
+pub fn refused(error: Box<Error>) -> String {
     json!({ "desktop": error }).to_string()
 }
 
 pub fn call(objects: &Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
     const MODULES: [&str; 7] = [
-        "Client", "Registry", "native", "Store", "lease", "policy", "session",
+        "Client", "Registry", "native", "Store", "lease", "policy", "desk",
     ];
     let (module, _) = name
         .split_once('.')
@@ -56,7 +56,7 @@ pub fn call(objects: &Objects, name: &str, args: &mut Option<Json>) -> Option<An
         "Client" => client_call(objects, name, args),
         "Registry" => registry_call(name, args),
         "Store" | "lease" => lease_call(name, args),
-        "session" => session_call(name, args),
+        "desk" => session_call(name, args),
         _ => plain_call(name, args),
     })
 }
@@ -170,16 +170,24 @@ fn session_call(name: &str, args: Json) -> Answer {
     let own = vars.is_none();
     let mut vars = vars.unwrap_or_else(session::environment);
     match name {
-        "session.repair" => {
+        "desk.repair" => {
             let fixed = session::repair(&mut vars);
             Ok(json!([fixed, vars]))
         }
-        "session.describe" => give(session::describe(&vars)),
-        "session.support_note" => give(session::support_note(&vars)),
-        "session.kind" if own => give(session::kind()),
-        "session.kind" => give(session::kind_from(&vars)),
-        "session.is_x11_session" => give(session::is_x11_session(&vars)),
-        "session.hyprland_instance" => give(session::hyprland_instance(&vars)),
+        "desk.describe" => give(session::describe(&vars)),
+        "desk.support_note" => give(session::support_note(&vars)),
+        "desk.kind" if own => give(session::kind()),
+        "desk.kind" => give(session::kind_from(&vars)),
+        "desk.summary" => {
+            let kind = session::kind_from(&vars);
+            give(if own {
+                session::summary()
+            } else {
+                session::summary_of(&vars, kind)
+            })
+        }
+        "desk.is_x11_session" => give(session::is_x11_session(&vars)),
+        "desk.hyprland_instance" => give(session::hyprland_instance(&vars)),
         _ => Err(format!("nothing answers to {name}")),
     }
 }

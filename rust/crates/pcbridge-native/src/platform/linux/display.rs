@@ -13,7 +13,7 @@
 //! no such signal on this path; its table is kept for `KSCREEN_CACHE`, the same
 //! two seconds the Python host keeps it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -25,6 +25,7 @@ use pcbridge_core::display::{
     DisplayError, DisplayState, LayoutMode, LogicalMonitor, Monitor, PhysicalMonitor,
 };
 use pcbridge_core::display::{DisplayMode, resolve, topology_id};
+pub use pcbridge_core::display::{hyprland_state, kscreen_state};
 use serde_json::Value;
 use zbus::proxy::SignalStream;
 use zbus::zvariant::OwnedValue;
@@ -152,96 +153,6 @@ fn to_state(wire: WireState) -> DisplayState {
     }
 }
 
-/// KScreen's rotation flag to Mutter's transform code (the neutral state's).
-fn kscreen_transform(rotation: u64) -> Option<u32> {
-    match rotation {
-        1 => Some(0),
-        2 => Some(1),
-        4 => Some(2),
-        8 => Some(3),
-        16 => Some(4),
-        32 => Some(5),
-        64 => Some(6),
-        128 => Some(7),
-        _ => None,
-    }
-}
-
-fn json_u32(value: &Value) -> u32 {
-    value
-        .as_u64()
-        .and_then(|number| u32::try_from(number).ok())
-        .unwrap_or(0)
-}
-
-fn json_i32(value: &Value) -> i32 {
-    value
-        .as_i64()
-        .and_then(|number| i32::try_from(number).ok())
-        .unwrap_or(0)
-}
-
-/// `kscreen-doctor -j` to the neutral state; `monitors._kscreen_state` in
-/// Python does the same and `kscreen_cases.json` pins both. No rules here.
-pub fn kscreen_state(data: &Value) -> Result<DisplayState, String> {
-    let mut physical = Vec::new();
-    let mut logical = Vec::new();
-    for output in data["outputs"].as_array().into_iter().flatten() {
-        if output["connected"].as_bool() != Some(true) {
-            continue;
-        }
-        let name = output["name"].as_str().unwrap_or_default().to_owned();
-        let current = match &output["currentModeId"] {
-            Value::String(id) => id.clone(),
-            other => other.to_string(),
-        };
-        let modes = output["modes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|mode| {
-                let id = match &mode["id"] {
-                    Value::String(id) => id.clone(),
-                    other => other.to_string(),
-                };
-                DisplayMode {
-                    width: json_u32(&mode["size"]["width"]),
-                    height: json_u32(&mode["size"]["height"]),
-                    is_current: id == current,
-                }
-            })
-            .collect();
-        physical.push(PhysicalMonitor {
-            connector: name.clone(),
-            vendor: String::new(),
-            product: String::new(),
-            serial: String::new(),
-            display_name: name.clone(),
-            modes,
-        });
-        if output["enabled"].as_bool() != Some(true) {
-            continue;
-        }
-        let rotation = output["rotation"].as_u64().unwrap_or(1);
-        let transform = kscreen_transform(rotation)
-            .ok_or_else(|| format!("unknown KScreen rotation {rotation} for {name}"))?;
-        logical.push(LogicalMonitor {
-            x: json_i32(&output["pos"]["x"]),
-            y: json_i32(&output["pos"]["y"]),
-            scale: output["scale"].as_f64().unwrap_or(0.0),
-            transform,
-            primary: output["priority"].as_u64() == Some(1),
-            connectors: vec![name],
-        });
-    }
-    Ok(DisplayState {
-        layout_mode: LayoutMode::Logical,
-        physical,
-        logical,
-        primary_is_focus: false,
-    })
-}
-
 fn read_kscreen() -> Result<DisplayState, SnapshotError> {
     let output = Command::new("kscreen-doctor")
         .arg("-j")
@@ -255,93 +166,6 @@ fn read_kscreen() -> Result<DisplayState, SnapshotError> {
     let data: Value = serde_json::from_slice(&output.stdout)
         .map_err(|error| SnapshotError::KScreen(format!("unreadable JSON: {error}")))?;
     kscreen_state(&data).map_err(SnapshotError::KScreen)
-}
-
-/// Hyprland `j/monitors` to the same neutral state as Python's adapter.
-/// `width` and `height` are raw mode pixels even at fractional scale and
-/// rotation; the shared resolver divides and swaps axes exactly once.
-pub fn hyprland_state(data: &Value) -> Result<DisplayState, String> {
-    let outputs = data.as_array().ok_or("monitors reply is not an array")?;
-    let mut names = HashSet::new();
-    let mut physical = Vec::new();
-    let mut logical = Vec::new();
-    for output in outputs {
-        if output["disabled"].as_bool() == Some(true) {
-            continue;
-        }
-        let name = output["name"]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .ok_or("monitor name is missing")?;
-        if !names.insert(name) {
-            return Err(format!("duplicate Hyprland output name {name}"));
-        }
-        if let Some(mirror_value) = output.get("mirrorOf") {
-            let mirror = mirror_value
-                .as_str()
-                .ok_or_else(|| format!("invalid mirror state for {name}"))?;
-            if mirror != "none" && !mirror.is_empty() {
-                return Err(format!(
-                    "mirrored Hyprland output {name} needs explicit mapping"
-                ));
-            }
-        }
-        let dimension = |field: &str| -> Result<u32, String> {
-            let value = output[field]
-                .as_u64()
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|value| *value > 0);
-            value.ok_or_else(|| format!("invalid {field} for {name}"))
-        };
-        let position = |field: &str| -> Result<i32, String> {
-            output[field]
-                .as_i64()
-                .and_then(|value| i32::try_from(value).ok())
-                .ok_or_else(|| format!("invalid {field} for {name}"))
-        };
-        let width = dimension("width")?;
-        let height = dimension("height")?;
-        let x = position("x")?;
-        let y = position("y")?;
-        let scale = output["scale"]
-            .as_f64()
-            .filter(|scale| scale.is_finite() && *scale > 0.0)
-            .ok_or_else(|| format!("invalid scale for {name}"))?;
-        let transform = output["transform"]
-            .as_u64()
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|value| *value <= 7)
-            .ok_or_else(|| format!("invalid transform for {name}"))?;
-        physical.push(PhysicalMonitor {
-            connector: name.to_owned(),
-            vendor: output["make"].as_str().unwrap_or_default().to_owned(),
-            product: output["model"].as_str().unwrap_or_default().to_owned(),
-            serial: output["serial"].as_str().unwrap_or_default().to_owned(),
-            display_name: output["description"].as_str().unwrap_or(name).to_owned(),
-            modes: vec![DisplayMode {
-                width,
-                height,
-                is_current: true,
-            }],
-        });
-        logical.push(LogicalMonitor {
-            x,
-            y,
-            scale,
-            transform,
-            primary: output["focused"].as_bool() == Some(true),
-            connectors: vec![name.to_owned()],
-        });
-    }
-    if logical.iter().filter(|monitor| monitor.primary).count() > 1 {
-        return Err("Hyprland reported multiple focused outputs".into());
-    }
-    Ok(DisplayState {
-        layout_mode: LayoutMode::Logical,
-        physical,
-        logical,
-        primary_is_focus: true,
-    })
 }
 
 fn read_hyprland(socket_path: &Path) -> Result<DisplayState, SnapshotError> {

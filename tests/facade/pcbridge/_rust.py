@@ -9,9 +9,11 @@ import atexit
 import dataclasses
 import itertools
 import json
+import operator
 import os
 import queue
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,75 @@ def asked(function: Any) -> int:
     """A number under which Rust can call this Python function."""
     _functions.append(function)
     return len(_functions) - 1
+
+
+@dataclasses.dataclass
+class Seam:
+    """A function of the facade that a test may replace, and what Rust calls it."""
+
+    name: str
+    module: str
+    attribute: str
+    original: Any
+    args: Any
+    result: Any
+    ask: Any
+
+
+_seams: list[Seam] = []
+
+
+def seam(name: str, *, args: Any = None, result: Any = None, ask: Any = None) -> Any:
+    """Marks a facade function: while a test has another one in its place, Rust
+    asks that one. `args` turns what Rust passes into the function's arguments,
+    `result` what it returns into JSON; `ask` does all of it by itself."""
+    def mark(function: Any) -> Any:
+        _seams.append(Seam(name, function.__module__, function.__qualname__, function, args, result, ask))
+        return function
+    return mark
+
+
+def seam_value(name: str, module: str, attribute: str) -> None:
+    """The same for a value in a module: Rust gets the one a test put there."""
+    original = getattr(sys.modules[module], attribute)
+    _seams.append(Seam(name, module, attribute, original, None, None, lambda value: value))
+
+
+def seamed() -> dict[str, int]:
+    """The seams that a test has replaced now, each with the number to ask."""
+    out = {}
+    for s in _seams:
+        now = operator.attrgetter(s.attribute)(sys.modules[s.module])
+        if now is s.original:
+            continue
+
+        def ask(*given: Any, s: Seam = s, now: Any = now) -> Any:
+            if s.ask:
+                return s.ask(now, *given)
+            positional, named = s.args(*given) if s.args else ((), {})
+            value = now(*positional, **named)
+            return s.result(value) if s.result else value
+
+        key = (id(s), id(now))
+        if key not in _asked_seams:
+            _asked_seams[key] = asked(ask)
+        out[s.name] = _asked_seams[key]
+    return out
+
+
+_asked_seams: dict[tuple[int, int], int] = {}
+
+
+def _ran(done: Any) -> list[Any]:
+    def text(value: Any) -> str:
+        return value.decode(errors="replace") if isinstance(value, bytes) else value if isinstance(value, str) else ""
+    code = done.returncode
+    return [code if isinstance(code, int) else 0, text(done.stdout), text(done.stderr)]
+
+
+# A test that patches `subprocess.run` answers for the programs Rust runs.
+_seams.append(Seam("command.run", "subprocess", "run", subprocess.run,
+                   lambda argv: ((argv,), {"capture_output": True, "text": True}), _ran, None))
 
 
 class RustError(Exception):
@@ -57,8 +128,10 @@ class Program:
                                         text=True, encoding="utf-8", bufsize=1)
         self.pid = os.getpid()
         self.sent: tuple[dict[str, str], str] | None = None
-        self.lock = threading.Lock()
+        self.seams: dict[str, int] = {}
+        self.lock = threading.RLock()
         self.numbers = itertools.count(1)
+        self.raised: list[Exception] = []
         self.waiting: dict[int, queue.SimpleQueue[Any]] = {}
         threading.Thread(target=self.read, daemon=True).start()
 
@@ -68,6 +141,8 @@ class Program:
             waiting = self.waiting.get(message["id"])
             if waiting is not None:
                 waiting.put(message)
+            elif "ask" in message:      # a thread that Rust started asks
+                threading.Thread(target=self.answer, args=(message,), daemon=True).start()
         for waiting in list(self.waiting.values()):
             waiting.put(None)
 
@@ -78,7 +153,22 @@ class Program:
                 if now != self.sent:
                     message["env"], message["cwd"] = now
                     self.sent = now
+                seams = seamed()
+                if seams != self.seams:
+                    message["seams"] = self.seams = seams
             self.process.stdin.write(json.dumps(message, default=plain) + "\n")
+
+    def answer(self, question: dict[str, Any]) -> None:
+        reply = {"number": question["number"]}
+        try:
+            reply["answer"] = _functions[question["ask"]](*question["args"])
+            json.dumps(reply["answer"], default=plain)
+        except Exception as exc:  # noqa: BLE001 - Rust is told, whatever it is
+            reply.pop("answer", None)
+            fields = getattr(exc, "to_dict", None)
+            reply["raised"] = {"desktop": fields() if fields else None, "text": str(exc)}
+            self.raised.append(exc)
+        self.send(reply)
 
     def call(self, name: str, args: tuple[Any, ...]) -> Any:
         number = next(self.numbers)
@@ -86,7 +176,7 @@ class Program:
         try:
             self.send({"id": number, "call": name, "args": args})
             while (answer := answers.get()) and "ask" in answer:
-                self.send({"id": number, "answer": _functions[answer["ask"]](*answer["args"])})
+                self.answer(answer)
         finally:
             del self.waiting[number]
         if answer is None:

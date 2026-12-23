@@ -20,7 +20,6 @@ test_desktop_cancellation
 test_desktop_gates
 test_desktop_state
 test_display_contract
-test_distro
 test_doc_links
 test_english_only
 test_execution_paths
@@ -31,10 +30,7 @@ test_fs_binary
 test_fs_edit
 test_fs_pages
 test_fs_read
-test_glow_health
-test_glow_owner
 test_grant_cli
-test_grantnotice
 test_hardening
 test_hashing
 test_hyprland_binds
@@ -43,10 +39,8 @@ test_hyprland_doctor_setup
 test_hyprland_focus
 test_hyprland_gate
 test_hyprland_monitors
-test_hyprland_session
 test_hyprland_state
 test_hyprland_windows
-test_idlewatch
 test_input_contract
 test_install_plan
 test_install_sh
@@ -54,7 +48,6 @@ test_job_time_limits
 test_kde_windows
 test_kwin
 test_layout_matrix
-test_lease_contract
 test_mcp_capture_delivery
 test_mcp_contract
 test_mcp_errors

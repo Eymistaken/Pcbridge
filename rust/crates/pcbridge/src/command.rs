@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
+use crate::seam;
+
 /// What a program left behind.
 #[derive(Clone, Debug, Default)]
 pub struct Done {
@@ -79,6 +81,27 @@ fn read_all(source: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     receive
 }
 
+/// What a test says that the program did.
+fn replaced(command: &Command) -> Option<io::Result<Done>> {
+    let words = [command.get_program()]
+        .into_iter()
+        .chain(command.get_args());
+    let words: Vec<_> = words.map(|word| word.to_string_lossy()).collect();
+    let answer: Result<(i32, String, String), _> = seam::replaced("command.run", (words,))?;
+    Some(
+        answer
+            .map_err(|raised| match raised.text() {
+                text if text.contains("timed out") => io::Error::new(io::ErrorKind::TimedOut, text),
+                text => io::Error::new(io::ErrorKind::NotFound, text),
+            })
+            .map(|(code, stdout, stderr)| Done {
+                code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }),
+    )
+}
+
 /// Runs it with nothing to read and collects what it writes. After `timeout`
 /// it is killed and the error is `TimedOut`.
 pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Done> {
@@ -91,6 +114,9 @@ pub fn run_with(
     input: Option<&[u8]>,
     timeout: Duration,
 ) -> io::Result<Done> {
+    if let Some(done) = replaced(command) {
+        return done;
+    }
     let stdin = if input.is_some() {
         Stdio::piped()
     } else {

@@ -1,9 +1,10 @@
 import os
 from unittest import mock
 
-from .._rust import call, path as _path
+from .._rust import call, path as _path, seam
 
 
+@seam("native.discover", args=lambda spec: ((spec,), {}))
 def discover_native_binary(spec, *, environ=None, package_root=None):
     given = {} if environ is None else dict(environ)
     if package_root is not None:

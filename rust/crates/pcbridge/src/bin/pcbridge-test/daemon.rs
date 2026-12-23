@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use pcbridge::jobs::{self, Jobs, Start};
 use pcbridge::power::{self, KeepAwake, Method, World};
-use pcbridge::session::{self, PerSession, Session};
+use pcbridge::session::{self, Entered, PerSession, Session};
 use pcbridge::{audit, sysinfo};
 use serde_json::{Map, Value as Json, json};
 
@@ -150,27 +150,29 @@ fn jobs_call(objects: &Objects, name: &str, args: Json) -> Answer {
     }
 }
 
+/// A session that the test is in.
 #[derive(serde::Deserialize)]
-struct Given {
+pub struct Given {
     key: String,
     transport: String,
     client: String,
     env: BTreeMap<String, String>,
 }
 
+/// What a call sees inside of a session, or outside of one.
+pub fn within(given: Option<Given>) -> Option<Entered> {
+    given.map(|given| {
+        session::enter(Arc::new(Session {
+            key: given.key,
+            transport: given.transport,
+            client: given.client,
+            env: given.env,
+            ..Session::default()
+        }))
+    })
+}
+
 fn session_call(objects: &Objects, name: &str, args: Json) -> Answer {
-    // What a call sees inside of a session, or outside of one.
-    let within = |given: Option<Given>| {
-        given.map(|given| {
-            session::enter(Arc::new(Session {
-                key: given.key,
-                transport: given.transport,
-                client: given.client,
-                env: given.env,
-                ..Session::default()
-            }))
-        })
-    };
     match name {
         "session.allowed_variable" => give(session::allowed_variable(&one(args)?)),
         "session.ended" => {

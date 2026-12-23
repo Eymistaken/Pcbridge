@@ -1,3 +1,4 @@
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,6 +58,11 @@ class LeaseStore:
         return LeaseSnapshot(self.read())
 
     def replace(self, data):
+        try:
+            json.dumps(dict(data), allow_nan=False)
+        except ValueError:      # no JSON: only another program could have written it
+            self.state_path.write_text(json.dumps(dict(data)))
+            return
         self._call("replace", dict(data))
 
     def grant(self, *, until, reason, granted, granted_by):

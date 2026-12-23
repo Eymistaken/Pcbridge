@@ -21,10 +21,14 @@ _current = ContextVar("pcbridge_session", default=None)
 current, bind, reset = _current.get, _current.set, _current.reset
 
 
-def _seen(what, default=""):
+def given():
+    """The session as Rust gets it."""
     info = current()
-    given = info and {"key": info.key, "transport": info.transport, "client": info.client, "env": info.env}
-    return call("session.seen", given, default)[what]
+    return info and {"key": info.key, "transport": info.transport, "client": info.client, "env": info.env}
+
+
+def _seen(what, default=""):
+    return call("session.seen", given(), default)[what]
 
 
 def key():

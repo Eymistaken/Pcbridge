@@ -48,14 +48,14 @@ class HintTests(unittest.TestCase):
                 self.assertTrue(all(n.strip() for n in names))
 
     def test_the_install_command_uses_the_family_package_manager(self) -> None:
-        self.assertEqual(distro.install_command("python3-gi", "atspi-bus", fam=distro.DEBIAN),
-                         "sudo apt install python3-gi at-spi2-core")
-        self.assertEqual(distro.install_command("python3-gi", "atspi-bus", fam=distro.ARCH),
-                         "sudo pacman -S --needed python-gobject at-spi2-core")
+        self.assertEqual(distro.install_command("gtk-launch", "atspi-bus", fam=distro.DEBIAN),
+                         "sudo apt install libgtk-3-bin at-spi2-core")
+        self.assertEqual(distro.install_command("gtk-launch", "atspi-bus", fam=distro.ARCH),
+                         "sudo pacman -S --needed gtk3 at-spi2-core")
         self.assertEqual(distro.install_command("script", "notify-send", fam=distro.ARCH),
                          "sudo pacman -S --needed util-linux libnotify")
-        self.assertEqual(distro.install_command("python3-gi", "atspi-bus", fam=distro.FEDORA),
-                         "sudo dnf install python3-gobject at-spi2-core")
+        self.assertEqual(distro.install_command("gtk-launch", "atspi-bus", fam=distro.FEDORA),
+                         "sudo dnf install gtk3 at-spi2-core")
 
     def test_the_plan_runs_the_manager_without_a_second_question(self) -> None:
         self.assertEqual(distro.install_argv(["tmux"], distro.DEBIAN),

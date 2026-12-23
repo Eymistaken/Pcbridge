@@ -23,12 +23,13 @@ use std::fs;
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_io::{Async, Timer};
 use futures_lite::future;
 
-use serde::{Deserialize, Serialize};
+use pcbridge_core::evidence::{self, RECORD_VERSION, writer_start_ticks};
+pub use pcbridge_core::evidence::{IdleRecord, NOTIFY_TIMEOUT_MS, SessionDisplay, unix_ms};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_callback, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
@@ -37,81 +38,9 @@ use wayland_protocols::ext::idle_notify::v1::client::{
 };
 
 pub const IDLE_STATE_FILE: &str = "idle.json";
-pub const NOTIFY_TIMEOUT_MS: u32 = 1000;
-const RECORD_VERSION: u32 = 3;
 /// How often the X11 watcher asks the X server.
 const X11_POLL: Duration = Duration::from_millis(100);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
-const MAX_RECORD_AGE_MS: u64 = 3000;
-/// The word in the writer's command line that proves it is the watcher.
-const WATCH_ARGUMENT: &str = "idle-watch";
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct IdleRecord {
-    pub version: u32,
-    pub pid: u32,
-    pub timeout_ms: u32,
-    pub idle: bool,
-    pub since_unix_ms: u64,
-    pub confirmed_unix_ms: u64,
-    pub writer_start_ticks: u64,
-    pub wayland_display: String,
-    pub hyprland_instance: String,
-    /// The X display an X11 watcher asked; empty for a Wayland one.
-    #[serde(default)]
-    pub x11_display: String,
-}
-
-/// Which display a record must name to belong to this session.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SessionDisplay<'a> {
-    Wayland(&'a str),
-    X11(&'a str),
-}
-
-impl IdleRecord {
-    fn matches_session(
-        &self,
-        now: u64,
-        display: SessionDisplay<'_>,
-        signature: &str,
-        start: u64,
-    ) -> bool {
-        let display_matches = match display {
-            SessionDisplay::Wayland(name) => {
-                !name.is_empty() && self.wayland_display == name && self.x11_display.is_empty()
-            }
-            SessionDisplay::X11(name) => {
-                !name.is_empty() && self.x11_display == name && self.wayland_display.is_empty()
-            }
-        };
-        self.version == RECORD_VERSION
-            && self.timeout_ms == NOTIFY_TIMEOUT_MS
-            && self.pid > 0
-            && start > 0
-            && self.writer_start_ticks == start
-            && display_matches
-            && self.hyprland_instance == signature
-            && self.confirmed_unix_ms <= now
-            && now - self.confirmed_unix_ms <= MAX_RECORD_AGE_MS
-            && self.since_unix_ms <= self.confirmed_unix_ms
-    }
-    /// Milliseconds since the last input, as far as this record can say.
-    #[must_use]
-    pub fn idle_ms(&self, now_unix_ms: u64) -> u64 {
-        if self.idle {
-            now_unix_ms.saturating_sub(self.since_unix_ms)
-        } else {
-            0
-        }
-    }
-}
-
-#[must_use]
-pub fn unix_ms(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
 
 /// `$XDG_RUNTIME_DIR/pcbridge/idle.json`, when there is a runtime dir.
 #[must_use]
@@ -121,46 +50,19 @@ pub fn state_path() -> Option<PathBuf> {
         .map(|dir| PathBuf::from(dir).join("pcbridge").join(IDLE_STATE_FILE))
 }
 
-fn writer_alive(pid: u32) -> bool {
-    fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|raw| {
-        raw.split(|byte| *byte == 0)
-            .any(|argument| argument == WATCH_ARGUMENT.as_bytes())
-    })
-}
-
-pub(crate) fn writer_start_ticks(pid: u32) -> Option<u64> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()
-}
-
 /// The idle time the watcher recorded, or None when it cannot be trusted
 /// (no file, a malformed or foreign record, a writer that is gone).
 #[must_use]
 pub fn read_idle_ms(path: &Path, now_unix_ms: u64) -> Option<u64> {
-    let record: IdleRecord = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     let x11 = super::desktop::DesktopKind::detect().is_x11();
     let display = std::env::var(if x11 { "DISPLAY" } else { "WAYLAND_DISPLAY" }).ok()?;
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
-    if !writer_alive(record.pid)
-        || !record.matches_session(
-            now_unix_ms,
-            if x11 {
-                SessionDisplay::X11(&display)
-            } else {
-                SessionDisplay::Wayland(&display)
-            },
-            &signature,
-            writer_start_ticks(record.pid)?,
-        )
-    {
-        return None;
-    }
-    Some(record.idle_ms(now_unix_ms))
+    let session = if x11 {
+        SessionDisplay::X11(&display)
+    } else {
+        SessionDisplay::Wayland(&display)
+    };
+    evidence::read_idle_ms(path, session, &signature, now_unix_ms)
 }
 
 fn write_record(path: &Path, record: &IdleRecord) -> std::io::Result<()> {

@@ -15,6 +15,8 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use crate::seam;
+
 const APP: &str = "pcbridge";
 
 #[must_use]
@@ -63,6 +65,9 @@ pub fn uid() -> u32 {
 /// The user's runtime directory, or none when there is no usable one.
 #[must_use]
 pub fn runtime_base() -> Option<PathBuf> {
+    if let Some(answer) = seam::replaced("paths.runtime_base", ()) {
+        return answer.ok().flatten();
+    }
     let set = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let set = set.filter(|path| path.is_absolute());
     set.into_iter()
@@ -171,4 +176,12 @@ pub fn resolve(path: &Path) -> PathBuf {
 #[must_use]
 pub fn expand(text: &str) -> PathBuf {
     resolve(Path::new(&expand_vars(text)))
+}
+
+/// Where things live that belong to this login only: readable by the user and
+/// gone with the session.
+#[must_use]
+pub fn session_dir() -> PathBuf {
+    let set = env::var_os("XDG_RUNTIME_DIR").filter(|path| !path.is_empty());
+    set.map_or_else(|| "/tmp/pcb".into(), PathBuf::from)
 }

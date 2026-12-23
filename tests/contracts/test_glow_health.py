@@ -1,13 +1,11 @@
 """An alive process or a ready JSON field alone cannot authorize control."""
 
-import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
-import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -16,6 +14,8 @@ from pcbridge.desktop.lease import LeaseToken
 from pcbridge.desktop import monitors
 from tests.contracts.test_hyprland_monitors import output
 
+# The program that runs, not a link or a wrapper that leads to it.
+PYTHON = Path("/proc/self/exe").resolve()
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/native/glow_health_cases.json"
 
 
@@ -63,50 +63,79 @@ class GlowHealthTests(unittest.TestCase):
                 self.assertIs(glowstate.matches({**data["base"], **case["patch"]}, token,
                     display=data["display"], signature=data["signature"], now_ms=case["now_ms"]), case["expected"])
 
+    def writer(self, *words: str, **environment: str) -> subprocess.Popen:
+        """A process with the words of a frame writer. Its program is this Python."""
+        folder = tempfile.mkdtemp(prefix="pcb-glow-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        for name in ("glow-watch", "idle-watch"):
+            Path(folder, name).write_text("print(flush=True); import sys; sys.stdin.read()")
+        env = {**os.environ, "WAYLAND_DISPLAY": "wayland-1", "HYPRLAND_INSTANCE_SIGNATURE": "fixture-session",
+               **environment}
+        process = subprocess.Popen([PYTHON, *words], cwd=folder, env=env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.stdin.close)
+        process.stdout.readline()
+        return process
+
     def test_writer_role_requires_actual_grant_and_session_arguments(self):
         token = LeaseToken("fixture-grant", 2)
-        directory, binary = Path("/fixture/state"), Path("/fixture/native")
-        valid = b"/fixture/native\0glow-watch\0/fixture/state\0fixture-grant\0" + b"2\0"
-        info = SimpleNamespace(st_dev=1, st_ino=2, st_uid=os.getuid())
-        environment = b"WAYLAND_DISPLAY=wayland-1\0HYPRLAND_INSTANCE_SIGNATURE=fixture-session\0"
-        for raw, expected in [(valid, True), (valid.replace(b"fixture-grant", b"previous-grant"), False),
-                              (valid.replace(b"2\0", b"3\0"), False), (valid.replace(b"glow-watch", b"idle-watch"), False)]:
-            with self.subTest(raw=raw), mock.patch.object(Path, "read_bytes", return_value=raw), \
-                    mock.patch.object(Path, "stat", return_value=info), \
-                    mock.patch.object(Path, "open", return_value=io.BytesIO(environment)), \
-                    mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-1", HYPRLAND_INSTANCE_SIGNATURE="fixture-session"):
-                self.assertIs(glowstate._writer_matches_binary(100, directory, binary, token), expected)
-        with mock.patch.object(Path, "read_bytes", return_value=valid), \
-                mock.patch.object(Path, "stat", return_value=info), \
-                mock.patch.object(Path, "open", return_value=io.BytesIO(environment)), \
-                mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-2", HYPRLAND_INSTANCE_SIGNATURE="fixture-session"):
-            self.assertFalse(glowstate._writer_matches_binary(100, directory, binary, token))
+        data = json.loads(FIXTURE.read_text())
+        self.assertEqual((data["display"], data["signature"]), ("wayland-1", "fixture-session"))
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(
+                os.environ, WAYLAND_DISPLAY="wayland-1", HYPRLAND_INSTANCE_SIGNATURE="fixture-session"):
+            directory = Path(temporary).resolve()
+
+            def accepts(*words: str, binary: Path = PYTHON, **environment: str) -> bool:
+                process = self.writer(*words, **environment)
+                record = {**data["base"], "grant_id": token.grant_id, "revoke_epoch": 2, "pid": process.pid,
+                          "owner_pid": os.getpid(),
+                          "writer_start_ticks": glowstate._writer_start_ticks(process.pid),
+                          "owner_start_ticks": glowstate._writer_start_ticks(os.getpid())}
+                path = directory / glowstate.STATE_FILE
+                path.write_text(json.dumps(record))
+                path.chmod(0o600)
+                return glowstate.read(directory, token, binary=binary, now_ms=10500) is not None
+
+            valid = ("glow-watch", str(directory), "fixture-grant", "2")
+            self.assertTrue(accepts(*valid))
+            self.assertFalse(accepts("glow-watch", str(directory), "previous-grant", "2"))
+            self.assertFalse(accepts("glow-watch", str(directory), "fixture-grant", "3"))
+            self.assertFalse(accepts("glow-watch", "/another/state", "fixture-grant", "2"))
+            self.assertFalse(accepts("idle-watch", str(directory), "fixture-grant", "2"))
+            self.assertFalse(accepts(*valid, WAYLAND_DISPLAY="wayland-2"))
+            self.assertFalse(accepts(*valid, HYPRLAND_INSTANCE_SIGNATURE="another"))
+            self.assertFalse(accepts(*valid, binary=Path("/bin/sh")))
 
     def test_reader_rejects_untrusted_files_and_dead_or_reused_processes(self):
         data = json.loads(FIXTURE.read_text())
         token = LeaseToken(**data["token"])
-        # A CI launcher can belong to root. Own both fixture processes so
-        # their identities satisfy the same-user requirement being tested.
-        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
-                              stdin=subprocess.PIPE) as writer, \
-                tempfile.TemporaryDirectory() as temporary, \
-                mock.patch.dict(os.environ, WAYLAND_DISPLAY=data["display"], HYPRLAND_INSTANCE_SIGNATURE=data["signature"]), \
-                mock.patch.object(glowstate, "_writer_matches_binary", return_value=True):
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(
+                os.environ, WAYLAND_DISPLAY=data["display"], HYPRLAND_INSTANCE_SIGNATURE=data["signature"]):
+            directory = Path(temporary).resolve()
+            writer = self.writer("glow-watch", str(directory), token.grant_id, str(token.revoke_epoch))
             record = {**data["base"], "pid": writer.pid, "owner_pid": os.getpid(),
                       "writer_start_ticks": glowstate._writer_start_ticks(writer.pid),
                       "owner_start_ticks": glowstate._writer_start_ticks(os.getpid())}
-            directory = Path(temporary)
             path = directory / glowstate.STATE_FILE
-            def read():
-                return glowstate.read(directory, token, binary=Path("/fixture/native"), now_ms=10500)
+
+            def read(**changed):
+                if changed:
+                    path.write_text(json.dumps({**record, **changed}))
+                return glowstate.read(directory, token, binary=PYTHON, now_ms=10500)
+
             self.assertIsNone(read())
             path.write_text(json.dumps(record))
             path.chmod(0o600)
-            self.assertEqual(read(), record)
-            with mock.patch.object(glowstate, "_writer_start_ticks", return_value=None):
-                self.assertIsNone(read())
-            with mock.patch.object(glowstate, "_parent_pid", return_value=0):
-                self.assertIsNone(read())
+            self.assertEqual({**read(), "x11_display": ""}, {**record, "x11_display": ""})
+            # The number of either process belongs to another one by now.
+            self.assertIsNone(read(writer_start_ticks=record["writer_start_ticks"] + 1))
+            self.assertIsNone(read(owner_start_ticks=record["owner_start_ticks"] + 1))
+            # A process that is not the writer's parent does not own it.
+            self.assertIsNone(read(owner_pid=os.getppid(),
+                                   owner_start_ticks=glowstate._writer_start_ticks(os.getppid())))
+            self.assertIsNotNone(read(**record))
             path.chmod(0o644)
             self.assertIsNone(read())
             path.chmod(0o600)
@@ -119,6 +148,12 @@ class GlowHealthTests(unittest.TestCase):
             target.write_text(json.dumps(record))
             target.chmod(0o600)
             path.symlink_to(target)
+            self.assertIsNone(read())
+            path.unlink()
+            target.rename(path)
+            self.assertIsNotNone(read())
+            writer.stdin.close()
+            writer.wait()
             self.assertIsNone(read())
 
 

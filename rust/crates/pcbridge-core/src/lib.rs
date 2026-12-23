@@ -2,6 +2,7 @@
 
 pub mod display;
 pub mod error;
+pub mod evidence;
 pub mod frame;
 pub mod input;
 pub mod lease;

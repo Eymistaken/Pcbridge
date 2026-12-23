@@ -9,8 +9,8 @@ use super::desktop_state::{DesktopStateProvider, ScreenLockState, SessionDesktop
 use super::display::{DisplayReader, DisplaySnapshot};
 use super::glow::{Overlay, breath, fade_in, fade_out};
 use super::glow_state::{FrameRecord, FrameSession, parent_pid};
-use super::idle::{unix_ms, writer_start_ticks};
 use crate::glow::appearance::FADE_IN_MS;
+use pcbridge_core::evidence::{unix_ms, writer_start_ticks};
 
 /// Fades follow the screen; the breath moves far less than one level a frame.
 const FADE_FRAME: Duration = Duration::from_millis(16);
@@ -78,12 +78,13 @@ pub fn watch(directory: &Path, token: LeaseToken) -> Result<(), String> {
     if provider.screen_lock().state != ScreenLockState::KnownUnlocked {
         return Err("The selected session is not known unlocked".into());
     }
-    let session =
-        FrameSession::current().ok_or(if super::desktop::DesktopKind::detect().is_x11() {
+    let session = super::glow_state::current_session().ok_or(
+        if super::desktop::DesktopKind::detect().is_x11() {
             "No X display"
         } else {
             "No Wayland display or Hyprland instance"
-        })?;
+        },
+    )?;
     // On Plasma a layout read starts a `kscreen-doctor` (17 ms of CPU) and a
     // lock read is a D-Bus call; nothing there waits for this frame's proof.
     let plasma = matches!(session, FrameSession::Plasma { .. });

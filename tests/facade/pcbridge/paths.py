@@ -1,6 +1,6 @@
 import os
 
-from ._rust import ROOT, call, path as _path
+from ._rust import ROOT, call, path as _path, seam
 
 LEGACY_REPO_CONFIG = ROOT / "config.toml"
 
@@ -16,8 +16,13 @@ def _function(name):
     return function
 
 
-for _name in ("config_home", "config_file", "state_home", "cache_home", "data_home", "runtime_base", "socket_path"):
+for _name in ("config_home", "config_file", "state_home", "cache_home", "data_home", "socket_path"):
     globals()[_name] = _function(_name)
+
+
+@seam("paths.runtime_base")
+def runtime_base():
+    return _path(call("paths.runtime_base"))
 
 
 def runtime_dir(create=False):
