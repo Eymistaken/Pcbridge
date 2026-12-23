@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,25 @@ _REMOTE = {"token_issued", "authorize_started", "code_issued", "consent_granted"
            "client_registered", "password_failed", "remote_client_revoked", "tokens_hashed",
            "login_failed", "token_revoked"}
 _AGENT = {"agent_run", "job_cancel", "computer_task"}
+
+
+# An action as a command, to be read before its summary: `Run make test`. It
+# reads right for a refused one too.
+TITLES = {
+    "shell_run": "Run", "shell_run_background": "Start", "fs_read": "Read", "fs_write": "Write",
+    "fs_edit": "Edit", "fs_list": "List", "fs_search": "Search",
+    "agent_run": "Start an agent", "job_cancel": "Stop a job", "computer_task": "Do a desktop task",
+    "tmux_start": "Open a terminal", "tmux_send": "Type in a terminal", "tmux_keys": "Type in a terminal",
+    "tmux_kill": "Close a terminal",
+    "screen_capture": "Take a screenshot", "pcb_shot": "Take a screenshot", "mouse": "Mouse",
+    "keyboard": "Keyboard", "ui_dump": "Read a window", "ui_click": "Click",
+    "ui_set_text": "Fill in a field", "window_focus": "Switch to", "window_list": "List the windows",
+    "find_text": "Look for text", "wait_for_text": "Wait for text", "computer_batch": "Do",
+    "pcb_do": "Do", "screen_record": "Record the screen", "screen_frames": "Look at a recording",
+    "desktop_unlock": "Unlock desktop control", "desktop_lock": "Lock desktop control",
+    "client_registered": "Register an app", "token_issued": "Sign in", "password_failed": "Password",
+    "consent_granted": "Allow an app", "remote_client_revoked": "Sign out",
+}
 
 
 @dataclass
@@ -73,6 +93,11 @@ class Entry:
     def failed(self) -> bool:
         return self.result in ("refused", "failed")
 
+    @property
+    def title(self) -> str:
+        """The action in words: `Run`, `Read`, `Take a screenshot`."""
+        return TITLES.get(self.tool) or self.tool.replace("_", " ").capitalize()
+
     def what(self) -> str:
         return summary_of(self.event, self.data)
 
@@ -111,7 +136,8 @@ def _short(value: Any, width: int = 48) -> str:
 def summary_of(event: str, d: dict[str, Any]) -> str:
     """A short, content-free summary from the entry's own fields."""
     if "reason" in d and result_of(event, d) == "refused":
-        return _short(d["reason"])
+        # Without the code in front of it: `USER_ACTIVE: the keyboard ...`.
+        return _short(re.sub(r"^[A-Z][A-Z_]+: ", "", str(d["reason"])))
     if "error" in d:
         return _short(d["error"])
     if event.startswith("shell_run") and "cmd" in d:

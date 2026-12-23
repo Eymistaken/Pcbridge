@@ -21,14 +21,14 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import DataTable, Input, Static, Switch
+from textual.widgets import DataTable, Input, Static
 
 from .. import remotepassword as rp
 from .dialogs import Confirm, ShowOnce
 from .pane import ScrollPane, while_mounted
 from .theme import PALETTE
 from .desktop_pane import item_text
-from .widgets import Button, CheckLine, FitTable, SectionTitle, Segmented, key_label
+from .widgets import Button, CheckLine, FitTable, Item, SectionTitle, Segmented, Switch, key_label
 
 CSS = """
 RemotePane #address {
@@ -233,8 +233,7 @@ def row_id(name: str) -> str:
 
 
 class RemotePane(ScrollPane):
-    FOOTER = [("t", "On/Off", "key:t"), ("y", "Copy address", "key:y"),
-              ("p", "Password", "key:p"), ("x", "Sign out an app", "key:x")]
+    FOOTER = [("t", "On/Off", "key:t"), ("x", "Sign out an app", "key:x")]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -248,7 +247,7 @@ class RemotePane(ScrollPane):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="page"):
-            with Horizontal(classes="item"):
+            with Item():
                 yield Static("Reading the tunnel…", id="tunnel-text", classes="item-text")
                 yield Switch(id="tunnel-switch")
             with Horizontal(classes="item"):
@@ -520,10 +519,10 @@ class RemotePane(ScrollPane):
             return None
         return str(table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value)
 
-    @on(DataTable.CellSelected, "#apps-table")
-    def _cell(self, event: DataTable.CellSelected) -> None:
-        if event.coordinate.column == 3:
-            self.ask_revoke(str(event.cell_key.row_key.value))
+    @on(FitTable.CellClicked, "#apps-table")
+    def _clicked(self, event: FitTable.CellClicked) -> None:
+        if event.column == 3:
+            self.ask_revoke(event.row)
 
     def press_x(self) -> None:
         rid = self.selected_row()

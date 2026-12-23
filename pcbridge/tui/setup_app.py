@@ -49,7 +49,7 @@ from .. import nixos as nixoslib
 from ..cli import connect as connectlib
 from ..cli import install as inst
 from ..cli import setupflow
-from .logo import FIXED_BASE, Logo, mix
+from .logo import FIXED_BASE, MARGIN_BOTTOM, MARGIN_TOP, Logo, mix
 from .theme import CSS as THEME_CSS
 from .theme import PALETTE, SPINNER, THEME, css_variables
 from .widgets import key_label
@@ -368,13 +368,33 @@ class RevealLogo(Logo):
     def __init__(self, glow: bool = True, **kwargs: Any) -> None:
         super().__init__(state="active" if glow else "idle", **kwargs)
         self.reveal = 10 ** 6
+        self._revealing: Any = None
+
+    def start(self) -> None:
+        """Draw the letters in, on a clock of its own: the screen's 10 frames
+        a second are enough for stars, not for an edge that moves."""
+        began = time.monotonic()
+
+        def step() -> None:
+            self.reveal = round((time.monotonic() - began) * 60)
+            if self.reveal >= self.pw:
+                self._revealing.stop()
+            self.refresh()
+
+        if self._revealing is not None:
+            self._revealing.stop()
+        self._revealing = self.set_interval(1 / 30, step)
+        step()
+
+    def frame_key(self) -> tuple:
+        return (*super().frame_key(), min(self.reveal, self.pw))
 
     def pixels(self) -> dict[tuple[int, int], tuple[int, int, int]]:
         pix = super().pixels()
         if self.reveal >= self.pw:
             return pix
         out = {p: c for p, c in pix.items() if p[0] < self.reveal}
-        for y in range(self.mt, self.mt + self.bh):
+        for y in range(MARGIN_TOP, self.ph - MARGIN_BOTTOM):
             out[(self.reveal, y)] = rgb(C["accent"])
         return out
 
@@ -966,7 +986,8 @@ class SetupApp(App[str]):
         with Vertical(id="welcome"):
             with Horizontal(id="welcome-cols"):
                 with Vertical(id="welcome-left"):
-                    yield RevealLogo(glow=self.background_known, id="logo", base=self.base)
+                    yield RevealLogo(glow=self.background_known, id="logo",
+                                     base=self.base if self.background_known else None)
                     yield Static(LEAD, id="lead")
                     lead2 = Text("About a minute. Nothing on this computer changes before you press ",
                                  style=C["muted"])
@@ -1215,9 +1236,8 @@ class SetupApp(App[str]):
             sky.refresh()
         local = self.frame - self.entered
         if self.step == "welcome":
-            logo = self.query_one(RevealLogo)
-            logo.reveal = local * 3 if self.motion else 10 ** 6
-            logo.refresh()
+            if local == 1 and self.motion:
+                self.query_one(RevealLogo).start()
             self.query_one("#probes", Static).update(self._probes_text(local))
         elif self.step == "install":
             self.query_one(TaskList).refresh()

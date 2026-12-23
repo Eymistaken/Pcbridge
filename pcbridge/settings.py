@@ -23,6 +23,7 @@ they are set.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import os
 import re
 import tempfile
@@ -376,6 +377,11 @@ def example_help() -> dict[str, str]:
         text = assetslib.asset_path("config.example.toml").read_text(encoding="utf-8")
     except (OSError, FileNotFoundError):
         return {}
+    return _help_of(text)
+
+
+@functools.lru_cache(maxsize=1)
+def _help_of(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     _walk_help(tomlkit.parse(text), "", out)
     return out

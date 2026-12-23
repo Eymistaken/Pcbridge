@@ -20,13 +20,13 @@ from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Input, OptionList, Static, Switch
+from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from .. import settings as S
 from .pane import Pane
 from .theme import PALETTE
-from .widgets import RESTART_NOTES, Button, CheckLine, NumberInput, Segmented, key_label
+from .widgets import RESTART_NOTES, Button, CheckLine, NumberInput, Segmented, Switch, key_label
 
 CSS = """
 SettingsPane #settings-top {
@@ -118,6 +118,7 @@ SettingsPane .key-block.current .key-meta, SettingsPane .key-meta.env {
     display: block;
 }
 SettingsPane .key-error {
+    display: none;
     color: $pb-error;
     padding-left: 2;
 }
@@ -149,7 +150,7 @@ def key_of(block_id_: str) -> str:
 
 
 class SettingsPane(Pane):
-    FOOTER = [("/", "Search", "key:slash"), ("^s", "Save", "key:ctrl_s"),
+    FOOTER = [("/", "Search", "key:slash"), 
               ("^z", "Back to default", "key:ctrl_z")]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -343,7 +344,9 @@ class SettingsPane(Pane):
 
     def _error(self, key: str, text: str) -> None:
         try:
-            self.query_one(f"#{block_id(key)} .key-error", Static).update(text)
+            line = self.query_one(f"#{block_id(key)} .key-error", Static)
+            line.update(text)
+            line.display = bool(text)
         except Exception:  # noqa: BLE001
             pass
 

@@ -22,7 +22,7 @@ from textual.widgets import DataTable, Static
 
 from .pane import Pane, while_mounted
 from .theme import PALETTE
-from .widgets import Button, FitTable, SectionTitle, key_label, set_kind
+from .widgets import Button, FitTable, SectionTitle, key_label, switch_text
 
 CSS = """
 ConnectionsPane #conn-status {
@@ -41,23 +41,14 @@ ConnectionsPane #conn-actions {
 ON_STATES = ("connected", "outdated")
 
 
-def mini_switch(on: bool, disabled: bool = False) -> Text:
-    """A one-row switch: the knob right in green when on, left in gray when off."""
-    if disabled:
-        return Text("[ ·· ]", style=PALETTE["dim"])
-    if on:
-        return Text.assemble(("[ ", PALETTE["rule"]), ("━●", PALETTE["ok"]), (" ]", PALETTE["rule"]))
-    return Text.assemble(("[ ", PALETTE["rule"]), ("●━", PALETTE["muted"]), (" ]", PALETTE["rule"]))
-
-
 def state_text(state: str, busy: bool = False) -> Text:
     if busy:
         return Text("⠹ working…", style=PALETTE["working"])
     return {
-        "connected": Text("● connected", style=PALETTE["ok"]),
+        "connected": Text(),
         "outdated": Text("▲ needs an update", style=PALETTE["warning"]),
-        "switched off": Text("off", style=PALETTE["dim"]),
-        "not connected": Text("off", style=PALETTE["dim"]),
+        "switched off": Text(),
+        "not connected": Text(),
         "not installed": Text("not installed", style=PALETTE["dim"]),
     }.get(state, Text(state, style=PALETTE["dim"]))
 
@@ -70,7 +61,7 @@ def short_path(path: str) -> str:
 
 
 class ConnectionsPane(Pane):
-    FOOTER = [("space", "Connect/Disconnect", "key:space"), ("g", "Look again", "key:g")]
+    FOOTER = [("space", "On/Off", "key:space"), ("g", "Look again", "key:g")]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -87,10 +78,9 @@ class ConnectionsPane(Pane):
             with VerticalScroll(classes="split-detail"):
                 yield SectionTitle("", id="conn-title")
                 yield Static("", id="conn-state")
-                yield Static("", id="conn-diff", classes="box")
+                yield Static("", id="conn-diff")
                 with Horizontal(id="conn-actions"):
                     yield Button(key_label("Update", "u"), id="conn-update", classes="primary", compact=True)
-                    yield Button("Connect", id="conn-toggle", compact=True)
                     yield Button("Open its config", id="conn-open", classes="link", compact=True)
 
     def on_mount(self) -> None:
@@ -136,7 +126,7 @@ class ConnectionsPane(Pane):
             r = self.rows[cid]
             busy = cid in self.busy
             installed = r["state"] != "not installed"
-            table.add_row(mini_switch(r["state"] in ON_STATES, disabled=not installed or busy),
+            table.add_row(switch_text(r["state"] in ON_STATES, busy=busy) if installed else "",
                           Text(r["name"], style="bold" if installed else PALETTE["dim"]),
                           state_text(r["state"], busy), key=cid)
         table.fit()
@@ -152,11 +142,11 @@ class ConnectionsPane(Pane):
         if key and key != self.selected:
             self.show_client(key)
 
-    @on(DataTable.CellSelected, "#conn-table")
-    def _cell(self, event: DataTable.CellSelected) -> None:
-        key = str(event.cell_key.row_key.value)
-        if event.coordinate.column == 0 and key in self.rows:
-            self.toggle(key)
+    @on(FitTable.CellClicked, "#conn-table")
+    def _clicked(self, event: FitTable.CellClicked) -> None:
+        """A click on a row's switch turns it; elsewhere it only picks the row."""
+        if event.column == 0:
+            self.toggle(event.row)
 
     def show_client(self, cid: str) -> None:
         r = self.rows.get(cid)
@@ -167,25 +157,25 @@ class ConnectionsPane(Pane):
         self.query_one("#conn-title", SectionTitle).set(r["name"])
         note = self.query_one("#conn-state", Static)
         note.display = cid in self.changed
-        note.update(Text(f"▲ Restart {r['name']} to finish. The old file is kept in "
-                         f"{self.changed.get(cid)}.", style=PALETTE["warning"]))
+        if note.display:
+            note.update(Text(f"▲ Restart {r['name']} to finish. The old file is kept in "
+                             f"{self.changed[cid]}.", style=PALETTE["warning"]))
         update = self.query_one("#conn-update", Button)
-        toggle = self.query_one("#conn-toggle", Button)
         update.display = r["state"] == "outdated"
         update.disabled = cid in self.busy
-        on = r["state"] in ON_STATES
-        toggle.label = key_label("Disconnect" if on else "Connect", "space")
-        set_kind(toggle, "" if on else ("" if r["state"] == "outdated" else "primary"))
-        toggle.disabled = cid in self.busy or not installed
-        toggle.display = installed
         self.query_one("#conn-open", Button).display = installed and bool(r.get("config"))
         diff = self.query_one("#conn-diff", Static)
+        diff.remove_class("box")
         if not installed:
             diff.update(Text(f"Install {r['name']}, then press g to look again.", style=PALETTE["muted"]))
             return
+        if r["state"] == "connected":
+            diff.update(Text("Has pcbridge's tools. Turning it off keeps a backup of its config.",
+                             style=PALETTE["muted"]))
+            return
         diff.update(Text("Reading its config…", style=PALETTE["dim"]))
         self._preview_request += 1
-        self._preview_worker(self._preview_request, cid, not on or r["state"] == "outdated")
+        self._preview_worker(self._preview_request, cid, True)
 
     @work(thread=True, exclusive=True, group="connections-preview")
     def _preview_worker(self, request: int, cid: str, connect: bool) -> None:
@@ -200,21 +190,22 @@ class ConnectionsPane(Pane):
         if request != self._preview_request or cid != self.selected:
             return
         out = Text()
-        verb = "Connect" if connect else "Disconnect"
-        out.append(f"{verb} changes this file, after a backup:\n", style=PALETTE["muted"])
+        out.append("Turning it on changes this file, after a backup:\n" if self.rows[cid]["state"] != "outdated"
+                   else "It starts an old pcbridge. Update changes this file, after a backup:\n",
+                   style=PALETTE["muted"])
         if status == "plan" and " -> " in detail:
             change, _, where = detail.rpartition("  [")
             before, _, after = change.partition(" -> ")
             out.append(f"{short_path(where.rstrip(']'))}\n", style=PALETTE["dim"])
             if before and before != "(not registered)":
                 out.append(f"- {before}\n", style=PALETTE["error"])
-            out.append(f"+ {after}" if after != "off" else "+ (switched off or removed)",
-                       style=PALETTE["ok"])
+            out.append(f"+ {after}", style=PALETTE["ok"])
         elif status == "ok":
             out.append(f"  nothing: {detail}", style=PALETTE["dim"])
         else:
             out.append(f"  {detail}", style=PALETTE["warning"])
         self.query_one("#conn-diff", Static).update(out)
+        self.query_one("#conn-diff").add_class("box")
 
     # -- changes ---------------------------------------------------------------
 
@@ -223,11 +214,6 @@ class ConnectionsPane(Pane):
         if r is None or cid in self.busy or r["state"] == "not installed":
             return
         self._change(cid, connect=r["state"] not in ON_STATES)
-
-    @on(Button.Pressed, "#conn-toggle")
-    def _toggle_button(self) -> None:
-        if self.selected:
-            self.toggle(self.selected)
 
     @on(Button.Pressed, "#conn-update")
     def press_u(self) -> None:

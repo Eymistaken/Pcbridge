@@ -1,9 +1,8 @@
 """The Home tab: is everything fine, and what is running.
 
-The logo with one line of state, then only what needs a look: the connected
-apps, remote access, health, the running jobs and the last actions. A
-problem's explanation, and its fix, open with the Health row's button.
-Health is `pcbridge doctor` in a worker; Fix repairs that one check only.
+The logo, whose glow is the state; the apps, remote access and health, each a
+row that leads to more; the running jobs; the last actions. Every fact is
+here once: a job is in Running, so no line says that it runs. Health is `pcbridge doctor` in a worker; Fix repairs that one check only.
 
 When a newer release is out the logo turns into a green arrow (the app
 checks at start, `PcbridgeApp.upgrade_phase`); the arrow or `u` installs
@@ -28,7 +27,7 @@ from . import auditlog
 from .logo import Logo
 from .pane import ScrollPane, while_mounted
 from .theme import PALETTE, SPINNER
-from .widgets import Button, FitTable, SectionTitle, key_label
+from .widgets import Button, FitTable, Row, SectionTitle, key_label
 
 CSS = """
 /* The scrollbar's column is always kept, so the centered logo does not
@@ -45,11 +44,19 @@ OverviewPane #logo-row {
 .short OverviewPane #logo-row, .tiny OverviewPane #logo-row {
     display: none;
 }
+OverviewPane #facts {
+    height: auto;
+    border: round $pb-rule;
+}
+.short OverviewPane #facts, .tiny OverviewPane #facts {
+    border: none;
+}
 OverviewPane #logo-line {
     width: 100%;
     height: auto;
     text-align: center;
     margin-bottom: 1;
+    display: none;
 }
 OverviewPane #logo-restart-box {
     width: auto;
@@ -74,11 +81,8 @@ OverviewPane #logo-restart:disabled {
 }
 OverviewPane #health-panel {
     height: auto;
-    margin: 0 0 1 14;
+    margin: 1 1 0 1;
     display: none;
-}
-.narrow OverviewPane #health-panel {
-    margin-left: 0;
 }
 OverviewPane #health-panel.shown {
     display: block;
@@ -102,16 +106,10 @@ OverviewPane #health-fix-command {
     color: $pb-muted;
 }
 OverviewPane SectionTitle {
-    margin-top: 0;
+    margin: 1 0 0 1;
 }
 OverviewPane #jobs-box {
-    margin-bottom: 1;
-}
-.short OverviewPane SectionTitle {
-    margin-top: 1;
-}
-.short OverviewPane #jobs-box {
-    margin-bottom: 0;
+    height: auto;
 }
 """
 
@@ -159,13 +157,8 @@ class OverviewPane(ScrollPane):
         self._spin = 0
 
     def footer(self) -> list[tuple[str, str, str]]:
-        out = [("l", "Lock/Unlock", "app.toggle_grant")]
-        if getattr(self.app, "upgrade_phase", "none") not in ("none", "done"):
-            out.append(("u", "Update", "app.upgrade"))
-        check = self.selected_check() if self.health_open() else None
-        if check is not None and check.get("fixable"):
-            out.append(("f", "Fix", "key:f"))
-        return out
+        offered = getattr(self.app, "upgrade_phase", "none") not in ("none", "done")
+        return [("u", "Update", "app.upgrade")] if offered else []
 
     # -- layout ---------------------------------------------------------------------
 
@@ -176,45 +169,37 @@ class OverviewPane(ScrollPane):
                 with Vertical(id="logo-restart-box"):
                     yield Button(key_label("Restart to update", "u"), id="logo-restart")
             yield Static("", id="logo-line")
-            with Horizontal(classes="item", id="daemon-row"):
-                yield Static("pcbridge", classes="item-name")
-                yield Static("", id="svc-daemon", classes="item-text")
-                yield Button("Restart", id="svc-restart", compact=True)
-            with Horizontal(classes="item"):
-                yield Static("Apps", classes="item-name")
-                yield Static("…", id="svc-clients", classes="item-text")
-                yield Button("Manage ›", id="svc-clients-link", classes="link", compact=True)
-            with Horizontal(classes="item"):
-                yield Static("Remote", classes="item-name")
-                yield Static("…", id="svc-remote", classes="item-text")
-                yield Button("Manage ›", id="svc-remote-link", classes="link", compact=True)
-            with Horizontal(classes="item"):
-                yield Static("Health", classes="item-name")
-                yield Static("", id="health-counts", classes="item-text")
-                yield Button("Check again", id="health-run", classes="link", compact=True)
+            with Vertical(id="facts"):
+                with Horizontal(classes="item", id="daemon-row"):
+                    yield Static("", id="svc-daemon", classes="item-text")
+                    yield Button("Restart", id="svc-restart", classes="primary", compact=True)
+                yield Row("Apps", "svc-clients", id="row-apps")
+                yield Row("Remote", "svc-remote", id="row-remote")
+                yield Row("Health", "health-counts", id="row-health")
             with Vertical(id="health-panel"):
                 yield OptionList(id="health-list")
                 with Horizontal(id="health-fix-row"):
                     yield Button(key_label("Fix", "f"), id="health-fix", classes="primary", compact=True)
                     yield Static("", id="health-fix-command")
-            with Vertical(id="jobs-box", classes="row"):
+                    yield Button("Check again", id="health-run", classes="link", compact=True)
+            with Vertical(id="jobs-box"):
                 yield SectionTitle("Running")
-                yield FitTable(flex="PROMPT", drop=("ID",), id="overview-jobs", show_header=False)
+                yield FitTable(flex="PROMPT", id="overview-jobs", show_header=False)
             yield SectionTitle("Recent")
             yield FitTable(flex="ACTION", drop=("CLIENT",), id="overview-activity", show_header=False)
 
     def on_mount(self) -> None:
-        self.query_one("#overview-jobs", DataTable).add_columns("ID", "PROMPT", "AGENT", "TIME")
-        self.query_one("#overview-activity", DataTable).add_columns("TIME", "CLIENT", "ACTION")
+        self.query_one("#overview-jobs", DataTable).add_columns("SPIN", "PROMPT", "AGENT", "TIME")
+        self.query_one("#overview-activity", DataTable).add_columns("TIME", "ACTION", "CLIENT")
         self.query_one("#daemon-row").display = False
         self.query_one("#jobs-box").display = False
         self._show_cursors()
         logo = self.query_one("#logo", Logo)
-        logo.base = getattr(self.app, "terminal_background", None) or logo.base
+        logo.base = getattr(self.app, "terminal_background", None)
         self.run_doctor()
         self.load_clients()
         self.set_interval(2.0, self.poll_activity)
-        self.set_interval(1.0, self._tick)
+        self.set_interval(0.1, self._tick)
         self.poll_activity()
 
     @on(events.DescendantFocus)
@@ -260,24 +245,11 @@ class OverviewPane(ScrollPane):
         upgrade = self._upgrade_line()
         if upgrade is not None:
             return upgrade
-        out = Text()
-        if self.state == "active":
-            running = [j for j in self.jobs if j.get("status") == "running"]
-            if running:
-                j = running[0]
-                out.append(f"● {job_agent(j)} is working · {elapsed(j.get('elapsed', 0))}",
-                           style=PALETTE["working"])
-            elif self.state_entry is not None:
-                e = self.state_entry
-                out.append(f"● {e.client or 'a local app'} is using {e.tool}", style=PALETTE["working"])
-            else:
-                out.append("● working", style=PALETTE["working"])
-        elif self.state == "error" and self.state_entry is not None:
+        if self.state == "error" and self.state_entry is not None:
             e = self.state_entry
-            out.append(f"✕ {e.tool} {e.result} · {ago(time.time() - e.when)}", style=PALETTE["error"])
-        else:
-            out.append("Ready", style=PALETTE["muted"])
-        return out
+            return Text(f"✕ {e.title} {e.what()} · {e.result} {ago(time.time() - e.when)}",
+                        style=PALETTE["error"])
+        return Text()
 
     @while_mounted
     def _render_logo_line(self) -> None:
@@ -287,6 +259,7 @@ class OverviewPane(ScrollPane):
         if hint:
             line.append(f" · {hint}", style=PALETTE["dim"])
         self.query_one("#logo-line", Static).update(line)
+        self.query_one("#logo-line").display = bool(line)
 
     # -- the upgrade --------------------------------------------------------------------
 
@@ -321,7 +294,7 @@ class OverviewPane(ScrollPane):
             if logo.upgrade is not None:
                 logo.clear_upgrade()
             if phase == "done":
-                logo.play("sparkle")
+                logo.sweep()
         self.upgrade_line_changed()
 
     @while_mounted
@@ -383,13 +356,28 @@ class OverviewPane(ScrollPane):
         self._render_activity()
 
     def _tick(self) -> None:
-        self._spin = (self._spin + 1) % len(SPINNER)
-        if any(j.get("status") == "running" for j in self.jobs):
-            for j in self.jobs:
-                if j.get("status") == "running":
-                    j["elapsed"] = j.get("elapsed", 0) + 1
-            self._render_jobs()
-            self._render_logo_line()
+        """Ten times a second: the spinners turn, and the times count."""
+        running = [j for j in self.jobs if j.get("status") == "running"]
+        if not running or self.app.active_tab() != "overview":
+            return
+        self._spin += 1
+        table = self.query_one("#overview-jobs", FitTable)
+        if [str(k.value) for k in table.rows] != [j["id"] for j in running[:5]]:
+            return
+        spin, _prompt, _agent, clock = table.ordered_columns
+        for j in running[:5]:
+            table.update_cell(j["id"], spin.key, self._spinner())
+            if self._spin % 10 == 0:
+                table.update_cell(j["id"], clock.key, self._clock(j))
+        if self._spin % 10 == 0:
+            table.fit()
+
+    def _spinner(self) -> Text:
+        return Text(SPINNER[self._spin % len(SPINNER)], style=PALETTE["working"])
+
+    def _clock(self, job: dict) -> Text:
+        seconds = time.time() - job["started"] if job.get("started") else job.get("elapsed", 0)
+        return Text(elapsed(seconds), style=PALETTE["muted"])
 
     @while_mounted
     def _render_jobs(self) -> None:
@@ -398,10 +386,8 @@ class OverviewPane(ScrollPane):
         self.query_one("#jobs-box").display = bool(running)
         table.clear()
         for j in running[:5]:
-            table.add_row(Text(f"{SPINNER[self._spin]} {short_id(j['id'])}", style=PALETTE["working"]),
-                          Text(" ".join((j.get("label") or "").split())),
-                          Text(job_agent(j), style=PALETTE["muted"]),
-                          Text(elapsed(j.get("elapsed", 0)), style=PALETTE["muted"]), key=j["id"])
+            table.add_row(self._spinner(), Text(" ".join((j.get("label") or "").split())),
+                          Text(job_agent(j), style=PALETTE["muted"]), self._clock(j), key=j["id"])
         table.fit()
 
     @while_mounted
@@ -410,12 +396,12 @@ class OverviewPane(ScrollPane):
         table.clear()
         shown = [e for e in self.recent if e.kind != "remote" or e.client][:5] or self.recent[:5]
         for i, e in enumerate(shown):
-            color = PALETTE["error"] if e.failed else PALETTE["text"]
-            table.add_row(Text(e.ts[11:16], style=PALETTE["dim"]),
-                          Text(e.client or "local", style=PALETTE["muted"]),
-                          Text(f"{e.event} {e.what()}".strip(), style=color), key=str(i))
+            what = Text(e.title, style=PALETTE["error" if e.failed else "text"])
+            what.append(f" {e.what()}", style=PALETTE["muted"])
+            table.add_row(Text(e.ts[11:16], style=PALETTE["dim"]), what,
+                          Text(e.client or "local", style=PALETTE["dim"]), key=str(i))
         if not shown:
-            table.add_row("", "", Text("Nothing yet.", style=PALETTE["dim"]))
+            table.add_row("", Text("Nothing yet.", style=PALETTE["dim"]), "")
         table.fit()
 
     @on(DataTable.RowSelected, "#overview-jobs")
@@ -466,7 +452,8 @@ class OverviewPane(ScrollPane):
         elif "error" in info:
             text = Text(f"✕ Its status could not be read: {info['error']}", style=PALETTE["error"])
         elif info and not running:
-            text = Text(f"✕ Not running: {daemon.get('why', 'no answer')}", style=PALETTE["error"])
+            text = Text(f"✕ pcbridge is not running: {daemon.get('why', 'no answer')}",
+                        style=PALETTE["error"])
             label = "Start"
         elif info.get("daemon_current") is False:
             text = Text(f"▲ {__version__} is installed, {daemon.get('version') or 'an older one'} runs",
@@ -480,12 +467,11 @@ class OverviewPane(ScrollPane):
         remote = Text()
         if info.get("remote_tunnel") == "open":
             remote.append("◉ On", style=PALETTE["warning"])
-            remote.append(" · reachable from the internet", style=PALETTE["muted"])
+            if self.remote_apps:
+                remote.append(f" · {self.remote_apps} app{'s' if self.remote_apps != 1 else ''} signed in",
+                              style=PALETTE["muted"])
         else:
             remote.append("Off", style=PALETTE["muted"])
-        if self.remote_apps:
-            remote.append(f" · {self.remote_apps} app{'s' if self.remote_apps != 1 else ''} signed in",
-                          style=PALETTE["muted"])
         self.query_one("#svc-remote", Static).update(remote)
 
     @on(Button.Pressed, "#svc-restart")
@@ -493,13 +479,22 @@ class OverviewPane(ScrollPane):
         # "Load it" and "Start" are the same thing: restart into the installed code.
         self.app.action_update()
 
-    @on(Button.Pressed, "#svc-clients-link")
+    @on(Row.Chosen, "#row-apps")
     def _clients(self) -> None:
         self.app.action_show_tab("connections")
 
-    @on(Button.Pressed, "#svc-remote-link")
+    @on(Row.Chosen, "#row-remote")
     def _remote(self) -> None:
         self.app.action_show_tab("remote")
+
+    @on(Row.Chosen, "#row-health")
+    def _health(self) -> None:
+        """Open or close what was found; with nothing found, look again."""
+        if not self.problems():
+            self.run_doctor()
+            return
+        self.query_one("#health-panel").toggle_class("shown")
+        self._show_check()
 
     def press_u(self) -> None:
         self.app.action_upgrade()
@@ -533,12 +528,7 @@ class OverviewPane(ScrollPane):
 
     @on(Button.Pressed, "#health-run")
     def _run_again(self) -> None:
-        """`Show` and `Hide` while there are problems, else `Check again`."""
-        if not self.problems():
-            self.run_doctor()
-            return
-        self.query_one("#health-panel").toggle_class("shown")
-        self._show_check()
+        self.run_doctor()
 
     @work(thread=True, exclusive=True, group="doctor")
     def _doctor_worker(self, only: tuple[str, str] | None) -> None:
@@ -622,12 +612,11 @@ class OverviewPane(ScrollPane):
 
     @while_mounted
     def _show_check(self) -> None:
-        run = self.query_one("#health-run", Button)
-        run.label = "Check again" if not self.problems() else "Hide" if self.health_open() else "Show"
+        go = self.query_one("#row-health .row-go", Static)
+        go.update("⌄" if self.health_open() else "›" if self.problems() else "")
         check = self.selected_check()
         fixable = check is not None and bool(check.get("fixable"))
         hint = check.get("fix") if check is not None and not fixable else ""
-        self.query_one("#health-fix-row").display = fixable or bool(hint)
         fix = self.query_one("#health-fix", Button)
         fix.display = fixable
         fix.disabled = self.fix_busy

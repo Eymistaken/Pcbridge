@@ -16,26 +16,26 @@ from typing import Any
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal
 from textual.widgets import DataTable, Static
 
 from . import auditlog
 from .pane import Pane, while_mounted
 from .theme import PALETTE
-from .widgets import Button, FitTable, Segmented
+from .widgets import Button, FitTable, Segmented, key_label
 
 PAGE = 22
 
 CSS = """
 ActivityPane .filters {
-    height: auto;
+    height: 1;
     margin-bottom: 1;
 }
 ActivityPane #activity-kind {
-    margin-bottom: 1;
+    width: 1fr;
 }
-.short ActivityPane #activity-kind {
-    margin-bottom: 0;
+ActivityPane #activity-client {
+    margin-left: 2;
 }
 ActivityPane #activity-table {
     height: 1fr;
@@ -76,13 +76,14 @@ def day_label(ts: str, now: float | None = None) -> str:
 
 
 def result_text(result: str) -> Text:
-    return Text(result, style=PALETTE[RESULT_TOKENS.get(result, "dim" if result in ("ok", "exit 0")
-                                                         else "text")])
+    """Only what did not go as asked: a column of `ok` says nothing."""
+    if result in ("ok", "exit 0"):
+        return Text()
+    return Text(result, style=PALETTE[RESULT_TOKENS.get(result, "warning")])
 
 
 class ActivityPane(Pane):
-    FOOTER = [("enter", "Details", "key:enter"), ("pgdn", "Older", "key:pagedown"),
-              ("pgup", "Newer", "key:pageup"), ("k", "Kind", "key:k"), ("c", "App", "key:c"),
+    FOOTER = [("enter", "Details", "key:enter"), ("k", "Kind", "key:k"), ("c", "App", "key:c"),
               ("y", "Copy", "key:y")]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -96,20 +97,20 @@ class ActivityPane(Pane):
         self._request = 0
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="filters"):
+        with Horizontal(classes="filters"):
             yield Segmented([("all", "Everything")] + [(k, auditlog.KIND_LABELS[k]) for k in auditlog.KINDS],
                             id="activity-kind")
-            yield Segmented([("all", "Every app")], id="activity-client")
+            yield Segmented([("all", "Every app")], id="activity-client", compact=True)
         yield Static("", id="activity-error")
-        yield ActivityTable(flex="WHAT", drop=("KIND", "CLIENT"), id="activity-table", show_header=False)
+        yield ActivityTable(flex="WHAT", drop=("CLIENT",), id="activity-table", show_header=False)
         with Horizontal(id="entry-nav"):
-            yield Button("‹ Newer", id="entry-newer", compact=True)
+            yield Button(key_label("‹ Newer", "pgup"), id="entry-newer", compact=True)
             yield Static("", id="entry-page")
-            yield Button("Older ›", id="entry-older", compact=True)
+            yield Button(key_label("Older ›", "pgdn"), id="entry-older", compact=True)
 
     def on_mount(self) -> None:
         self.query_one("#activity-error").display = False
-        self.query_one("#activity-table", DataTable).add_columns("TIME", "CLIENT", "KIND", "WHAT", "RESULT")
+        self.query_one("#activity-table", DataTable).add_columns("TIME", "WHAT", "CLIENT", "RESULT")
 
     def shown(self) -> None:
         if not self.loaded:
@@ -187,15 +188,14 @@ class ActivityPane(Pane):
             label = day_label(e.ts)
             if label != day:
                 day = label
-                table.add_row("", "", "", Text(label, style=f"bold {PALETTE['muted']}"), "", key=f"day:{i}")
-            table.add_row(Text(e.ts[11:19], style=PALETTE["dim"]),
-                          Text(e.client or "local", style=PALETTE["muted"]),
-                          Text(e.kind, style=PALETTE["dim"]),
-                          Text(e.event).append(f"  {e.what()}", style=PALETTE["dim"]),
+                table.add_row(Text(label, style="bold"), "", "", "", key=f"day:{i}")
+            table.add_row(Text(e.ts[11:16], style=PALETTE["dim"]),
+                          Text(e.title).append(f" {e.what()}", style=PALETTE["muted"]),
+                          Text(e.client or "local", style=PALETTE["dim"]),
                           result_text(e.result), key=str(i))
         if not self.entries:
-            table.add_row("", "", "", Text("Nothing here yet." if self.page == 0 else "No older entry.",
-                                           style=PALETTE["dim"]), "")
+            table.add_row("", Text("Nothing here yet." if self.page == 0 else "No older entry.",
+                                   style=PALETTE["dim"]), "", "")
         table.fit()
         first = next((r for r, k in enumerate(table.rows) if not str(k.value).startswith("day:")), 0)
         table.move_cursor(row=first)

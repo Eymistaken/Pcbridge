@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
@@ -20,7 +21,7 @@ from textual.widgets import DataTable, Static
 from .overview_pane import elapsed, job_agent, short_id
 from .pane import Pane, while_mounted
 from .theme import PALETTE, SPINNER
-from .widgets import Button, FitTable, SectionTitle, Segmented, key_label
+from .widgets import Button, FitTable, Segmented, key_label
 
 CSS = """
 JobsPane #jobs-filter {
@@ -92,8 +93,6 @@ def started(ts: float, now: float | None = None) -> str:
 
 
 class JobsPane(Pane):
-    FOOTER = [("c", "Cancel", "key:c"), ("o", "Full output", "key:o")]
-
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.jobs: list[dict] = []
@@ -107,9 +106,8 @@ class JobsPane(Pane):
 
     def compose(self) -> ComposeResult:
         yield Segmented([("recent", "Recent"), ("running", "Running"), ("all", "All")], id="jobs-filter")
-        yield FitTable(flex="PROMPT", drop=("ID", "TIME"), id="jobs-table", show_header=False)
+        yield FitTable(flex="PROMPT", drop=("TIME",), id="jobs-table", show_header=False)
         with Vertical(id="job-detail"):
-            yield SectionTitle("", id="job-title")
             yield Static("", id="job-prompt")
             yield Static("", id="job-about")
             with VerticalScroll(id="job-output", classes="box"):
@@ -123,21 +121,36 @@ class JobsPane(Pane):
                 yield Button("Stop the job", id="job-stop", classes="danger", compact=True)
                 yield Button("Keep running", id="job-keep", compact=True)
 
+    prompt = ""
+
+    @on(FitTable.Fitted, "#jobs-table")
+    def _prompt_if_cut(self) -> None:
+        room = self.query_one("#jobs-table", FitTable).flex_width
+        self.query_one("#job-prompt", Static).display = 0 < room < cell_len(self.prompt)
+
     def on_mount(self) -> None:
-        self.query_one("#jobs-table", DataTable).add_columns("STATE", "PROMPT", "AGENT", "TIME", "ID")
+        self.query_one("#jobs-table", DataTable).add_columns("STATE", "PROMPT", "AGENT", "TIME")
         self.query_one("#job-confirm").display = False
         self.poll()
 
     def shown(self) -> None:
         self.poll()
         if self._timer is None:
-            self._timer = self.set_interval(2.0, self._tick)
+            self._timer = self.set_interval(0.1, self._tick)
 
     def _tick(self) -> None:
         if self.app.active_tab() != "jobs":
             return
-        self._spin = (self._spin + 1) % len(SPINNER)
-        self.poll()
+        self._spin += 1
+        if self._spin % 20 == 0:
+            self.poll()
+        table = self.query_one("#jobs-table", FitTable)
+        for j in self.jobs:
+            if j.get("status") == "running" and j["id"] in table.rows:
+                table.update_cell(j["id"], table.ordered_columns[0].key, self._running_text())
+
+    def _running_text(self) -> Text:
+        return Text(f"{SPINNER[self._spin % len(SPINNER)]} running", style=PALETTE["working"])
 
     # -- jobs ---------------------------------------------------------------------
 
@@ -192,13 +205,11 @@ class JobsPane(Pane):
         cells = []
         for j in rows:
             label, token = STATES.get(state_of(j), (state_of(j), "muted"))
-            if state_of(j) == "running":
-                label = f"{SPINNER[self._spin]} running"
-            cells.append((j["id"], [Text(label, style=PALETTE[token]),
+            state = self._running_text() if state_of(j) == "running" else Text(label, style=PALETTE[token])
+            cells.append((j["id"], [state,
                                     Text(" ".join((j.get("label") or "").split())),
                                     Text(job_agent(j) or j.get("kind", ""), style=PALETTE["muted"]),
-                                    Text(elapsed(j.get("elapsed", 0)), style=PALETTE["muted"]),
-                                    Text(short_id(j["id"]), style=PALETTE["dim"])]))
+                                    Text(elapsed(j.get("elapsed", 0)), style=PALETTE["muted"])]))
         ids = [k for k, _c in cells]
         if ids and ids == [str(k.value) for k in table.rows]:
             # Same jobs: update the cells in place, so the cursor stays put.
@@ -215,7 +226,7 @@ class JobsPane(Pane):
             nothing = {"running": "No job is running.", "recent": "No job in the last day."}
             table.add_row("", Text(nothing.get(self.filter, "No job yet.") if self.jobs else
                                    "No job yet. Ask an agent to run one with agent_run.",
-                                   style=PALETTE["dim"]), "", "", "")
+                                   style=PALETTE["dim"]), "", "")
         table.fit()
         if self.selected in ids:
             table.move_cursor(row=ids.index(self.selected), animate=False)
@@ -256,11 +267,13 @@ class JobsPane(Pane):
             return
         info = {**(job or {}), **(d or {})}
         state = state_of(info)
-        label, _token = STATES.get(state, (state, "muted"))
-        self.query_one("#job-title", SectionTitle).set(f"Job {short_id(info['id'])}", extra=label)
-        self.query_one("#job-prompt", Static).update(
-            Text(" ".join(str(info.get("prompt") or info.get("label") or "").split())))
-        about = [started(info.get("started") or 0), f"by {info['by']}" if info.get("by") else "",
+        # The table already says what the job is and how it goes; here is the
+        # rest of a prompt that did not fit in it.
+        prompt = " ".join(str(info.get("prompt") or info.get("label") or "").split())
+        self.prompt = prompt
+        self.query_one("#job-prompt", Static).update(Text(prompt))
+        self._prompt_if_cut()
+        about = [f"job {short_id(info['id'])}", started(info.get("started") or 0), f"by {info['by']}" if info.get("by") else "",
                  str(info.get("model") or ""), str(info.get("cwd") or "")]
         self.query_one("#job-about", Static).update(Text(" · ".join(a for a in about if a)))
         tail = (d or {}).get("tail") if d else None

@@ -78,7 +78,7 @@ LEVEL_FILTER = {"all": ("DEBUG", "INFO", "WARN", "ERROR"), "info": ("INFO", "WAR
 
 
 class LogsPane(Pane):
-    FOOTER = [("f", "Live/Pause", "key:f"), ("/", "Find", "key:slash"), ("o", "Older", "key:o"),
+    FOOTER = [("/", "Find", "key:slash"), ("o", "Older", "key:o"),
               ("y", "Copy", "key:y"), ("v", "Level", "key:v")]
 
     def __init__(self, **kwargs: Any) -> None:

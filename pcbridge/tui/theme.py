@@ -164,29 +164,18 @@ Button.-textual-compact:disabled {
     text-style: none;
 }
 
-/* Textual's own Switch on one row: on green right, off gray left. */
 Switch, Switch:ansi {
-    background: $pb-input;
+    background: transparent;
     border: none;
     height: 1;
     padding: 0;
 }
+Switch:hover, Switch:ansi:hover {
+    background: $pb-selection-hover;
+}
 Switch:focus, Switch:ansi:focus {
     border: none;
-    background-tint: $pb-accent 40%;
-}
-Switch .switch--slider, Switch:ansi .switch--slider {
-    color: $pb-switch-off;
-    background: $pb-button;
-}
-Switch.-on .switch--slider, Switch:ansi.-on .switch--slider {
-    color: $pb-ok;
-}
-Switch:hover > .switch--slider, Switch:ansi:hover > .switch--slider {
-    color: $pb-text;
-}
-Switch.-on:hover > .switch--slider, Switch:ansi.-on:hover > .switch--slider {
-    color: $pb-ok;
+    background: $pb-selection;
 }
 
 Input, Input:ansi {
@@ -245,6 +234,9 @@ DataTable > .datatable--hover, DataTable:ansi > .datatable--hover {
 .item {
     height: auto;
     margin-bottom: 1;
+}
+Item:hover > .item-text {
+    color: white;
 }
 .item > .item-text {
     width: 1fr;

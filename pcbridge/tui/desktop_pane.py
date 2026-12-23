@@ -13,14 +13,14 @@ from typing import Any
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Static, Switch
+from textual.containers import Vertical
+from textual.widgets import Static
 
 from .. import settings as S
 from .dialogs import Confirm
 from .pane import ScrollPane, while_mounted
 from .theme import PALETTE
-from .widgets import NumberInput
+from .widgets import Item, NumberInput, Switch
 
 CSS = ""
 
@@ -61,16 +61,16 @@ class DesktopPane(ScrollPane):
     def compose(self) -> ComposeResult:
         with Vertical(classes="page"):
             for key, title, help_text in SWITCHES:
-                with Horizontal(classes="item"):
+                with Item():
                     yield Static(item_text(title, help_text), classes="item-text")
                     yield Switch(id=f"sw-{key.replace('.', '-')}")
             for key, title, help_text in NUMBERS:
-                with Horizontal(classes="item"):
+                with Item():
                     yield Static(item_text(title, help_text), classes="item-text")
                     low, high, zero, unit = S.BOUNDS.get(key, (0, None, False, "s"))
                     yield NumberInput(0, unit or "s", low=0 if zero else low, high=high,
                                       id=f"num-{key.split('.')[1]}")
-            with Horizontal(classes="item", id="panel-row"):
+            with Item(id="panel-row"):
                 yield Static("", id="panel-text", classes="item-text")
                 yield Switch(id="sw-panel-icon")
 

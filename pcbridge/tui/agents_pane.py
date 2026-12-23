@@ -11,13 +11,13 @@ from typing import Any
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Static, Switch
+from textual.containers import Vertical
+from textual.widgets import Static
 
 from .desktop_pane import item_text
 from .pane import ScrollPane
 from .theme import PALETTE
-from .widgets import Button, SectionTitle, Segmented
+from .widgets import Button, Item, SectionTitle, Segmented, Switch
 
 CSS = """
 AgentsPane #default-agent {
@@ -67,10 +67,9 @@ class AgentsPane(ScrollPane):
                 await box.mount(Static(Text("No agent is configured.", style=PALETTE["dim"])))
             for name, spec in agents.items():
                 models = ", ".join(getattr(spec, "models", None) or [])
-                await box.mount(Horizontal(
+                await box.mount(Item(
                     Static(item_text(name, models), classes="item-text"),
-                    Switch(bool(getattr(spec, "enabled", True)), name=name, classes="agent-enabled"),
-                    classes="item"))
+                    Switch(bool(getattr(spec, "enabled", True)), name=name, classes="agent-enabled")))
         finally:
             self.call_after_refresh(self._unquiet)
 

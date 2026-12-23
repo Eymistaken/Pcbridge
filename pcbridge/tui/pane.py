@@ -41,8 +41,9 @@ class PaneBase:
     FOOTER: ClassVar[list[tuple[str, str, str]]] = []
 
     def footer(self) -> list[tuple[str, str, str]]:
-        """The keys worth showing now; the footer drops the last ones first
-        when the terminal is too narrow for all of them."""
+        """The keys worth showing now, without those a button on the page
+        already shows; the footer drops the last ones first when the
+        terminal is too narrow for all of them."""
         return self.FOOTER
 
     def shown(self) -> None:

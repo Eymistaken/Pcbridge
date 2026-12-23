@@ -18,6 +18,7 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Button as TextualButton
 from textual.widgets import DataTable, Input, Static
+from textual.widgets import Switch as TextualSwitch
 
 from .. import settings as S
 from .theme import PALETTE
@@ -44,24 +45,53 @@ Segmented:disabled {
     opacity: 60%;
 }
 
+/* One track, like the segmented picker's: minus, the number and its unit, plus. */
 NumberInput {
     width: auto;
     height: 1;
+    background: $pb-input;
 }
-NumberInput Input {
-    width: 7;
-    text-align: right;
-    padding: 0 1;
+NumberInput Input, NumberInput Input:ansi {
+    padding: 0;
+    background: $pb-input;
+    text-style: bold;
 }
-NumberInput .num-step {
+NumberInput Button.num-step {
     margin: 0;
-    min-width: 3;
+    background: $pb-input;
+    color: $pb-muted;
+}
+NumberInput Button.num-step:hover {
     background: $pb-button;
+    color: $pb-text;
 }
 NumberInput .num-unit {
     width: auto;
     color: $pb-muted;
+}
+
+Row {
+    height: auto;
     padding: 0 1;
+}
+Row:hover, Row:focus {
+    background: $pb-selection-hover;
+}
+Row > .row-name {
+    width: 10;
+    color: $pb-muted;
+}
+Row > .row-value {
+    width: 1fr;
+    height: auto;
+}
+Row > .row-go {
+    width: 2;
+    text-align: right;
+    color: $pb-dim;
+}
+Row:hover > .row-go, Row:focus > .row-go {
+    color: $pb-accent;
 }
 
 RestartBanner {
@@ -134,12 +164,14 @@ class SectionTitle(Static):
 class Segmented(Widget, can_focus=True):
     """A picker on one row: every choice, or `‹ choice ›` when they do not fit.
 
-    The chosen segment is bold in accent on the selection color. `←` `→`
+    The segments share one dark track and the chosen one is raised. `←` `→`
     move, a click picks. Changing the value posts `Segmented.Changed`;
-    `set_options` changes it without a message.
+    `set_options` changes it without a message. `compact` always shows only
+    the choice, for a long list beside other controls.
     """
 
-    CHOSEN = f"bold {PALETTE['accent']} on {PALETTE['selection']}"
+    CHOSEN = f"bold {PALETTE['text']} on {PALETTE['button-hover']}"
+    TRACK = f" on {PALETTE['input']}"
 
     BINDINGS = [
         Binding("left", "move(-1)", "Previous", show=False),
@@ -158,8 +190,10 @@ class Segmented(Widget, can_focus=True):
         def control(self) -> "Segmented":
             return self.segmented
 
-    def __init__(self, options: Iterable[tuple[str, str]], value: str = "", **kwargs: Any) -> None:
+    def __init__(self, options: Iterable[tuple[str, str]], value: str = "", compact: bool = False,
+                 **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self.compact = compact
         self.options: list[tuple[str, str]] = list(options)
         values = [v for v, _ in self.options]
         self.set_reactive(Segmented.value, value if value in values else (values[0] if values else ""))
@@ -177,18 +211,23 @@ class Segmented(Widget, can_focus=True):
         return sum(cell_len(label) + 2 for _, label in self.options)
 
     def get_content_width(self, container, viewport) -> int:
+        if self.compact:
+            return max((cell_len(label) for _, label in self.options), default=0) + 6
         return self.full_width()
 
     def render(self) -> Text:
         out = Text(no_wrap=True)
         self._spans = []
         width = self.size.width
-        if width < self.full_width():
+        if self.compact or width < self.full_width():
             label = Text(dict(self.options).get(self.value, ""))
+            # As wide as the longest choice, so the arrows stay put.
             label.truncate(max(1, width - 6), overflow="ellipsis")
-            for text, style, target in (("‹ ", PALETTE["accent"], -1),
-                                        (f" {label.plain} ", self.CHOSEN, 1),
-                                        (" ›", PALETTE["accent"], 1)):
+            label.align("center", width - 6 if self.compact else label.cell_len)
+            arrow = PALETTE["muted"] + self.TRACK
+            for text, style, target in ((" ‹ ", arrow, -1),
+                                        (label.plain, f"bold {PALETTE['text']}{self.TRACK}", 1),
+                                        (" › ", arrow, 1)):
                 start = out.cell_len
                 out.append(text, style=style)
                 self._spans.append((start, out.cell_len, target))
@@ -198,7 +237,7 @@ class Segmented(Widget, can_focus=True):
             if value == self.value:
                 out.append(f" {label} ", style=self.CHOSEN)
             else:
-                out.append(f" {label} ", style=PALETTE["text"] if self.has_focus else PALETTE["muted"])
+                out.append(f" {label} ", style=PALETTE["text" if self.has_focus else "muted"] + self.TRACK)
             self._spans.append((start, out.cell_len, value))
         return out
 
@@ -227,12 +266,14 @@ class Tabs(Segmented):
     """The header's tabs: words only, the open one in accent."""
 
     CHOSEN = f"bold {PALETTE['accent']}"
+    TRACK = ""
 
 
 class Pages(Segmented):
     """The pages of the open tab, quieter than the tabs above them."""
 
     CHOSEN = f"bold {PALETTE['text']} on {PALETTE['button']}"
+    TRACK = ""
 
 
 class FitTable(DataTable):
@@ -243,11 +284,40 @@ class FitTable(DataTable):
     to nothing, the first named first. Call `fit()` after changing the rows.
     """
 
+    class Fitted(Message):
+        """The flex column got another width (`flex_width`)."""
+
+        def __init__(self, table: "FitTable") -> None:
+            super().__init__()
+            self.table = table
+
+        @property
+        def control(self) -> "FitTable":
+            return self.table
+
+    class CellClicked(Message):
+        """A click on one cell: the row cursor only reports the row."""
+
+        def __init__(self, table: "FitTable", row: str, column: int) -> None:
+            super().__init__()
+            self.table, self.row, self.column = table, row, column
+
+        @property
+        def control(self) -> "FitTable":
+            return self.table
+
+    def on_click(self, event: events.Click) -> None:
+        at = event.style.meta
+        if at.get("row", -1) >= 0 and "column" in at:
+            row = self.coordinate_to_cell_key((at["row"], 0)).row_key.value
+            self.post_message(self.CellClicked(self, str(row), at["column"]))
+
     def __init__(self, *, flex: str, drop: Iterable[str] = (), least: int = 20, **kwargs: Any) -> None:
         super().__init__(cursor_type="row", cursor_foreground_priority="renderable", **kwargs)
         self.flex = flex
         self.drop = list(drop)
         self.least = least
+        self.flex_width = 0      # what the flex column got, for a page that shows the rest
 
     def on_resize(self) -> None:
         self.fit()
@@ -283,6 +353,9 @@ class FitTable(DataTable):
                 break
             want[name] = 0
         want[self.flex] = max(1, left())
+        if want[self.flex] != self.flex_width:
+            self.flex_width = want[self.flex]
+            self.post_message(self.Fitted(self))
         if all(not c.auto_width and c.width == want[names[k]] for k, c in self.columns.items()):
             return
         for key, column in self.columns.items():
@@ -294,10 +367,81 @@ class FitTable(DataTable):
         self.refresh(layout=True)
 
 
+SWITCH_TRACK = 3
+
+
+def switch_text(on: float, busy: bool = False) -> Text:
+    """`On  ━━━●` or `Off ●━━━`; between 0 and 1 the knob is on its way."""
+    knob = round(on * SWITCH_TRACK)
+    lit = PALETTE["ok"] if on > 0.5 else PALETTE["dim"]
+    if busy:
+        lit = PALETTE["rule"]
+    out = Text("On  " if on > 0.5 else "Off ", style=PALETTE["dim" if busy or on <= 0.5 else "text"])
+    out.append("━" * knob, style=lit)
+    out.append("●", style=lit)
+    out.append("━" * (SWITCH_TRACK - knob), style=PALETTE["rule"])
+    return out
+
+
+class Switch(TextualSwitch):
+    """Textual's switch, drawn as a word and a thin track with a knob."""
+
+    def get_content_width(self, container, viewport) -> int:
+        return 5 + SWITCH_TRACK
+
+    def render(self) -> Text:
+        return switch_text(self._slider_position, busy=self.disabled)
+
+
+class Item(Horizontal):
+    """One setting: its words and its control. A click on the words flips
+    the switch."""
+
+    def __init__(self, *children: Any, **kwargs: Any) -> None:
+        super().__init__(*children, **kwargs)
+        self.add_class("item")
+
+    def on_click(self, event: events.Click) -> None:
+        for switch in self.query(Switch):
+            if event.widget is not switch and not switch.disabled:
+                switch.toggle()
+
+
+class Row(Horizontal, can_focus=True):
+    """A fact that leads to its page: its name, its value and `›`. A click or
+    Enter posts `Row.Chosen`."""
+
+    BINDINGS = [Binding("enter,space", "choose", "Open", show=False)]
+
+    class Chosen(Message):
+        def __init__(self, row: "Row") -> None:
+            super().__init__()
+            self.row = row
+
+        @property
+        def control(self) -> "Row":
+            return self.row
+
+    def __init__(self, name_text: str, value_id: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.name_text, self.value_id = name_text, value_id
+
+    def compose(self) -> ComposeResult:
+        yield Static(self.name_text, classes="row-name")
+        yield Static("…", id=self.value_id, classes="row-value")
+        yield Static("›", classes="row-go")
+
+    def action_choose(self) -> None:
+        self.post_message(self.Chosen(self))
+
+    def on_click(self, event: events.Click) -> None:
+        event.stop()
+        self.action_choose()
+
+
 class CheckLine(Widget, can_focus=True):
-    """`[x] label` / `[ ] label`: a checkbox whose state is in the glyph, not
-    only in a color (Textual's Checkbox shows the same X either way in an
-    ANSI theme). Space, Enter or a click toggles it."""
+    """A check box and its label. The mark says it, not only the color.
+    Space, Enter or a click toggles it."""
 
     BINDINGS = [Binding("space,enter", "toggle", "Toggle", show=False)]
 
@@ -326,8 +470,8 @@ class CheckLine(Widget, can_focus=True):
 
     def render(self) -> Text:
         out = Text()
-        box_style = f"bold {PALETTE['accent']}" if self.has_focus else PALETTE["muted"]
-        out.append("[x]" if self.value else "[ ]", style=box_style)
+        box = PALETTE["accent"] if self.value else PALETTE["button-hover" if self.has_focus else "button"]
+        out.append(" ✓ " if self.value else "   ", style=f"bold {PALETTE['box']} on {box}")
         out.append(f" {self.label}", style=PALETTE["text"] if self.value else PALETTE["muted"])
         return out
 
@@ -382,8 +526,20 @@ class NumberInput(Horizontal):
         yield Button("−", classes="num-step num-down", compact=True)
         yield Input(str(self.value), restrict=r"-?[0-9]*", classes="num-value")
         if self.unit:
-            yield Static(self.unit, classes="num-unit")
+            yield Static(f" {self.unit}", classes="num-unit")
         yield Button("+", classes="num-step num-up", compact=True)
+
+    def on_mount(self) -> None:
+        self._fit()
+
+    @on(Input.Changed, ".num-value")
+    def _fit(self) -> None:
+        """As wide as the number, with one cell for the cursor."""
+        field = self.query_one(Input)
+        field.styles.width = max(1, len(field.value)) + field.has_focus
+
+    def on_descendant_focus(self) -> None:
+        self._fit()
 
     def clamp(self, value: int) -> int:
         if self.low is not None:
@@ -419,6 +575,7 @@ class NumberInput(Horizontal):
 
     def on_descendant_blur(self) -> None:
         self._commit()
+        self._fit()
 
     def _commit(self) -> None:
         text = self.query_one(Input).value.strip()

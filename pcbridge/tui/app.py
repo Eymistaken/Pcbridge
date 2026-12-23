@@ -52,7 +52,7 @@ PAGE_LABELS = {page: title for _tab, _label, pages in TABS for page, title in pa
 # NARROW columns side-by-side parts stack, below TINY labels shorten, below
 # SHORT rows the logo and the empty lines go.
 NARROW = 100
-TINY = 64
+TINY = 72
 SHORT = 28
 
 # Upgrade phases in which nothing is offered (no badge, a plain footer key).
@@ -425,6 +425,7 @@ class PcbridgeApp(App):
         base.query_one("#pages-row").display = len(pages) > 1
         base.query_one("#body", ContentSwitcher).current = f"pane-{page}"
         self._update_footer()
+        self._render_bar_daemon()
         self.panes[page].shown()
 
     def active_pane(self) -> Any:
@@ -611,7 +612,7 @@ class PcbridgeApp(App):
             word = "" if tiny else " Paused" if g.blocked_reason else " Locked"
             grant_text.update(Text(f"◆{word}", style=PALETTE["muted"]))
             grant_text.tooltip = g.blocked_reason or None
-            button.label = "Unlock" if tiny else f"Unlock {minutes_label(current)}"
+            button.label = key_label("Unlock" if tiny else f"Unlock {minutes_label(current)}", "l")
             set_kind(button)
             button.tooltip = "Let agents use the desktop for a while."
         self.query_one(Header).fit()
@@ -761,14 +762,15 @@ class PcbridgeApp(App):
         running = not self.status_info or self.daemon_running()
         title = Text("" if running else "✕ ", style=PALETTE["error"])
         title.append("pcbridge", style=f"bold {PALETTE['text']}")
-        if not running:
+        if not running and self.page != "overview":   # Home says it, with a button
             title.append(" is not running")
         self.query_one("#bar-title", Static).update(title)
         self._render_upgrade_badge()
         tunnel = self.status_info.get("remote_tunnel") == "open"
         remote = self.query_one("#bar-remote", Static)
         remote.update(Text("◉ Remote on", style=PALETTE["warning"]) if tunnel else "")
-        remote.display = tunnel and not self.screen_stack[0].has_class("tiny")
+        # Home has its own row for it.
+        remote.display = tunnel and self.page != "overview" and not self.screen_stack[0].has_class("tiny")
         self.query_one(Header).fit()
 
     # -- restart and update -----------------------------------------------------------------

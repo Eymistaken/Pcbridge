@@ -720,15 +720,6 @@ class NativeClient:
             writer_queue = self._writer_queue
             pending = list(self._pending.values())
             self._pending.clear()
-            # A helper that is already gone leaves the registry now, not at
-            # the next call: `doctor` and `desktop_lock` read that list, and a
-            # dead entry there would outlive the process for as long as no
-            # one asks for a new one (Step 8 of 2.0).
-            dead_entry = None
-            if process.poll() is not None:
-                dead_entry, self._registry_entry = self._registry_entry, None
-        if dead_entry is not None:
-            self._registry.unregister(dead_entry)
         if writer_queue is not None:
             try:
                 writer_queue.put_nowait(None)
@@ -737,6 +728,22 @@ class NativeClient:
         for item in pending:
             item.error = error
             item.event.set()
+
+        # A helper that is gone leaves the registry now, not at the next call:
+        # `doctor` and `desktop_lock` read that list, and a dead entry there
+        # would outlive the process for as long as no one asks for a new one
+        # (Step 8 of 2.0). Its pipe closes a moment before it can be reaped,
+        # so give it that moment; this is the reader or the writer thread.
+        try:
+            process.wait(timeout=self.shutdown_timeout)
+        except subprocess.TimeoutExpired:
+            return
+        with self._state_lock:
+            if self._process is not process:
+                return
+            dead_entry, self._registry_entry = self._registry_entry, None
+        if dead_entry is not None:
+            self._registry.unregister(dead_entry)
 
     def _stop_process_locked(
         self,
