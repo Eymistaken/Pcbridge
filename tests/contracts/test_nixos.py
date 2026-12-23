@@ -415,7 +415,7 @@ class SetupStepTests(unittest.TestCase):
                        (True, "/dev/uinput is writable by this user")])
 
         async def body(app, pilot):
-            self.assertIn("nixos", app.keys)
+            self.assertIn("nixos", app.steps)
             await pilot.press("enter", "enter", "enter", "enter")
             await screen.settle(app, pilot)
             await pilot.press("enter")
@@ -431,7 +431,7 @@ class SetupStepTests(unittest.TestCase):
             self.assertIn("✓ /dev/uinput is writable by this user", screen.flat(app))
             await pilot.press("enter")
             await screen.settle(app, pilot)
-            self.assertEqual(app.step, "done")
+            self.assertEqual(screen.step(app), "done")
 
         with mock.patch.object(nixos, "uinput_state", lambda: next(states)):
             screen.run(body, ctx=ctx, fake=Fake())
@@ -472,13 +472,13 @@ class SetupStepTests(unittest.TestCase):
                 text = screen.flat(app)
                 if want_add:
                     self.assertIn("✓ /dev/uinput is writable by this user", text)
-                    self.assertTrue(app.nixos_done)
+                    self.assertIn("⏎ continue", text)
                 else:
                     self.assertIn("✕ The rebuild did not finish.", text)
                     self.assertEqual(text.lower().count("the rebuild did not finish"), 1)
                     self.assertIn("By hand: add them", text)
                     self.assertNotIn("Add them for me", text)
-                    self.assertFalse(app.nixos_done)
+                    self.assertIn("⏎ check", text)
             return body
 
         with mock.patch.object(setupflow, "nixos_config_add", add), \

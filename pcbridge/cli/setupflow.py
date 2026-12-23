@@ -4,7 +4,7 @@
 `execute()` runs the steps: packages, configuration, commands, service,
 desktop integration, clients, aliases and the readiness check. The printed
 setup (`run_plain`, also `--yes` and a run without a terminal) and the
-setup screen (`pcbridge/tui/setup_app.py`) share both halves; the screen
+setup screen (`pcbridge/tui/setup_screen.py`) share both halves; the screen
 only takes the answers with the arrow keys and the mouse and draws the
 lines `install.py` emits as rows instead of printing them.
 """

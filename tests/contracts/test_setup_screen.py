@@ -5,8 +5,12 @@ at 120 and 80 columns. The install itself is a fake: nothing is installed."""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import queue
+import select
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -23,9 +27,7 @@ from pcbridge.cli import install as inst  # noqa: E402
 from pcbridge.cli import plan as planlib  # noqa: E402
 from pcbridge.cli import setupflow  # noqa: E402
 from pcbridge.platforminfo import Platform  # noqa: E402
-from pcbridge.tui import setup_app  # noqa: E402
-from pcbridge.tui.setup_app import Bridge, Checklist, SetupApp, TaskList  # noqa: E402
-from tests.contracts.test_tui import screen_text  # noqa: E402
+from pcbridge.tui import setup_screen  # noqa: E402
 
 WIDE = (120, 34)
 NARROW = (80, 24)
@@ -61,7 +63,7 @@ class FakeReg:
 
 def patched_clients():
     return mock.patch.multiple(
-        setup_app.connectlib,
+        setup_screen.connectlib,
         current=lambda c: FakeReg(CLIENTS.get(c, (False, ""))[1]),
         client_available=lambda c: CLIENTS.get(c, (False, ""))[0],
     )
@@ -103,32 +105,93 @@ class FakeInstall:
                                  rollback=Path("/tmp/backup/ROLLBACK.md"), path_fix=self.path_fix)
 
 
+def ui_program() -> Path:
+    """The screen's program: the package's, or this checkout's built by cargo."""
+    found = setup_screen.ui_binary()
+    if found is not None:
+        return found
+    if not (ROOT / "rust").is_dir() or shutil.which("cargo") is None:
+        raise unittest.SkipTest("pcbridge-ui is not built, and there is no Rust here to build it")
+    built = subprocess.run(["cargo", "build", "--locked", "-p", "pcbridge-ui", "--message-format=json"],
+                           cwd=ROOT / "rust", capture_output=True, text=True)
+    paths = [m.get("executable") for m in map(json.loads, built.stdout.splitlines()) if m.get("executable")]
+    if built.returncode or not paths:
+        raise RuntimeError(f"cargo could not build pcbridge-ui:\n{built.stderr[-2000:]}")
+    return Path(paths[-1])
+
+
+class Driver:
+    """The real program without a terminal (`--headless`): keys go in over its
+    pipe, and the screen comes back as text."""
+
+    def __init__(self, app: setup_screen.SetupScreen, size: tuple[int, int]) -> None:
+        self.app, app.driver = app, self
+        self.seen: queue.Queue = queue.Queue()
+        self.process = app.open(ui_program(), "--headless", f"{size[0]}x{size[1]}")
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self) -> None:
+        for line in self.app._from:
+            message = json.loads(line)
+            if message["t"] == "screen":
+                self.seen.put(message)
+            else:
+                self.app.hear(message)
+        self.seen.put(None)
+
+    def look(self) -> dict | None:
+        """The screen now; None once the program ended."""
+        self.app.say({"t": "screen"})
+        return self.seen.get(timeout=20)
+
+    async def press(self, *keys: str) -> None:
+        for key in keys:
+            self.app.say({"t": "key", "key": key})
+
+    async def click(self, text: str, dx: int = 0) -> None:
+        """Click where these words are."""
+        for y, row in enumerate(self.look()["rows"]):
+            if text in row:
+                self.app.say({"t": "click", "x": row.index(text) + dx, "y": y})
+                return
+        raise AssertionError(f"{text!r} is not on the screen")
+
+    def close(self) -> None:
+        self.app._to.close()
+        self.process.wait(10)
+        self.reader.join(10)
+        self.app._from.close()
+
+
 async def settle(app, pilot) -> None:
-    await pilot.pause()
-    await app.workers.wait_for_complete()
-    await pilot.pause()
-    await pilot.pause()
+    pilot.look()
+    if app._worker is not None:
+        app._worker.join(20)
+
+
+def screen_text(app) -> list[str]:
+    return app.driver.look()["rows"]
 
 
 def flat(app) -> str:
     return " ".join(" ".join(screen_text(app)).split())
 
 
+def step(app) -> str:
+    return app.driver.look()["step"]
+
+
 def run(body, ctx=None, size=WIDE, fake=None, path_fix=None, sudo=lambda argv: True):
     fake = fake or FakeInstall()
-    ctx = ctx or context()
-    out = {}
-
-    async def go():
-        with patched_clients(), mock.patch.object(setup_app.inst, "path_fix", return_value=path_fix):
-            app = SetupApp(ctx, executor=fake, sudo_runner=sudo, motion=False)
-            async with app.run_test(size=size) as pilot:
-                await settle(app, pilot)
-                await body(app, pilot)
-                out["app"] = app
-
-    asyncio.run(go())
-    return out["app"], fake
+    with patched_clients(), mock.patch.object(setup_screen.inst, "path_fix", return_value=path_fix):
+        app = setup_screen.SetupScreen(ctx or context(), executor=fake, sudo_runner=sudo, motion=False)
+        pilot = Driver(app, size)
+        try:
+            asyncio.run(body(app, pilot))
+        finally:
+            pilot.close()
+    return app, fake
 
 
 class WalkThroughTests(unittest.TestCase):
@@ -144,9 +207,9 @@ class WalkThroughTests(unittest.TestCase):
             self.assertIn("Welcome · step 1 of 6", text)
             self.assertIn("this pc", text)
             self.assertIn("agents", text)
-            probes = " ".join(app._probes_text(99).plain.split())
-            self.assertIn("✓ System Zorin OS 18 (Debian family) · GNOME 46 · Wayland · x86_64", probes)
-            self.assertIn("✓ Clients 3 found: Claude Code, Codex, OpenCode", probes)
+            self.assertIn(("System", "Zorin OS 18 (Debian family) · GNOME 46 · Wayland · x86_64", True), app.probes())
+            self.assertIn(("Clients", "3 found: Claude Code, Codex, OpenCode", True), app.probes())
+            self.assertIn("✓ System Zorin OS 18", text)
             self.assertIn("Looking at this computer", text)
             self.assertIn("Start ⏎", text)
             await pilot.press("enter")
@@ -207,21 +270,18 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_the_mouse_ticks_rows_and_the_bridge_goes_back(self) -> None:
         async def body(app, pilot):
-            await pilot.click("#go-start")
+            await pilot.click("Start ⏎")
+            self.assertEqual(step(app), "parts")
+            await pilot.click("[✓] OCR")
             await settle(app, pilot)
-            self.assertEqual(app.step, "parts")
-            await pilot.click("#optional", offset=(3, 0))
-            await settle(app, pilot)
-            self.assertFalse(app.optional[0].on)
-            await pilot.click("#go-next-parts")
-            await settle(app, pilot)
-            self.assertEqual(app.step, "clients")
+            self.assertFalse(app.ctx.plan.components[0].ticked)
+            await pilot.click("Next ⏎")
+            self.assertEqual(step(app), "clients")
             # The bridge: a click on the first plank's label goes back to hello.
-            bridge = app.query_one(Bridge)
-            start, _end = bridge._spans[0]
-            await pilot.click(Bridge, offset=(start + 2, 4))
-            await settle(app, pilot)
-            self.assertEqual(app.step, "welcome")
+            await pilot.click("hello")
+            self.assertEqual(step(app), "welcome")
+            await pilot.click("review")                  # and never forward
+            self.assertEqual(step(app), "welcome")
 
         run(body)
 
@@ -229,27 +289,25 @@ class WalkThroughTests(unittest.TestCase):
         async def body(app, pilot):
             await pilot.press("enter", "enter")
             await settle(app, pilot)
-            self.assertEqual(app.step, "clients")
+            self.assertEqual(step(app), "clients")
             await pilot.press("escape")
-            await settle(app, pilot)
-            self.assertEqual(app.step, "parts")
+            self.assertEqual(step(app), "parts")
             await pilot.press("q")
             await settle(app, pilot)
 
         app, fake = run(body)
         self.assertEqual(fake.calls, [])
         with mock.patch("builtins.print") as printed:
-            self.assertEqual(app.report(setup_app.STOPPED), 1)
+            self.assertEqual(app.report(), 1)
         printed.assert_called_with("Stopped; nothing was changed.")
 
     def test_the_quit_and_exit_buttons_close_the_screen(self) -> None:
         async def quit_at_welcome(app, pilot):
-            await pilot.click("#go-quit")
-            await settle(app, pilot)
-            self.assertFalse(app.is_running)
+            await pilot.click("Quit q")
+            self.assertIsNone(pilot.look())
 
         app, fake = run(quit_at_welcome)
-        self.assertEqual(app.return_value, setup_app.STOPPED)
+        self.assertEqual(app.result, setup_screen.STOPPED)
         self.assertEqual(fake.calls, [])
 
         async def exit_at_the_end(app, pilot):
@@ -257,12 +315,11 @@ class WalkThroughTests(unittest.TestCase):
             await settle(app, pilot)
             await pilot.press("enter")
             await settle(app, pilot)
-            await pilot.click("#go-exit")
-            await settle(app, pilot)
-            self.assertFalse(app.is_running)
+            await pilot.click("Exit q")
+            self.assertIsNone(pilot.look())
 
         app, _ = run(exit_at_the_end)
-        self.assertEqual(app.return_value, setup_app.DONE)
+        self.assertEqual(app.result, setup_screen.DONE)
 
     def test_quit_is_refused_while_the_install_runs(self) -> None:
         gate = threading.Event()
@@ -270,18 +327,16 @@ class WalkThroughTests(unittest.TestCase):
 
         async def body(app, pilot):
             await pilot.press("enter", "enter", "enter", "enter")
-            for _ in range(50):
-                await pilot.pause(0.02)
-                if app.query_one(TaskList).tasks[3].state == "run":
+            for _ in range(200):
+                if "Configuration" in flat(app) and "✓ Native helper" in flat(app):
                     break
+                await asyncio.sleep(0.02)
             await pilot.press("q")
-            await pilot.pause()
-            self.assertTrue(app.is_running)
-            self.assertTrue(app.installing)
-            self.assertIn("Setup is still running", " ".join(str(n.message) for n in app._notifications))
+            self.assertIn("Setup is still running", flat(app))
             gate.set()
             await settle(app, pilot)
-            self.assertTrue(app.finished)
+            self.assertIn("✓ Everything is installed.", flat(app))
+            self.assertIsNone(app.result)
 
         run(body, fake=fake)
 
@@ -323,7 +378,7 @@ class OutcomeTests(unittest.TestCase):
 
         app, _ = run(body, fake=FakeInstall(fail="the unit file is unreadable"))
         with mock.patch("builtins.print"):
-            self.assertEqual(app.report(setup_app.DONE), 1)
+            self.assertEqual(app.report(), 1)
 
     def test_a_failed_readiness_check_says_what_to_do(self) -> None:
         async def body(app, pilot):
@@ -337,7 +392,7 @@ class OutcomeTests(unittest.TestCase):
 
         app, _ = run(body, fake=FakeInstall(ready=False))
         with mock.patch("builtins.print"):
-            self.assertEqual(app.report(setup_app.DONE), 1)
+            self.assertEqual(app.report(), 1)
 
     def test_an_update_keeps_desktop_control_as_the_config_has_it(self) -> None:
         from pcbridge.cli import ops
@@ -382,7 +437,7 @@ class OutcomeTests(unittest.TestCase):
 
     def test_home_paths_are_shortened_in_the_rows(self) -> None:
         home = os.path.expanduser("~")
-        self.assertEqual(setup_app.shorten_homes(f"units in {home}/.config/systemd/user"),
+        self.assertEqual(setup_screen.shorten_homes(f"units in {home}/.config/systemd/user"),
                          "units in ~/.config/systemd/user")
 
     def test_no_desktop_means_no_optional_part_and_no_sudo_note_for_it(self) -> None:
@@ -411,7 +466,7 @@ class PathTests(unittest.TestCase):
             ctx = context()
 
             async def body(app, pilot):
-                self.assertIn("path", app.keys)
+                self.assertIn("path", app.steps)
                 await pilot.press("enter", "enter", "enter", "enter")
                 await settle(app, pilot)
                 await pilot.press("enter")
@@ -460,7 +515,7 @@ class NarrowTests(unittest.TestCase):
             seen = []
             for key, button in (("welcome", "Start ⏎"), ("parts", "Next ⏎"), ("clients", "Next ⏎"),
                                 ("review", "Install ⏎")):
-                self.assertEqual(app.step, key)
+                self.assertEqual(step(app), key)
                 self.assertIn(button, flat(app))
                 seen.append(key)
                 await pilot.press("enter")
@@ -590,25 +645,78 @@ class PathFixTests(unittest.TestCase):
         self.assertIn("already in", inst.apply_path_fix(fix, backup))
 
 
-class StarsTests(unittest.TestCase):
-    def test_the_same_region_gets_the_same_stars(self) -> None:
-        a = setup_app.make_stars(40, 6, "x")
-        b = setup_app.make_stars(40, 6, "x")
-        self.assertEqual(a, b)
-        count = sum(len(r) for r in a.values())
-        self.assertEqual(count, int(40 * 6 * 0.03))
+class SkyTests(unittest.TestCase):
+    def test_the_same_stars_stay_and_more_come_as_the_bridge_grows(self) -> None:
+        def sky(rows: list[str]) -> set[tuple[int, int]]:
+            return {(x, y) for y, row in enumerate(rows) if y in (1, *range(26, 31))
+                    for x, c in enumerate(row) if c in "·⋅˙+✦✧"}
 
-    def test_the_sky_fills_as_the_bridge_grows(self) -> None:
         async def body(app, pilot):
-            levels = [app.sky_level()]
-            for _ in range(3):
-                await pilot.press("enter")
-                await settle(app, pilot)
-                levels.append(app.sky_level())
-            self.assertEqual(levels, sorted(levels))
-            self.assertLess(levels[0], 0.4)
+            first = sky(screen_text(app))
+            self.assertEqual(first, sky(screen_text(app)))
+            await pilot.press("enter", "enter", "enter")
+            later = sky(screen_text(app))
+            self.assertLess(first, later)
 
         run(body)
+
+
+class TerminalTests(unittest.TestCase):
+    def test_on_a_terminal_it_draws_reads_keys_and_leaves_it_as_it_was(self) -> None:
+        """The real thing on a pseudo-terminal, sudo's turn included."""
+        ui_program()
+        code = f"""
+import sys; sys.path.insert(0, {str(ROOT)!r})
+from tests.contracts import test_setup_screen as T
+from pcbridge.tui.setup_screen import SetupScreen
+with T.patched_clients():
+    app = SetupScreen(T.context(), executor=T.FakeInstall(), sudo_runner=lambda argv: input("password: ") == "secret")
+    print("result:", app.run(T.ui_program()), app.executor.sudo)
+"""
+        import fcntl
+        import pty
+        import struct
+        import termios
+
+        ours, theirs = pty.openpty()
+        fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 120, 0, 0))
+        before = termios.tcgetattr(theirs)
+        process = subprocess.Popen([sys.executable, "-c", code], stdin=theirs, stdout=theirs, stderr=theirs,
+                                   env={**os.environ, "TERM": "xterm-256color"}, cwd=ROOT)
+        seen = ""
+
+        def until(words: str) -> None:
+            """Only cells that changed are sent: a new size sends them all."""
+            nonlocal seen
+            end, turn = time.monotonic() + 30, 0
+            while words not in seen:
+                turn += 1
+                fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 120 + turn % 2, 0, 0))
+                self.assertLess(time.monotonic(), end, f"no {words!r} in {seen[-1500:]!r}")
+                if select.select([ours], [], [], 0.2)[0]:
+                    seen += os.read(ours, 65536).decode(errors="replace")
+            seen = seen.split(words, 1)[1]
+
+        try:
+            until("Welcome")
+            os.write(ours, b"\r\r\r")
+            until("Ready to install")
+            os.write(ours, b"\r")
+            until("sudo asks for your password")
+            until("password: ")
+            os.write(ours, b"secret\n")             # sudo's, not the screen's: no key acts on it
+            until("Everything is installed.")
+            os.write(ours, b"\r")
+            until("pcbridge is ready")
+            os.write(ours, b"q")
+            until("result: done [True]")
+            self.assertEqual(process.wait(10), 0)
+            self.assertEqual(termios.tcgetattr(theirs), before)
+        finally:
+            process.kill()
+            process.wait()
+            os.close(ours)
+            os.close(theirs)
 
 
 if __name__ == "__main__":

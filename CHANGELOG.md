@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Setup's screen is a small Rust program** (`pcbridge-ui`, 1.4 MB, in the
+  wheel and every package). It looks and works as before, draws at 30 frames a
+  second, and scrolls when the terminal is too small for a page. Where the
+  program is missing (ARM, a checkout that did not build it) setup prints its
+  steps instead.
+
 ## 2.60.0 - 2026-12-23
 
 ### Added

@@ -128,7 +128,7 @@ jobs:
 
       - name: Packaging smoke test
         run: |
-          chmod +x pcbridge/_native/*/pcbridge-native   # artifacts drop the mode
+          chmod +x pcbridge/_native/*/pcbridge-*   # artifacts drop the mode
           python -m venv .venv
           .venv/bin/pip install -r requirements.txt
           PCBRIDGE_TEST_REQUIRE_RELEASE=1 \

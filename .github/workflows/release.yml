@@ -32,7 +32,7 @@ jobs:
 
       - name: Wheel and sdist (the wheel carries the native helper)
         run: |
-          chmod +x pcbridge/_native/*/pcbridge-native
+          chmod +x pcbridge/_native/*/pcbridge-*
           python -m pip install build
           python -m build --outdir dist
           python packaging/check-wheel.py dist/*.whl

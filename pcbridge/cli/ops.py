@@ -635,12 +635,11 @@ def setup(argv: list[str]) -> int:
 
     args = setupflow.parser().parse_args(argv)
     if setupflow.wants_screen(args):
-        try:
-            from ..tui.setup_app import run_screen
-        except ImportError:  # pragma: no cover - an install without Textual
-            pass
-        else:
-            return run_screen(args)
+        from ..tui.setup_screen import run_screen, ui_binary
+
+        binary = ui_binary()
+        if binary is not None:      # a checkout may not have built it; ARM has none
+            return run_screen(args, binary)
     return setupflow.run_plain(args)
 
 

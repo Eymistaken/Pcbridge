@@ -71,6 +71,7 @@
 | Agent selection | `models.py`, `executables.py` | Pure agent/model/effort resolution; finding agent CLIs (PATH, `~/.local/bin`, npm, bun, nvm) |
 | Desktop | `desktop/` | Below |
 | Native helper | `rust/`, `native/` | `pcbridge-native`: capture, input, accessibility; framed stdio protocol |
+| Setup's screen | `rust/crates/pcbridge-ui`, `tui/setup_screen.py` | `pcbridge-ui`: draws it and reads the keys; Python finds the facts and does the work |
 | Extension | `gnome-extension/` | Frame, indicator, two D-Bus methods |
 
 ### `desktop/`

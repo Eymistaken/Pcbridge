@@ -100,13 +100,14 @@ jobs:
           path: pcbridge/_native/
       - name: Build the package
         run: |
-          chmod +x pcbridge/_native/*/pcbridge-native   # artifacts drop the mode
+          chmod +x pcbridge/_native/*/pcbridge-*   # artifacts drop the mode
           PCBRIDGE_SKIP_NATIVE=1 packaging/build-deb.sh dist
       - name: Install it
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/pcbridge_*.deb
           pcbridge --version
           test -x /usr/lib/pcbridge/venv/lib/python3*/site-packages/pcbridge/_native/*/pcbridge-native
+          test -x /usr/lib/pcbridge/venv/lib/python3*/site-packages/pcbridge/_native/*/pcbridge-ui
           test -f /usr/lib/systemd/user/pcbridge.socket
           test -f /usr/share/gnome-shell/extensions/pcbridge-gorunur@eymistaken.local/schemas/gschemas.compiled
       # As a normal user: the tests check permission errors, which root skips.
@@ -157,7 +158,7 @@ jobs:
           path: pcbridge/_native/
       - name: Wheel
         run: |
-          chmod +x pcbridge/_native/*/pcbridge-native   # artifacts drop the mode
+          chmod +x pcbridge/_native/*/pcbridge-*   # artifacts drop the mode
           python -m pip install build
           python -m build --outdir dist
       - uses: cachix/install-nix-action@v32
@@ -212,6 +213,7 @@ jobs:
           pacman -U --noconfirm packaging/arch/pcbridge-*.pkg.tar.zst
           pcbridge --version
           test -x /usr/lib/pcbridge/venv/lib/python3*/site-packages/pcbridge/_native/*/pcbridge-native
+          test -x /usr/lib/pcbridge/venv/lib/python3*/site-packages/pcbridge/_native/*/pcbridge-ui
           test -f /usr/lib/systemd/user/pcbridge.socket
           test -f /usr/share/applications/pcbridge-native.desktop
           test -f /usr/share/gnome-shell/extensions/pcbridge-gorunur@eymistaken.local/schemas/gschemas.compiled

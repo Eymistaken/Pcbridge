@@ -300,6 +300,22 @@ bold title, muted text, buttons right-aligned with their keys.
   update, lock, unlock, the clients' states, the audit pages, the
   journal.
 
+### Setup's screen
+
+`pcbridge setup` runs before anything is installed, so its screen is a
+program of its own that links only the C library: `pcbridge-ui`
+(`rust/crates/pcbridge-ui`, ratatui). `pcbridge/tui/setup_screen.py` is its
+other half: it finds the facts, turns the choices into a plan, runs
+`setupflow.execute`, and talks to the program over two pipes, one JSON object
+a line (`protocol.rs`). What the screen shows and what a key does is Rust;
+what happens to the computer is Python. The palette and the logo are copies
+of `theme.py` and `logo.py`: change both.
+
+The tests stay Python and drive the real program: `--headless 120x34` takes
+keys and clicks over the pipe and gives the screen back as text, and one test
+runs it on a pseudo-terminal. They use the packaged program or build it with
+cargo.
+
 ## Facts behind it
 
 - The glow's base: the UI asks the terminal for its background (OSC 11)

@@ -1,0 +1,14 @@
+[package]
+name = "pcbridge-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "pcbridge's screens for the terminal"
+
+# No C library but libc: setup's screen runs before setup has installed the
+# ones pcbridge-native links (PipeWire).
+[dependencies]
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+serde.workspace = true
+serde_json.workspace = true
+unicode-width = "0.2"

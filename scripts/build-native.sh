@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build pcbridge-native as RELEASE and put it where the Python package finds it.
+# Build pcbridge-native (the desktop helper) and pcbridge-ui (setup's screen)
+# as RELEASE and put them where the Python package finds them.
 #
 #   scripts/build-native.sh           build, verify, install under pcbridge/_native/<target>/
 #   scripts/build-native.sh --check   only check the build requirements
@@ -65,21 +66,23 @@ export PCBRIDGE_BUILD_ID="$BUILD_ID"
 
 # From inside `rust/`: rust-toolchain.toml is picked by the working directory,
 # so cargo called from the repo root with `--manifest-path` does NOT see it.
-(cd "$DIR/rust" && cargo build --release --locked -p pcbridge-native --target "$TARGET")
+(cd "$DIR/rust" && cargo build --release --locked -p pcbridge-native -p pcbridge-ui --target "$TARGET")
 BUILT="$DIR/rust/target/$TARGET/release/pcbridge-native"
+UI="$DIR/rust/target/$TARGET/release/pcbridge-ui"
 
 # Check the binary before installing it: no debug, test-harness or
 # wrong-target build gets in here, and with PCBRIDGE_MAX_GLIBC no build that
 # needs a newer glibc. The glibc need is read the way setup reads it
 # (pcbridge/native/discovery.py), so the two agree on the number.
 INFO="$("$BUILT" --build-info)"
-python3 - "$INFO" "$TARGET" "$BUILD_ID" "$BUILT" "${PCBRIDGE_MAX_GLIBC:-}" <<'PY'
+python3 - "$INFO" "$TARGET" "$BUILD_ID" "$BUILT" "$UI" "${PCBRIDGE_MAX_GLIBC:-}" <<'PY'
 import json, re, sys
 info, target, build_id = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
-built, max_glibc = sys.argv[4], sys.argv[5]
-problems = []
-with open(built, "rb") as binary:
-    found = [int(m) for m in re.findall(rb"GLIBC_2\.(\d+)", binary.read())]
+built, max_glibc = sys.argv[4:6], sys.argv[6]
+problems, found = [], []
+for path in built:
+    with open(path, "rb") as binary:
+        found += [int(m) for m in re.findall(rb"GLIBC_2\.(\d+)", binary.read())]
 need = max(found, default=0)
 if found:
     print(f"Needs glibc 2.{need}")
@@ -102,9 +105,11 @@ if problems:
 PY
 
 mkdir -p "$DEST"
-TMP="$(mktemp "$DEST/.pcbridge-native.XXXXXX")"
-install -m 0755 "$BUILT" "$TMP"
-mv -f "$TMP" "$DEST/pcbridge-native"
+for BINARY in "$BUILT" "$UI"; do
+  TMP="$(mktemp "$DEST/.new.XXXXXX")"
+  install -m 0755 "$BINARY" "$TMP"
+  mv -f "$TMP" "$DEST/$(basename "$BINARY")"
+done
 printf '%s\n' "$INFO" > "$DEST/build-info.json"
 
 echo "Installed: $DEST/pcbridge-native"
