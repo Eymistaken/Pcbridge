@@ -8,6 +8,7 @@
 
 mod core;
 mod daemon;
+mod files;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -108,7 +109,7 @@ fn main() -> io::Result<()> {
         }
         let mut args = Some(request["args"].take());
         let name = request["call"].as_str().unwrap_or_default();
-        let areas = [core::call, daemon::call];
+        let areas = [core::call, daemon::call, files::call];
         let answer = areas
             .iter()
             .find_map(|area| area(&mut objects, name, &mut args));

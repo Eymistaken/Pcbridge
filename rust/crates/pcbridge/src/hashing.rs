@@ -19,6 +19,7 @@ use subtle::ConstantTimeEq;
 use toml_edit::{DocumentMut, Value};
 
 use crate::oscompat;
+use crate::text::hex;
 
 const PASSWORD_PREFIX: &str = "scrypt$";
 const TOKEN_PREFIX: &str = "sha256$";
@@ -94,8 +95,7 @@ pub fn verify_password(given: &str, stored: &str) -> bool {
 /// The digest a token is stored under in `oauth.db`.
 #[must_use]
 pub fn token_digest(token: &str) -> String {
-    let digest = Sha256::digest(token.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(&Sha256::digest(token.as_bytes()))
 }
 
 #[must_use]

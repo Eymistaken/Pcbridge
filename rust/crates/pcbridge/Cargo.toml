@@ -17,6 +17,7 @@ required-features = ["test-harness"]
 base64 = "0.23.1"
 chrono = "0.4.46"
 getrandom = "0.4.4"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { version = "2.15.0", features = ["serde"] }
 libloading = "0.9.1"
 log = "0.4.35"
@@ -26,6 +27,7 @@ scrypt = "0.12.0"
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2 = "0.11.3"
+similar = "3.3.0"
 subtle = "2.6.1"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 toml_edit = "0.25.22"
