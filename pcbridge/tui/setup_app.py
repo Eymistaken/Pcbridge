@@ -1588,10 +1588,9 @@ class SetupApp(App[str]):
     def _nixos_offer(self, why_not: str) -> None:
         """Offer to add the lines, or say how to do it by hand and why."""
         self.nixos_adds = not why_not
-        by_hand = "Add them inside its { ... } and run sudo nixos-rebuild switch. " + nixoslib.MERGE_NOTE
-        how = Text(setupflow.NIXOS_OFFER.replace("`", "") if not why_not
-                   else f"pcbridge cannot add them itself: {why_not}. {by_hand}", style=C["muted"])
-        self.query_one("#nixos-how", Static).update(how)
+        self.query_one("#nixos-how", Static).update(Text(
+            setupflow.NIXOS_OFFER.replace("`", "") if not why_not
+            else f"pcbridge cannot add them itself: {why_not}. {setupflow.nixos_by_hand()}", style=C["muted"]))
         self.query_one("#go-nixos-add").display = self.nixos_adds
         check = self.query_one("#go-nixos-check", Button)
         check.label = "I ran it: check" if self.nixos_adds else key_label("I ran it: check", "⏎")
@@ -1627,6 +1626,7 @@ class SetupApp(App[str]):
         if not ok:
             # The same again would end the same way; a person can look at it.
             self._nixos_offer(why)
+            self.query_one("#nixos-how", Static).update(Text(setupflow.nixos_by_hand(), style=C["muted"]))
         self._nixos_result(ok, why)
 
     def _nixos_buttons(self, usable: bool) -> None:

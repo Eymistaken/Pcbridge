@@ -273,7 +273,8 @@ class AddTests(unittest.TestCase):
         return subprocess.run(argv[1:], check=False).returncode == 0
 
     def add(self, parse: str = "exit 0") -> tuple[bool, str]:
-        for name, body in (("nixos-version", f"echo '{self.version}'"), ("nixos-rebuild", self.rebuild),
+        for name, body in (("udevadm", f"echo $* > {self.tmp}/udevadm"), ("nixos-version", f"echo '{self.version}'"),
+                           ("nixos-rebuild", self.rebuild),
                            ("nix-instantiate", f'[ "$1" = --parse ] || exit 1; {parse}')):
             (self.stubs / name).write_text(f"#!/bin/sh\n{body}\n")
             (self.stubs / name).chmod(0o755)
@@ -282,6 +283,7 @@ class AddTests(unittest.TestCase):
     def test_it_backs_up_in_its_own_folder_adds_and_rebuilds(self) -> None:
         self.assertEqual(self.add(), (True, "the state"))
         self.assertEqual(self.config.read_text(), nixos.with_uinput(INSTALLER))
+        self.assertIn("--name-match=uinput", (self.tmp / "udevadm").read_text())    # it may be loaded already
         self.assertEqual([p.name for p in self.etc.iterdir()], ["configuration.nix"])
         (kind, original, saved), = self.backup.entries
         self.assertEqual((kind, original, Path(saved).parent), ("nixos", str(self.config), self.backup.root))
@@ -292,16 +294,28 @@ class AddTests(unittest.TestCase):
         self.assertNotIn("systemctl", undo.read_text())
 
     def test_a_failed_rebuild_puts_the_old_file_back(self) -> None:
-        self.rebuild = "exit 1"
-        ok, why = self.add()
-        self.assertFalse(ok)
-        self.assertIn("is as it was", why)
-        self.assertEqual((self.config.read_text(), self.backup.entries), (INSTALLER, []))
+        # `true`: it built, but this system does not use the file.
+        for self.rebuild in ("exit 1", "true"):
+            ok, why = self.add()
+            self.assertFalse(ok)
+            self.assertIn("is as it was", why)
+            self.assertEqual((self.config.read_text(), self.backup.entries), (INSTALLER, []))
 
     def test_a_switch_that_took_effect_keeps_the_file_whatever_it_returns(self) -> None:
         self.rebuild += "; exit 4"          # some unit did not start
         self.assertEqual(self.add(), (True, "the state"))
         self.assertEqual(self.config.read_text(), nixos.with_uinput(INSTALLER))
+
+    def test_an_edit_made_while_sudo_waited_is_kept(self) -> None:
+        def late(argv: list[str]) -> bool:
+            self.config.write_text(INSTALLER + "# mine\n")
+            return self.sudo(argv)
+
+        with mock.patch.object(planlib, "run_sudo", late):
+            ok, why = self.add()
+        self.assertFalse(ok)
+        self.assertIn("changed in the meantime", why)
+        self.assertEqual((self.config.read_text(), self.backup.entries), (INSTALLER + "# mine\n", []))
 
     def test_nothing_is_touched_where_a_person_has_to_do_it(self) -> None:
         def refused(words: str, **kw) -> None:
@@ -314,8 +328,9 @@ class AddTests(unittest.TestCase):
         self.rebuild = "echo must not run >&2; exit 9"
         before = INSTALLER
         refused("Nix cannot read the result. error: x", parse="echo 'error: x' >&2; exit 1")
-        self.version = "26.05.20261218.5d67bbb (Yarara)"
-        refused("built from a flake")
+        # A flake, a pinned source, no answer: /etc/nixos may be a leftover there.
+        for self.version in ("26.05.20261218.5d67bbb (Yarara)", "26.05pre-git (Yarara)", ""):
+            refused("does not seem to be built from")
         self.version = "26.05.16219.d2459b10f99a"
         with mock.patch.dict("os.environ", NIXOS_CONFIG="/home/u/other.nix"):
             refused("built from /home/u/other.nix")
@@ -460,7 +475,8 @@ class SetupStepTests(unittest.TestCase):
                     self.assertTrue(app.nixos_done)
                 else:
                     self.assertIn("✕ The rebuild did not finish.", text)
-                    self.assertIn("pcbridge cannot add them itself", text)
+                    self.assertEqual(text.lower().count("the rebuild did not finish"), 1)
+                    self.assertIn("By hand: add them", text)
                     self.assertNotIn("Add them for me", text)
                     self.assertFalse(app.nixos_done)
             return body

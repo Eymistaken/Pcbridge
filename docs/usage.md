@@ -336,7 +336,7 @@ usable down to about 50 x 20.
   opens more; the running jobs and the last actions. The logo glows blue
   while a job runs or a tool is used, red for a minute after a call failed.
   **Health** lists what `pcbridge doctor` found, with **Fix** where it can
-  repair it. When a newer release is out the logo
+  repair it (in the terminal, when it has to ask you something). When a newer release is out the logo
   turns into a green arrow; a click or `u` updates.
 - **2 Jobs**: recent, running or all jobs, and the selected job's live
   output. **Cancel** asks and keeps the output so far.

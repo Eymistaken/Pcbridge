@@ -361,6 +361,12 @@ def nixos_config_reason() -> str:
     return ""
 
 
+def nixos_by_hand() -> str:
+    """What to do in configuration.nix; "" once the lines are in effect."""
+    return "" if nixoslib.UINPUT_RULE.exists() else (
+        "By hand: add them inside its { ... } and run sudo nixos-rebuild switch. " + nixoslib.MERGE_NOTE)
+
+
 NIXOS_OFFER = ("pcbridge can add them: it saves the old file in its own folder, adds one module to "
                "`imports`, and runs sudo nixos-rebuild switch. Any other change waiting in that file "
                "applies too. If the rebuild fails, the old file comes back.")
@@ -385,8 +391,8 @@ def _nixos_config_plain(ctx: Context, outcome: Outcome) -> None:
             (inst.ok if ok else inst.warn)(why)
             if ok:
                 return
-    inst.say(f"\n  By hand: {nixoslib.MERGE_NOTE}")
-    inst.say("  Then run: sudo nixos-rebuild switch")
+    if nixos_by_hand():
+        inst.say(f"\n  {nixos_by_hand()}")
     while True:
         try:
             answer = input("  Press Enter once it has run (s to skip): ").strip().lower()
@@ -459,5 +465,6 @@ def run_plain(args: argparse.Namespace) -> int:
 
 
 __all__ = ["Context", "Outcome", "add_path_line", "desktop_enabled", "desktop_title", "execute",
-           "needs_nixos_config", "nixos_config_add", "nixos_config_check", "nixos_config_reason", "parser", "prepare", "run_plain", "steps",
+           "needs_nixos_config", "nixos_config_add", "nixos_config_check", "nixos_config_reason",
+           "nixos_by_hand", "parser", "prepare", "run_plain", "steps",
            "wants_screen", "write_rollback"]

@@ -133,9 +133,8 @@ curl -fsSL https://github.com/Eymistaken/Pcbridge/releases/latest/download/insta
    pcbridge runs (tmux, notify-send, wl-clipboard, tesseract with English,
    gtk-launch) comes with the package. The one system-level part,
    `/dev/uinput` for the virtual keyboard and pointer, can only come from
-   `/etc/nixos/configuration.nix`, so setup shows these lines, waits while
-   you add them and run `sudo nixos-rebuild switch`, then checks that the
-   device is writable. No new login is needed:
+   `/etc/nixos/configuration.nix`. Setup shows these lines and offers to add
+   them (**Add them for me**); no new login is needed:
 
    ```nix
    # pcbridge: /dev/uinput for the virtual keyboard and pointer
@@ -146,10 +145,21 @@ curl -fsSL https://github.com/Eymistaken/Pcbridge/releases/latest/download/insta
    ];
    ```
 
-   If your configuration.nix already sets `boot.kernelModules` or
-   `services.udev.packages`, add these values to that list: Nix refuses the
-   same option twice in one file. Setup never edits configuration.nix and
-   never runs sudo for it; `pcbridge doctor` prints the same lines.
+   After your yes it saves the old file in pcbridge's own backup folder
+   (`~/.local/state/pcbridge/backup-...`, with the command to go back;
+   nothing extra is left in `/etc/nixos`), adds the lines as a module of
+   their own in `imports`, and runs `sudo nixos-rebuild switch`. As a module
+   they fit a file that already sets one of these options. Any other change
+   waiting in that file applies too. If the rebuild fails, the old file
+   comes back. `pcbridge doctor --fix` in a terminal, or **Fix** under
+   Health in the terminal UI, does the same later.
+
+   It leaves the file to you when the system does not seem to be built from
+   it (a flake somewhere else, pinned sources, `NIXOS_CONFIG`), when it is
+   a link into the Nix store, or when its shape is unusual, and says which.
+   By hand, add the lines inside its `{ ... }`, or their values to lists you
+   already have: Nix refuses the same option twice in one file. `--yes`
+   prints the lines and changes nothing in `/etc/nixos`.
 
 OCR languages other than English are offered by setup as elsewhere; on
 NixOS they rebuild the profile (`--argstr ocrLanguages eng+tur`), and a

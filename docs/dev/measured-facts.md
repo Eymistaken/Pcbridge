@@ -423,6 +423,21 @@ was sent inside the VM.
   device writable at once, without a new login (`uaccess`). A separate
   `users.users.<name>.extraGroups` line was refused (the installer's file
   already defines `users.users.<name>`), so the snippet uses no group.
+- **pcbridge adds the lines itself** (2026-12-23, the 2.60.0 package in a
+  fresh NixOS 26.05 VM whose configuration.nix is root's and read-only).
+  `pcbridge doctor --fix`: 16 s from the yes to `/dev/uinput` writable by the
+  user, one file in `/etc/nixos` as before, the old one in the backup folder
+  (0700). With an assertion that fails on purpose the rebuild stopped and the
+  file was back byte for byte. The setup screen's button did the same.
+  With the module loaded before, the new rule did not reach the device until
+  `udevadm trigger`, so the script runs it. `check_mcp.py` then passed with 0
+  failures on two monitors. A module in
+  `imports` merges with a file that sets `boot.kernelModules` and
+  `services.udev.packages` itself (evaluated with a real 1,600-line
+  configuration); the plain lines would be refused there.
+- **How to tell what a system is built from:** `nixos-version` is
+  `26.05.<commits>.<rev>` from a channel, `26.05.<date>.<rev>` from a flake
+  and `26.05pre-git` from sources without a version file.
 - **The setup screen.** On NixOS it adds a configuration.nix step: the
   first check said "The udev rule is not active yet"; after the rebuild the
   same button said "/dev/uinput is writable by this user".

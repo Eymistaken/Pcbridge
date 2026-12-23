@@ -62,10 +62,14 @@ UINPUT_MODULE_LINES = """\
   ];
 })""".splitlines()
 # As root, in one go: a rebuild can outlast sudo's memory of the password, and
-# the old file must come back when it fails. A switch that did activate (some
-# unit failed to start) keeps the new one. Ctrl+C ends the rebuild, not this.
-REBUILD = ('trap : INT TERM HUP; cp -- "$1" "$2" && nixos-rebuild switch && exit 0; code=$?; '
-           '[ -e "$4" ] || cp -- "$3" "$2"; exit $code')
+# the old file must come back when the rule did not arrive. A switch that did
+# activate (some unit failed to start) keeps the new one. A module that was
+# loaded before gets the rule from the trigger. Ctrl+C ends the rebuild, not this.
+# Nothing happens when the file changed while sudo waited for the password.
+REBUILD = ('trap : INT TERM HUP; cmp -s -- "$2" "$3" || exit 1; '
+           'cp -- "$1" "$2" && nixos-rebuild switch; code=$?; '
+           'if [ -e "$4" ]; then udevadm trigger --settle --name-match=uinput; else cp -- "$3" "$2"; fi; '
+           'exit $code')
 
 
 class ConfigError(Exception):
@@ -258,9 +262,12 @@ def built_from() -> Path:
     if not path.is_file():
         raise ConfigError(f"there is no {CONFIGURATION}")
     version = _output(["nixos-version"])
-    # A channel's version is 26.05.<commits>.<rev>, a flake's 26.05.<date>.<rev>.
-    if re.match(r"\d\d\.\d\d\w*\.20\d{6}\.", version) and not (path.parent / "flake.nix").is_file():
-        raise ConfigError(f"this system is built from a flake, not from {CONFIGURATION}")
+    # A channel's version is 26.05.<commits>.<rev> (26.11pre<commits>.<rev>). A
+    # flake has the date there, and pinned sources say `pre-git`.
+    channel = re.match(r"\d\d\.\d\d(\.|pre|beta)\d{1,7}\.[0-9a-f]+\b", version)
+    if not channel and not (path.parent / "flake.nix").is_file():
+        raise ConfigError(f"this system does not seem to be built from {CONFIGURATION} "
+                          f"(its version is {version.split()[0] if version else 'unknown'})")
     used = os.environ.get("NIXOS_CONFIG") or _output(["nix-instantiate", "--find-file", "nixos-config"])
     if used and Path(used).resolve() != path.resolve():
         raise ConfigError(f"this system is built from {used}")
@@ -321,12 +328,14 @@ def add_uinput(backup: Backup) -> tuple[bool, str]:
                                  str(UINPUT_RULE)])
     with open(path, encoding="utf-8", newline="") as fh:
         now = fh.read()
-    if now == old:                  # nothing to undo
-        backup.entries.pop()
-        if new != old:
-            return False, f"the rebuild did not finish; {CONFIGURATION} is as it was"
-    else:
+    if new != old and now == new:
         backup.entries[-1] = ("nixos", *backup.entries[-1][1:])
+    else:                           # nothing to undo
+        backup.entries.pop()
+        if now == old != new:
+            return False, f"the change did not take effect; {CONFIGURATION} is as it was"
+        if now != old:
+            return False, f"{CONFIGURATION} changed in the meantime, so pcbridge left it alone; try again"
     ok, why = uinput_state()
     return ok, why if ok or done else f"the rebuild reported a problem: {why}"
 
@@ -351,6 +360,7 @@ def uinput_state() -> tuple[bool, str]:
                    "log out and in again, so the seat gives this session access")
 
 
-__all__ = ["CONFIGURATION", "MERGE_NOTE", "UINPUT_SNIPPET", "ConfigError", "add_uinput", "install_argv", "installed_ocr_languages",
+__all__ = ["CONFIGURATION", "MERGE_NOTE", "UINPUT_SNIPPET", "ConfigError", "add_uinput", "install_argv",
+           "installed_ocr_languages",
            "nix_file", "ocr_languages", "planned_uinput", "profile", "profile_argv", "system_packages_hint",
            "uinput_hint", "uinput_state", "with_uinput"]

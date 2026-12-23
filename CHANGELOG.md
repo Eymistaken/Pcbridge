@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2.60.0 - 2026-12-23
+
+### Added
+
+- **On NixOS pcbridge sets up the virtual keyboard and pointer itself.**
+  Setup, `pcbridge doctor --fix` and the Fix button under Health offer to add
+  `/dev/uinput` to `/etc/nixos/configuration.nix` and rebuild. The old file is
+  saved in pcbridge's own folder first and comes back if the rebuild fails.
+  Where the system is not built from that file, the lines are shown as before.
 
 ### Changed
 

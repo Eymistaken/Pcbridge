@@ -106,8 +106,9 @@ The predictions this section held were measured in stage 0 (the numbers:
   into `~/.local/share/pcbridge/nix/profile`; `install_kind()` is `"nix"`
   for code in `/nix/store`. Neither nix-ld nor a copy into `/usr` is used.
 - **`/etc` is generated.** `/dev/uinput` comes from `configuration.nix`
-  (`nixos.UINPUT_SNIPPET`): setup shows it, waits for
-  `nixos-rebuild switch` and checks the device (`nixos.uinput_state`).
+  (`nixos.UINPUT_SNIPPET`): setup offers to add it (`nixos.add_uinput`: a
+  backup, a module in `imports`, `nixos-rebuild switch`) and checks the
+  device (`nixos.uinput_state`).
   `users.users.<name>.extraGroups` is not used; `uaccess` is enough.
 - **Fixed paths.** The KWin helper runs in the interpreter that has
   PyGObject (`apps.kwin_python()`), the Plasma version is read from the
