@@ -1,0 +1,29 @@
+[package]
+name = "pcbridge"
+version = "3.0.0-dev"
+edition.workspace = true
+rust-version.workspace = true
+description = "An MCP server that lets agents use this Linux computer"
+
+[features]
+# The door the Python tests come in through (src/bin/pcbridge-test.rs).
+test-harness = []
+
+[[bin]]
+name = "pcbridge-test"
+required-features = ["test-harness"]
+
+[dependencies]
+base64 = "0.23.1"
+chrono = "0.4.46"
+getrandom = "0.4.4"
+indexmap = { version = "2.15.0", features = ["serde"] }
+libloading = "0.9.1"
+rustix = { workspace = true, features = ["fs", "process", "time"] }
+scrypt = "0.12.0"
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
+toml = { version = "1.2.3", features = ["preserve_order"] }
+toml_edit = "0.25.22"

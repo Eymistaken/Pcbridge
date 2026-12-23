@@ -3,6 +3,7 @@ members = [
     "crates/pcbridge-core",
     "crates/pcbridge-native",
     "crates/pcbridge-ui",
+    "crates/pcbridge",
 ]
 resolver = "2"
 
