@@ -143,6 +143,29 @@ class JobsTabTests(unittest.TestCase):
 
         run_app(self, JobsBackend(), body)
 
+    def test_picking_a_job_changes_the_filter_only_when_it_hides_the_job(self) -> None:
+        old = "20261109-090000-0ld0ld"
+        backend = JobsBackend()
+        backend.job_rows.append(job(old, "finished", "codex", exit_code=0, age=5 * 86400))
+
+        async def body(app, pilot):
+            picker, pane = app.query_one("#jobs-filter"), app.panes["jobs"]
+            self.assertEqual(rows(app), [RUNNING, DONE])
+            app.query_one("#jobs-table", DataTable).move_cursor(row=1)
+            await settle(app, pilot)
+            self.assertEqual((pane.selected, pane.filter, picker.value), (DONE, "recent", "recent"))
+            self.assertEqual(rows(app), [RUNNING, DONE])
+            pane.select_job(old)
+            await settle(app, pilot)
+            self.assertEqual((pane.filter, picker.value), ("all", "all"))
+            self.assertEqual(rows(app), [RUNNING, DONE, old])
+            await pilot.click("#jobs-filter", offset=(3, 0))     # Recent works again
+            await settle(app, pilot)
+            self.assertEqual((pane.filter, picker.value), ("recent", "recent"))
+            self.assertEqual(rows(app), [RUNNING, DONE])
+
+        run_app(self, backend, body)
+
     def test_cancel_asks_inline_and_keeps_the_output(self) -> None:
         backend = JobsBackend()
 
