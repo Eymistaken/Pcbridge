@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use pcbridge::jobs::{self, Jobs, Start};
 use pcbridge::power::{self, KeepAwake, Method, World};
@@ -12,7 +12,7 @@ use pcbridge::{audit, sysinfo};
 use serde_json::{Map, Value as Json, json};
 
 use crate::core::one;
-use crate::{Answer, Asked, Objects, give, take};
+use crate::{Answer, Asked, Objects, give, held, take};
 
 #[derive(serde::Deserialize)]
 struct NewJob {
@@ -55,7 +55,7 @@ impl World for Pretended {
     }
 }
 
-pub fn call(objects: &mut Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
+pub fn call(objects: &Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
     const MODULES: [&str; 8] = [
         "jobs",
         "Jobs",
@@ -113,13 +113,13 @@ fn plain_call(name: &str, args: Json) -> Answer {
     }
 }
 
-fn jobs_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
+fn jobs_call(objects: &Objects, name: &str, args: Json) -> Answer {
     if name == "Jobs.new" {
         let jobs = Jobs::new(crate::core::path(args)?).map_err(|error| error.to_string())?;
         return Ok(objects.keep(jobs));
     }
     let (number, rest): (u64, Vec<Json>) = take(args)?;
-    let jobs: &mut Jobs = objects.get(number)?;
+    let jobs = objects.get::<Jobs>(number)?;
     let id = rest.first().and_then(Json::as_str).unwrap_or_default();
     match name {
         "Jobs.start" => {
@@ -158,7 +158,7 @@ struct Given {
     env: BTreeMap<String, String>,
 }
 
-fn session_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
+fn session_call(objects: &Objects, name: &str, args: Json) -> Answer {
     // What a call sees inside of a session, or outside of one.
     let within = |given: Option<Given>| {
         given.map(|given| {
@@ -193,7 +193,7 @@ fn session_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
         }
         _ => {
             let (number, key, value): (u64, String, Json) = take(args)?;
-            let map: &mut Arc<PerSession<Json>> = objects.get(number)?;
+            let map = objects.get::<Arc<PerSession<Json>>>(number)?;
             match name {
                 "PerSession.set" => {
                     map.with_key(&key, Json::default, |old| *old = value);
@@ -207,7 +207,7 @@ fn session_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
     }
 }
 
-fn power_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
+fn power_call(objects: &Objects, name: &str, args: Json) -> Answer {
     match name {
         "power.facts" => Ok(json!({
             "retry_s": power::RETRY_S,
@@ -231,15 +231,16 @@ fn power_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
         }
         "KeepAwake.new" => {
             let (world,): (Pretended,) = take(args)?;
-            Ok(objects.keep(KeepAwake::new(Box::new(world))))
+            Ok(objects.keep(Mutex::new(KeepAwake::new(Box::new(world)))))
         }
         "KeepAwake.close" => {
             let (number,): (u64,) = take(args)?;
-            give(objects.all.remove(&number).is_some())
+            give(objects.drop(number))
         }
         _ => {
             let (number, rest): (u64, Vec<Json>) = take(args)?;
-            let keep: &mut KeepAwake = objects.get(number)?;
+            let keep = objects.get::<Mutex<KeepAwake>>(number)?;
+            let mut keep = held(&keep);
             match name {
                 "KeepAwake.update" => {
                     keep.update(take(rest[0].clone())?, take(rest[1].clone())?);

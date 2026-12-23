@@ -15,7 +15,7 @@ fn bytes(text: Option<String>) -> Result<Option<Vec<u8>>, String> {
         .transpose()
 }
 
-pub fn call(_: &mut Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
+pub fn call(_: &Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
     if !name.starts_with("files.") {
         return None;
     }

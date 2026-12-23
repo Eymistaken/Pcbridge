@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import atexit
 import dataclasses
+import itertools
 import json
 import os
+import queue
 import subprocess
 import threading
 from pathlib import Path
@@ -56,34 +58,51 @@ class Program:
         self.pid = os.getpid()
         self.sent: tuple[dict[str, str], str] | None = None
         self.lock = threading.Lock()
+        self.numbers = itertools.count(1)
+        self.waiting: dict[int, queue.SimpleQueue[Any]] = {}
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self) -> None:
+        for line in self.process.stdout:
+            message = json.loads(line)
+            waiting = self.waiting.get(message["id"])
+            if waiting is not None:
+                waiting.put(message)
+        for waiting in list(self.waiting.values()):
+            waiting.put(None)
+
+    def send(self, message: dict[str, Any]) -> None:
+        with self.lock:
+            if "call" in message:
+                now = (dict(os.environ), os.getcwd())
+                if now != self.sent:
+                    message["env"], message["cwd"] = now
+                    self.sent = now
+            self.process.stdin.write(json.dumps(message, default=plain) + "\n")
 
     def call(self, name: str, args: tuple[Any, ...]) -> Any:
-        with self.lock:
-            request: dict[str, Any] = {"call": name, "args": args}
-            now = (dict(os.environ), os.getcwd())
-            if now != self.sent:
-                request["env"], request["cwd"] = now
-                self.sent = now
-            answer = self.exchange(request, name)
-            while "ask" in answer:
-                answer = self.exchange(_functions[answer["ask"]](*answer["args"]), name)
+        number = next(self.numbers)
+        answers = self.waiting[number] = queue.SimpleQueue()
+        try:
+            self.send({"id": number, "call": name, "args": args})
+            while (answer := answers.get()) and "ask" in answer:
+                self.send({"id": number, "answer": _functions[answer["ask"]](*answer["args"])})
+        finally:
+            del self.waiting[number]
+        if answer is None:
+            raise RuntimeError(f"pcbridge-test ended during {name} (exit {self.process.wait(5)})")
         if "error" in answer:
+            if answer["error"].startswith('{"desktop":'):
+                from .desktop.errors import from_rust
+
+                raise from_rust(json.loads(answer["error"])["desktop"])
             raise RustError(answer["error"])
         return answer["ok"]
-
-    def exchange(self, message: Any, name: str) -> Any:
-        self.process.stdin.write(json.dumps(message, default=plain) + "\n")
-        self.process.stdin.flush()
-        line = self.process.stdout.readline()
-        if not line:
-            raise RuntimeError(f"pcbridge-test ended during {name} (exit {self.process.wait(5)})")
-        return json.loads(line)
 
     def close(self) -> None:
         if self.pid == os.getpid():
             self.process.stdin.close()
             self.process.wait(5)
-            self.process.stdout.close()
 
 
 _program: Program | None = None

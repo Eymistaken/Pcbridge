@@ -12,6 +12,7 @@ pub mod jobs;
 pub mod json;
 pub mod loginpw;
 pub mod models;
+pub mod native;
 pub mod oscompat;
 pub mod passphrase;
 pub mod paths;

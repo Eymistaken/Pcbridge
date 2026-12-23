@@ -1,43 +1,57 @@
 //! The door the Python tests come in through. Never installed.
 //!
-//! One JSON object a line. In: `{"call": "hashing.hash_token", "args": [...]}`,
-//! with `env` when the tests changed their environment. Out: `{"ok": ...}` or
-//! `{"error": "..."}`. In between it may ask back, for a clock or a program that
-//! a test put in the place of the real one: `{"ask": 3, "args": [...]}`, which is
-//! answered with one line of JSON. `tests/facade` is the other half.
+//! One JSON object a line. In: `{"id": 7, "call": "hashing.hash_token", "args":
+//! [...]}`, with `env` when the tests changed their environment. Out: `{"id": 7,
+//! "ok": ...}` or `{"id": 7, "error": "..."}`. In between it may ask back, for a
+//! clock or a program that a test put in the place of the real one: `{"id": 7,
+//! "ask": 3, "args": [...]}`, answered with `{"id": 7, "answer": ...}`. Each call
+//! has its own thread, so tests can make several at once. `tests/facade` is the
+//! other half.
 
 mod core;
 mod daemon;
 mod files;
+mod native;
 
 use std::any::Any;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What lives between two calls, by its number.
 #[derive(Default)]
 struct Objects {
-    last: u64,
-    all: HashMap<u64, Box<dyn Any>>,
+    last: AtomicU64,
+    all: Mutex<HashMap<u64, Arc<dyn Any + Send + Sync>>>,
 }
 
 impl Objects {
-    fn keep<T: Any>(&mut self, object: T) -> Json {
-        self.last += 1;
-        self.all.insert(self.last, Box::new(object));
-        self.last.into()
+    fn keep<T: Any + Send + Sync>(&self, object: T) -> Json {
+        let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+        held(&self.all).insert(number, Arc::new(object));
+        number.into()
     }
 
-    fn get<T: Any>(&mut self, number: u64) -> Result<&mut T, String> {
-        let object = self
-            .all
-            .get_mut(&number)
-            .and_then(|object| object.downcast_mut());
+    fn get<T: Any + Send + Sync>(&self, number: u64) -> Result<Arc<T>, String> {
+        let object = held(&self.all).get(&number).cloned();
+        let object = object.and_then(|object| object.downcast().ok());
         object.ok_or_else(|| format!("there is no object {number}"))
+    }
+
+    fn drop(&self, number: u64) -> bool {
+        held(&self.all).remove(&number).is_some()
     }
 }
 
@@ -61,7 +75,7 @@ fn follow(environment: &serde_json::Map<String, Json>) {
                 .is_some_and(|name| environment.contains_key(name))
         })
         .collect();
-    // SAFETY: nothing else runs in this program between two calls.
+    // SAFETY: only Rust code reads the environment here, under the same lock.
     unsafe {
         for name in gone {
             std::env::remove_var(name);
@@ -72,52 +86,75 @@ fn follow(environment: &serde_json::Map<String, Json>) {
     }
 }
 
+thread_local! {
+    static CALL: Cell<u64> = const { Cell::new(0) };
+}
+/// The calls that wait for an answer from the test.
+static ASKING: Mutex<Option<HashMap<u64, Sender<Json>>>> = Mutex::new(None);
+
 /// A function that lives in the test, by its number.
 #[derive(Clone, Copy, serde::Deserialize)]
 struct Asked(u64);
 
 impl Asked {
     fn ask<T: DeserializeOwned>(self, args: impl Serialize) -> T {
-        send(&json!({ "ask": self.0, "args": args })).expect("the test reads what is asked");
-        let answer = receive().ok().flatten().expect("the test answers");
+        let id = CALL.get();
+        let (send_answer, answer) = channel();
+        held(&ASKING)
+            .get_or_insert_default()
+            .insert(id, send_answer);
+        send(&json!({ "id": id, "ask": self.0, "args": args }));
+        let answer = answer.recv().expect("the test answers");
         serde_json::from_value(answer).expect("the answer has the right type")
     }
 }
 
-fn send(message: &Json) -> io::Result<()> {
+fn send(message: &Json) {
     let mut out = io::stdout().lock();
-    writeln!(out, "{message}")?;
-    out.flush()
+    // The test is gone: nobody is left to tell.
+    if writeln!(out, "{message}")
+        .and_then(|()| out.flush())
+        .is_err()
+    {
+        std::process::exit(1);
+    }
 }
 
-fn receive() -> io::Result<Option<Json>> {
-    let mut line = String::new();
-    if io::stdin().lock().read_line(&mut line)? == 0 {
-        return Ok(None);
-    }
-    Ok(Some(serde_json::from_str(&line)?))
+fn answer(objects: &Objects, name: &str, args: Json) -> Answer {
+    let mut args = Some(args);
+    let areas = [core::call, daemon::call, files::call, native::call];
+    let answer = areas.iter().find_map(|area| area(objects, name, &mut args));
+    answer.unwrap_or_else(|| Err(format!("nothing answers to {name}")))
 }
 
 fn main() -> io::Result<()> {
-    let mut objects = Objects::default();
-    while let Some(mut request) = receive()? {
-        if let Some(environment) = request["env"].as_object() {
+    let objects = Arc::<Objects>::default();
+    for line in io::stdin().lock().lines() {
+        let mut message: Json = serde_json::from_str(&line?)?;
+        let id = message["id"].as_u64().unwrap_or_default();
+        if message.get("answer").is_some() {
+            let waiting = held(&ASKING).as_mut().and_then(|asking| asking.remove(&id));
+            if let Some(waiting) = waiting {
+                let _ = waiting.send(message["answer"].take());
+            }
+            continue;
+        }
+        if let Some(environment) = message["env"].as_object() {
             follow(environment);
         }
-        if let Some(folder) = request["cwd"].as_str() {
+        if let Some(folder) = message["cwd"].as_str() {
             let _ = std::env::set_current_dir(folder);
         }
-        let mut args = Some(request["args"].take());
-        let name = request["call"].as_str().unwrap_or_default();
-        let areas = [core::call, daemon::call, files::call];
-        let answer = areas
-            .iter()
-            .find_map(|area| area(&mut objects, name, &mut args));
-        let answer = answer.unwrap_or_else(|| Err(format!("nothing answers to {name}")));
-        send(&match answer {
-            Ok(value) => json!({ "ok": value }),
-            Err(error) => json!({ "error": error }),
-        })?;
+        let objects = Arc::clone(&objects);
+        thread::spawn(move || {
+            CALL.set(id);
+            let args = message["args"].take();
+            let name = message["call"].as_str().unwrap_or_default();
+            send(&match answer(&objects, name, args) {
+                Ok(value) => json!({ "id": id, "ok": value }),
+                Err(error) => json!({ "id": id, "error": error }),
+            });
+        });
     }
     Ok(())
 }

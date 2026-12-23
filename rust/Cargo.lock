@@ -1336,6 +1336,7 @@ dependencies = [
  "indexmap",
  "libloading 0.9.1",
  "log",
+ "pcbridge-core",
  "regex",
  "rustix",
  "scrypt",

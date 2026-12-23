@@ -396,7 +396,7 @@ class NativeClientContractTests(unittest.TestCase):
             pid = client.pid
 
             with self.assertRaises(DesktopError) as raised:
-                client.request("ping", {"invalid": object()})
+                client.request("ping", {"too_long": "x" * 70_000})
             response = client.request("ping", {"nonce": "still-running"})
 
         self.assertEqual(raised.exception.code, ErrorCode.INVALID_FRAME)

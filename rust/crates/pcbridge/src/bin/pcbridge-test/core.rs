@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use pcbridge::config::{self, AgentSpec, Config, DesktopSpec};
 use pcbridge::models::{self, Resolution};
@@ -10,7 +11,7 @@ use pcbridge::{executables, hashing, loginpw, oscompat, passphrase, paths, shell
 use serde_json::{Value as Json, json};
 use toml::Value;
 
-use crate::{Answer, Objects, give, take};
+use crate::{Answer, Objects, give, held, take};
 
 /// A config with its secrets, which it does not give out by itself.
 #[derive(serde::Deserialize)]
@@ -46,7 +47,7 @@ fn io<T>(result: std::io::Result<T>) -> Result<T, String> {
     clippy::too_many_lines,
     reason = "one line for each function the tests call"
 )]
-pub fn call(objects: &mut Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
+pub fn call(objects: &Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
     const MODULES: [&str; 11] = [
         "hashing",
         "passphrase",
@@ -154,7 +155,7 @@ pub fn call(objects: &mut Objects, name: &str, args: &mut Option<Json>) -> Optio
             }
             "oscompat.unlock" => {
                 let (number,): (u64,) = take(args)?;
-                give(objects.all.remove(&number).is_some())
+                give(objects.drop(number))
             }
 
             "models.normalize" => give(models::normalize(&one(args)?)),
@@ -242,7 +243,7 @@ fn config_call(name: &str, args: Json) -> Answer {
     }
 }
 
-fn settings_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
+fn settings_call(objects: &Objects, name: &str, args: Json) -> Answer {
     match name {
         "settings.registry" => {
             let (agents,): (Vec<String>,) = take(args)?;
@@ -281,11 +282,12 @@ fn settings_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
             let shown = json!({
                 "path": editor.path, "agents": editor.agents, "settings": editor.settings,
             });
-            Ok(json!([objects.keep(editor), shown]))
+            Ok(json!([objects.keep(Mutex::new(editor)), shown]))
         }
         _ => {
             let (number, rest): (u64, Vec<Json>) = take(args)?;
-            let editor: &mut Editor = objects.get(number)?;
+            let editor = objects.get::<Mutex<Editor>>(number)?;
+            let mut editor = held(&editor);
             let key = rest.first().and_then(Json::as_str).unwrap_or_default();
             match name {
                 "Editor.changed" => give(&editor.changed),
