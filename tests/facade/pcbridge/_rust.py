@@ -1,4 +1,7 @@
-"""The pipe to `pcbridge-test`: one JSON object a line, one answer each."""
+"""The pipe to `pcbridge-test`: one JSON object a line, one answer each.
+
+Where a test puts its own clock or program in the place of the real one, Rust
+asks back through the same pipe while it works (`asked`)."""
 
 from __future__ import annotations
 
@@ -12,6 +15,15 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+_functions: list[Any] = []
+
+
+def asked(function: Any) -> int:
+    """A number under which Rust can call this Python function."""
+    _functions.append(function)
+    return len(_functions) - 1
 
 
 class RustError(Exception):
@@ -52,15 +64,20 @@ class Program:
             if now != self.sent:
                 request["env"], request["cwd"] = now
                 self.sent = now
-            self.process.stdin.write(json.dumps(request, default=plain) + "\n")
-            self.process.stdin.flush()
-            line = self.process.stdout.readline()
-        if not line:
-            raise RuntimeError(f"pcbridge-test ended during {name} (exit {self.process.wait(5)})")
-        answer = json.loads(line)
+            answer = self.exchange(request, name)
+            while "ask" in answer:
+                answer = self.exchange(_functions[answer["ask"]](*answer["args"]), name)
         if "error" in answer:
             raise RustError(answer["error"])
         return answer["ok"]
+
+    def exchange(self, message: Any, name: str) -> Any:
+        self.process.stdin.write(json.dumps(message, default=plain) + "\n")
+        self.process.stdin.flush()
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError(f"pcbridge-test ended during {name} (exit {self.process.wait(5)})")
+        return json.loads(line)
 
     def close(self) -> None:
         if self.pid == os.getpid():

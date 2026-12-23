@@ -85,8 +85,8 @@ fn canonical(spec: &AgentSpec, text: &str) -> Option<String> {
         let models = spec.known_models();
         let efforts = agent_efforts(spec);
         let standard = EFFORTS.iter().map(|effort| (*effort).to_owned());
-        let names = standard.chain(efforts).chain(models);
-        names.filter(|name| normalize(name) == key).next_back()
+        let mut names = standard.chain(efforts).chain(models);
+        names.rfind(|name| normalize(name) == key)
     };
     let mut alias = spec.aliases.iter().rev();
     match alias.find(|(name, _)| normalize(name) == key) {

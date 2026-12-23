@@ -52,7 +52,6 @@ test_install_plan
 test_install_sh
 test_job_time_limits
 test_kde_windows
-test_keep_awake
 test_kwin
 test_layout_matrix
 test_lease_contract

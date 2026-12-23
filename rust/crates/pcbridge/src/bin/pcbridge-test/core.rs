@@ -46,8 +46,24 @@ fn io<T>(result: std::io::Result<T>) -> Result<T, String> {
     clippy::too_many_lines,
     reason = "one line for each function the tests call"
 )]
-pub fn call(objects: &mut Objects, name: &str, args: Json) -> Option<Answer> {
-    let (module, _) = name.split_once('.')?;
+pub fn call(objects: &mut Objects, name: &str, args: &mut Option<Json>) -> Option<Answer> {
+    const MODULES: [&str; 11] = [
+        "hashing",
+        "passphrase",
+        "loginpw",
+        "shell",
+        "executables",
+        "paths",
+        "oscompat",
+        "models",
+        "config",
+        "settings",
+        "Editor",
+    ];
+    let (module, _) = name
+        .split_once('.')
+        .filter(|(module, _)| MODULES.contains(module))?;
+    let args = args.take()?;
     let answer = || -> Answer {
         match name {
             "hashing.hash_password" => give(hashing::hash_password(&one(args)?)),
@@ -161,24 +177,13 @@ pub fn call(objects: &mut Objects, name: &str, args: Json) -> Option<Answer> {
             "models.model_hint" => give(models::model_hint(&first_config(args)?)),
             "models.effort_hint" => give(models::effort_hint(&first_config(args)?)),
 
+            "shell.quote" => give(shell::quote(&one(args)?)),
+
             _ if module == "config" => config_call(name, args),
             _ => settings_call(objects, name, args),
         }
     };
-    let known = [
-        "hashing",
-        "passphrase",
-        "loginpw",
-        "shell",
-        "executables",
-        "paths",
-        "oscompat",
-        "models",
-        "config",
-        "settings",
-        "Editor",
-    ];
-    known.contains(&module).then(answer)
+    Some(answer())
 }
 
 fn config_call(name: &str, args: Json) -> Answer {
@@ -301,7 +306,7 @@ fn settings_call(objects: &mut Objects, name: &str, args: Json) -> Answer {
     }
 }
 
-fn one(args: Json) -> Result<String, String> {
+pub fn one(args: Json) -> Result<String, String> {
     take::<(String,)>(args).map(|(text,)| text)
 }
 
@@ -309,7 +314,7 @@ fn two(args: Json) -> Result<(String, String), String> {
     take(args)
 }
 
-fn path(args: Json) -> Result<PathBuf, String> {
+pub fn path(args: Json) -> Result<PathBuf, String> {
     one(args).map(|text| Path::new(&text).into())
 }
 

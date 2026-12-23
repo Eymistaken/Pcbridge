@@ -2,9 +2,12 @@
 //!
 //! One JSON object a line. In: `{"call": "hashing.hash_token", "args": [...]}`,
 //! with `env` when the tests changed their environment. Out: `{"ok": ...}` or
-//! `{"error": "..."}`. `tests/facade` is the other half.
+//! `{"error": "..."}`. In between it may ask back, for a clock or a program that
+//! a test put in the place of the real one: `{"ask": 3, "args": [...]}`, which is
+//! answered with one line of JSON. `tests/facade` is the other half.
 
 mod core;
+mod daemon;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -68,27 +71,52 @@ fn follow(environment: &serde_json::Map<String, Json>) {
     }
 }
 
+/// A function that lives in the test, by its number.
+#[derive(Clone, Copy, serde::Deserialize)]
+struct Asked(u64);
+
+impl Asked {
+    fn ask<T: DeserializeOwned>(self, args: impl Serialize) -> T {
+        send(&json!({ "ask": self.0, "args": args })).expect("the test reads what is asked");
+        let answer = receive().ok().flatten().expect("the test answers");
+        serde_json::from_value(answer).expect("the answer has the right type")
+    }
+}
+
+fn send(message: &Json) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{message}")?;
+    out.flush()
+}
+
+fn receive() -> io::Result<Option<Json>> {
+    let mut line = String::new();
+    if io::stdin().lock().read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_str(&line)?))
+}
+
 fn main() -> io::Result<()> {
     let mut objects = Objects::default();
-    for line in io::stdin().lock().lines() {
-        let mut request: Json = serde_json::from_str(&line?)?;
+    while let Some(mut request) = receive()? {
         if let Some(environment) = request["env"].as_object() {
             follow(environment);
         }
         if let Some(folder) = request["cwd"].as_str() {
             let _ = std::env::set_current_dir(folder);
         }
-        let args = request["args"].take();
+        let mut args = Some(request["args"].take());
         let name = request["call"].as_str().unwrap_or_default();
-        let answer = core::call(&mut objects, name, args)
-            .unwrap_or_else(|| Err(format!("nothing answers to {name}")));
-        let answer = match answer {
+        let areas = [core::call, daemon::call];
+        let answer = areas
+            .iter()
+            .find_map(|area| area(&mut objects, name, &mut args));
+        let answer = answer.unwrap_or_else(|| Err(format!("nothing answers to {name}")));
+        send(&match answer {
             Ok(value) => json!({ "ok": value }),
             Err(error) => json!({ "error": error }),
-        };
-        let mut out = io::stdout().lock();
-        writeln!(out, "{answer}")?;
-        out.flush()?;
+        })?;
     }
     Ok(())
 }
