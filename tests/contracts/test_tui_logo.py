@@ -16,48 +16,32 @@ from pcbridge.tui import logo as L  # noqa: E402
 from textual.app import App, ComposeResult  # noqa: E402
 
 
-class BitmapTests(unittest.TestCase):
-    def test_the_wordmark_is_50_by_9_and_takes_56_by_8_cells(self) -> None:
-        self.assertEqual({len(r) for r in L.WORD}, {50})
-        self.assertEqual(len(L.WORD), 9)
-        self.assertEqual(L.Logo().cells, (56, 8))
-
-    def test_every_row_has_the_logo_width(self) -> None:
-        for state in L.STATES:
-            rows = L.Logo(state).text_rows()
-            self.assertEqual({len(r) for r in rows}, {L.Logo().cells[0]})
+BASE = (41, 41, 41)
 
 
-class ColorTests(unittest.TestCase):
-    def test_idle_is_a_gray_gradient_with_no_glow(self) -> None:
-        logo = L.Logo("idle")
-        pix = logo.pixels()
-        self.assertEqual(set(pix), logo.on)       # no glow pixel at all
-        top_left = min((p for p in logo.on if p[1] == logo.mt + 2), key=lambda p: p[0])
-        top_right = max((p for p in logo.on if p[1] == logo.mt + 2), key=lambda p: p[0])
-        self.assertEqual(pix[top_left], L.mix(L.STATES["idle"]["left"], L.BOTTOM, 0.16 * 2 / 8))
-        self.assertGreater(sum(pix[top_left]), sum(pix[top_right]))
+class LookTests(unittest.TestCase):
+    def test_the_letters_keep_their_place_and_every_row_its_width(self) -> None:
+        self.assertEqual({len(r) for r in L.WORD}, {56})
+        self.assertEqual({len(r) for r in L.ARROW}, {13})
+        self.assertEqual(L.Logo().cells, (66, 9))
+        for state in ("idle", "active", "error"):
+            strips = L.Logo(state, base=BASE)._strips()
+            self.assertEqual({s.cell_length for s in strips}, {66})
 
-    def test_active_and_error_glow_within_three_pixels(self) -> None:
-        for state in ("active", "error"):
-            glow = L.STATES[state]["glow"]
-            logo = L.Logo(state, base=(0, 0, 0))
-            pix = logo.pixels()
-            ring = {p for p in pix if p not in logo.on}
-            self.assertTrue(ring)
-            self.assertTrue(all(logo.ring[p] <= 3 for p in ring))
-            near = next(p for p, d in logo.ring.items() if d == 1)
-            far = next(p for p, d in logo.ring.items() if d == 3)
-            alphas = L.STATES[state]["rings"]
-            self.assertEqual(pix[near], L.mix((0, 0, 0), glow, alphas[0]))
-            self.assertEqual(pix[far], L.mix((0, 0, 0), glow, alphas[2]))
+    def test_only_a_state_glows_and_only_over_a_known_background(self) -> None:
+        letters = set(L.Logo("idle", base=BASE).pixels())
+        self.assertEqual(set(L.Logo("active").pixels()), letters)        # no OSC 11 answer
+        for state, channel in (("active", 2), ("error", 0)):
+            pixels = L.Logo(state, base=BASE).pixels()
+            halo = {p: c for p, c in pixels.items() if p not in letters}
+            self.assertGreater(len(halo), len(letters) / 2)
+            self.assertTrue(all(c[channel] == max(c) for c in halo.values()), state)
 
-    def test_the_glow_blends_over_the_given_base(self) -> None:
-        a = L.Logo("active", base=(14, 18, 22)).pixels()
-        b = L.Logo("active", base=(30, 60, 40)).pixels()
-        logo = L.Logo("active")
-        ring = next(iter(logo.ring))
-        self.assertNotEqual(a[ring], b[ring])
+    def test_the_glow_fades_out_without_an_edge(self) -> None:
+        pixels = L.Logo("active", base=BASE).pixels()
+        steps = [abs(pixels.get((x, y), BASE)[2] - BASE[2])
+                 for y in (0, 17) for x in range(66)]
+        self.assertLess(max(steps), 24)      # the canvas cuts nothing bright
 
     def test_osc11_replies_are_parsed(self) -> None:
         self.assertEqual(L.parse_osc11("\x1b]11;rgb:1e1e/2b2b/2222\x07"), (30, 43, 34))
@@ -65,150 +49,72 @@ class ColorTests(unittest.TestCase):
         self.assertIsNone(L.parse_osc11(""))
         self.assertIsNone(L.parse_osc11("garbage"))
 
-    def test_tri_ends_where_it_started(self) -> None:
-        for t in (0.0, 0.25, 0.8, 1.0):
-            self.assertAlmostEqual(L.tri(t), t)
-            self.assertAlmostEqual(L.tri(t + 2), t)
+
+class LogoApp(App):
+    def compose(self) -> ComposeResult:
+        yield L.Logo(id="logo", base=BASE)
 
 
-class ReactionTests(unittest.TestCase):
-    def test_each_reaction_changes_the_frame_midway_and_ends_where_it_began(self) -> None:
-        for reaction in L.REACTIONS:
-            logo = L.Logo("idle", seed=1)
-            still = logo.pixels()
-            logo.reaction, logo.progress = reaction, 0.5
-            if reaction == "sparkle":
-                logo._pick_sparkles(1.0)
-            self.assertNotEqual(logo.pixels(), still, reaction)
-            logo.progress = 1.0
-            logo._sparkles = set()
-            self.assertEqual(logo.pixels(), still, reaction)
-
-    def test_clicks_while_a_reaction_runs_are_ignored_and_never_repeat(self) -> None:
-        class Host(App):
-            def compose(self) -> ComposeResult:
-                yield L.Logo(seed=3, id="logo")
-
-        async def go():
-            app = Host()
-            async with app.run_test(size=(80, 10)) as pilot:
-                logo = app.query_one(L.Logo)
-                seen = []
-                for _ in range(6):
-                    self.assertTrue(logo.click())
-                    seen.append(logo.reaction)
-                    self.assertFalse(logo.click())          # ignored while it runs
-                    self.assertIsNotNone(logo._timer)
-                    logo.finish()
-                    self.assertIsNone(logo._timer)          # an idle logo uses no timer
-                for a, b in zip(seen, seen[1:]):
-                    self.assertNotEqual(a, b)
-                logo.click()
-                await pilot.pause(L.REACTIONS[logo.reaction] + 0.3)
-                self.assertIsNone(logo.reaction)            # it finished on its own
-                self.assertIsNone(logo._timer)
+class MotionTests(unittest.TestCase):
+    def run_logo(self, body, level: str = "full") -> None:
+        async def go() -> None:
+            app = LogoApp()
+            app.animation_level = level
+            async with app.run_test() as pilot:
+                await body(app.query_one("#logo", L.Logo), pilot)
 
         asyncio.run(go())
 
+    def test_a_state_eases_in_a_job_breathes_and_an_idle_logo_rests(self) -> None:
+        async def body(logo, pilot):
+            logo.set_state("active")
+            await pilot.pause(0.15)
+            self.assertTrue(0 < logo.levels["blue"] < 1, logo.levels)
+            await pilot.pause(2)
+            self.assertEqual(logo.levels["breathe"], 1.0)
+            self.assertIsNotNone(logo._timer)
+            logo.set_state("idle")
+            for _ in range(60):
+                await pilot.pause(0.1)
+                if logo._timer is None:
+                    break
+            self.assertIsNone(logo._timer)
+            self.assertEqual(set(logo.levels.values()), {0.0})
 
-class Clock:
-    """time.monotonic for the glow, moved by hand."""
+        self.run_logo(body)
 
-    def __init__(self) -> None:
-        self.now = 1000.0
+    def test_a_breath_is_drawn_once_and_then_repeated(self) -> None:
+        logo = L.Logo("active", base=BASE)
+        logo.levels["breathe"] = 1.0
+        with mock.patch.object(L.time, "monotonic") as clock:
+            for turn in range(3):
+                for step in range(108):
+                    clock.return_value = logo._t0 + L.BREATH_S * (turn + step / 108)
+                    logo.render_line(0)
+                if not turn:
+                    drawn = len(logo._frames)
+        self.assertEqual(len(logo._frames), drawn)
+        self.assertLess(drawn, 50)
 
-    def __call__(self) -> float:
-        return self.now
+    def test_a_click_sweeps_once_and_without_motion_nothing_moves(self) -> None:
+        async def body(logo, pilot):
+            await pilot.click("#logo")
+            await pilot.pause(0.1)
+            self.assertIsNotNone(logo.progress)
+            await pilot.pause(L.SWEEP_S + 0.3)
+            self.assertIsNone(logo.progress)
 
+        async def still(logo, pilot):
+            await pilot.click("#logo")
+            logo.set_state("error")
+            self.assertEqual((logo.progress, logo.levels["red"], logo._timer), (None, 1.0, None))
+            logo.show_arrow()
+            self.assertEqual(logo.upgrade, "arrow")
+            logo.launch()
+            self.assertEqual((logo.upgrade, logo.pixels()), ("gone", {}))
 
-def run_glow(logo: L.Logo, clock: Clock, seconds: float, step: float = 1 / L.GLOW_FPS) -> None:
-    end = clock.now + seconds
-    while clock.now < end - 1e-9:
-        clock.now += step
-        logo._glow_tick()
-
-
-class GlowTests(unittest.TestCase):
-    """The glow eases in and out, breathes while a job runs, and never jumps."""
-
-    def setUp(self) -> None:
-        self.clock = Clock()
-        patcher = mock.patch.object(L.time, "monotonic", self.clock)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def logo(self) -> L.Logo:
-        logo = L.Logo("idle", base=(0, 0, 0))
-        logo._glow_last = self.clock.now
-        logo._t0 = self.clock.now
-        return logo
-
-    def test_a_job_opens_the_glow_in_about_a_second(self) -> None:
-        logo = self.logo()
-        logo.state, logo.targets = "active", logo._targets("active", True)
-        run_glow(logo, self.clock, 0.3)
-        self.assertGreater(logo.levels["blue"], 0.4)
-        self.assertLess(logo.levels["blue"], 0.9)          # still on its way
-        run_glow(logo, self.clock, 2.0)
-        self.assertEqual(logo.levels["blue"], 1.0)
-        self.assertEqual(logo.levels["breathe"], 1.0)
-
-    def test_the_inner_ring_lights_first_and_the_outer_one_goes_first(self) -> None:
-        logo = self.logo()
-        logo.levels["blue"] = 0.25
-        _glow, rings = logo.glow_now()
-        self.assertGreater(rings[0], 0)
-        self.assertEqual(rings[2], 0)
-        logo.levels["blue"] = 1.0
-        self.assertGreater(logo.glow_now()[1][2], 0)
-
-    def test_it_fades_slower_than_it_opens(self) -> None:
-        logo = self.logo()
-        logo.targets = logo._targets("active", False)
-        run_glow(logo, self.clock, 0.4)
-        rise = logo.levels["blue"] / L.BLIP
-        logo.levels["blue"] = L.BLIP
-        logo.targets = logo._targets("idle", False)
-        run_glow(logo, self.clock, 0.4)
-        fall = 1 - logo.levels["blue"] / L.BLIP
-        self.assertGreater(rise, fall)
-        run_glow(logo, self.clock, 2.0)
-        self.assertEqual(logo.levels["blue"], 0.0)
-
-    def test_a_job_breathes_and_a_lone_call_does_not(self) -> None:
-        logo = self.logo()
-        logo.levels = {"blue": 1.0, "red": 0.0, "breathe": 1.0}
-        factors = []
-        for _ in range(33):
-            self.clock.now += 0.1
-            factors.append(logo.breath()[0])
-        self.assertAlmostEqual(min(factors), L.BREATH_LOW, delta=0.02)
-        self.assertAlmostEqual(max(factors), 1.0, delta=0.02)
-        call = logo._targets("active", False)
-        self.assertEqual((call["blue"], call["breathe"]), (L.BLIP, 0.0))
-
-    def test_without_motion_the_state_changes_at_once(self) -> None:
-        logo = L.Logo("idle")
-        logo.set_state("active", working=True)              # not mounted: no motion
-        self.assertEqual(logo.levels, {"blue": 1.0, "red": 0.0, "breathe": 1.0})
-        logo.set_state("error")
-        self.assertEqual(logo.levels["red"], 1.0)
-        self.assertIsNone(logo._glow_timer)
-
-    def test_a_still_glow_stops_its_timer(self) -> None:
-        logo = self.logo()
-
-        class Timer:
-            stopped = False
-
-            def stop(self):
-                Timer.stopped = True
-
-        logo._glow_timer = Timer()
-        logo.targets = logo._targets("active", False)
-        run_glow(logo, self.clock, 3.0)
-        self.assertTrue(Timer.stopped)
-        self.assertIsNone(logo._glow_timer)
+        self.run_logo(body)
+        self.run_logo(still, "none")
 
 
 if __name__ == "__main__":

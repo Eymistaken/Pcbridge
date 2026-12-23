@@ -223,6 +223,8 @@ class DaemonIntegrationTests(unittest.TestCase):
         # Codex hands over the literal text; Claude Desktop sends an empty
         # session type (both measured, see CLAUDE.md). Through the relay the
         # tools run in the daemon's environment, so neither arrives.
+        own = f"unix:path={self.tmp}/bus"
+        self.env["DBUS_SESSION_BUS_ADDRESS"] = own
         self._start_daemon()
         broken = dict(self.env)
         broken["DBUS_SESSION_BUS_ADDRESS"] = "$DBUS_SESSION_BUS_ADDRESS"
@@ -238,9 +240,6 @@ class DaemonIntegrationTests(unittest.TestCase):
         result = [ln for ln in out.splitlines() if ln.startswith("bus=[")]
         self.assertEqual(len(result), 1, out)
         self.assertNotIn("$", result[0])
-        # The daemon's own bus: the one it was given, or the one
-        # ensure_session_env derived when it was given none (a CI runner).
-        own = self.env.get("DBUS_SESSION_BUS_ADDRESS") or f"unix:path=/run/user/{os.getuid()}/bus"
         self.assertIn(f"bus=[{own}]", result[0])
         if self.env.get("XDG_SESSION_TYPE"):
             self.assertIn(f"type=[{self.env['XDG_SESSION_TYPE']}]", result[0])

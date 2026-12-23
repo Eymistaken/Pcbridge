@@ -70,16 +70,31 @@ async def select(app, pilot, cid: str) -> None:
 
 
 class ConnectionsTabTests(unittest.TestCase):
-    def test_the_table_shows_each_state_with_the_missing_apps_last(self) -> None:
+    def test_the_table_says_only_what_the_switch_does_not(self) -> None:
         async def body(app, pilot):
             self.assertEqual(keys(app), ["claude-code", "hermes", "opencode", "oh-my-pi"])
             text = flat(app)
             self.assertIn("2 of 4 connected.", text)
-            self.assertIn("● connected", text)
+            self.assertIn("On ━━━● Claude-Code", text)
+            self.assertIn("Off ●━━━ Opencode", text)
             self.assertIn("▲ needs an update", text)
             self.assertIn("not installed", text)
 
         run_app(self, ClientsBackend(), body)
+
+    def test_a_click_on_a_switch_turns_it_and_beside_it_only_picks_the_row(self) -> None:
+        backend = ClientsBackend()
+
+        async def body(app, pilot):
+            row = keys(app).index("opencode")
+            await pilot.click("#conn-table", offset=(20, row))
+            await settle(app, pilot)
+            self.assertEqual((app.panes["connections"].selected, backend.changes), ("opencode", []))
+            await pilot.click("#conn-table", offset=(6, row))
+            await settle(app, pilot)
+            self.assertEqual(backend.changes, [("opencode", True)])
+
+        run_app(self, backend, body)
 
     def test_the_selected_client_shows_what_a_change_would_write(self) -> None:
         backend = ClientsBackend()
@@ -87,14 +102,13 @@ class ConnectionsTabTests(unittest.TestCase):
         async def body(app, pilot):
             await select(app, pilot, "hermes")
             right = words_of(app.query_one("ConnectionsPane .split-detail"))
-            self.assertIn("Connect changes this file, after a backup:", right)
+            self.assertIn("Update changes this file, after a backup:", right)
             self.assertIn("- /old/python -m x", right)
             self.assertIn("+ /home/u/.local/bin/pcbridge stdio", right)
             self.assertTrue(app.query_one("#conn-update", Button).display)
             await select(app, pilot, "claude-code")
             right = words_of(app.query_one("ConnectionsPane .split-detail"))
-            self.assertIn("Disconnect changes this file, after a backup:", right)
-            self.assertIn("+ (switched off or removed)", right)
+            self.assertIn("Has pcbridge's tools.", right)
             self.assertFalse(app.query_one("#conn-update", Button).display)
             self.assertEqual(backend.changes, [])          # a preview changes nothing
 
@@ -111,7 +125,7 @@ class ConnectionsTabTests(unittest.TestCase):
             self.assertIn("▲ Restart Opencode to finish.", words_of(app.query_one("ConnectionsPane .split-detail")))
             self.assertIn("/home/u/.local/state/pcbridge/backups/1", words_of(app.query_one("ConnectionsPane .split-detail")))
             await select(app, pilot, "claude-code")
-            await pilot.click("#conn-toggle")
+            await pilot.press("space")
             await settle(app, pilot)
             self.assertEqual(backend.changes[-1], ("claude-code", False))
 

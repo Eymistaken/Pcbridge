@@ -234,7 +234,7 @@ class FrameTests(unittest.TestCase):
                 await settle(app, pilot)
                 self.assertIn("◆ Locked", text_of(app, "#bar-grant"))
                 button = app.query_one("#grant-button")
-                self.assertEqual(str(button.label), "Unlock 15 min")
+                self.assertEqual(str(button.label), "Unlock 15 min l")
                 self.assertFalse(button.disabled)
                 self.assertEqual("pcbridge", text_of(app, "#bar-title"))
 
@@ -274,7 +274,7 @@ class FrameTests(unittest.TestCase):
                 self.assertEqual(backend.calls, ["unlock 60"])
                 await pilot.press("l")
                 await settle(app, pilot)
-                self.assertEqual(str(app.query_one("#grant-button").label), "Unlock 1 h")
+                self.assertEqual(str(app.query_one("#grant-button").label), "Unlock 1 h l")
                 # While it is unlocked, a pick starts the clock over.
                 await pilot.click("#grant-button")
                 await settle(app, pilot)
@@ -446,7 +446,7 @@ class FrameTests(unittest.TestCase):
             app = Small()
             async with app.run_test(size=(20, 5)) as pilot:
                 pick = app.query_one("#pick")
-                self.assertEqual(str(pick.render()), "‹  Everything  ›")
+                self.assertEqual(str(pick.render()), " ‹ Everything › ")
                 await pilot.click("#pick", offset=(15, 0))
                 self.assertEqual(pick.value, "b")
                 await pilot.click("#pick", offset=(0, 0))
@@ -487,12 +487,11 @@ class FrameTests(unittest.TestCase):
             async with app.run_test(size=SIZE) as pilot:
                 await settle(app, pilot)
                 footer = screen_text(app)[-1]
-                self.assertTrue(footer.lstrip().startswith("l Lock/Unlock"), footer)
-                self.assertIn("^p Commands", footer)
+                self.assertTrue(footer.lstrip().startswith("^p Commands"), footer)
                 self.assertTrue(footer.rstrip().endswith("? Help  q Quit"), footer)
-                await pilot.click("#footer", offset=(2, 0))  # "l Lock/Unlock": asks first
+                await pilot.click("#footer", offset=(4, 1))
                 await pilot.pause()
-                self.assertIsInstance(app.screen, UnlockConfirm)
+                self.assertEqual(type(app.screen).__name__, "CommandPalette")
 
         run(go())
 

@@ -135,13 +135,6 @@ class LogsTabTests(unittest.TestCase):
 
         run_app(self, backend, body)
 
-    def test_the_tab_at_80_columns(self) -> None:
-        async def body(app, pilot):
-            self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-            self.assertIn("Live", flat(app))
-
-        run_app(self, JournalBackend(), body, size=NARROW)
-
 
 class ParserTests(unittest.TestCase):
     def entry(self, message, priority=6, ts=1794644270346697):
@@ -166,6 +159,13 @@ class ParserTests(unittest.TestCase):
         raw = json.dumps({"MESSAGE": list("hé".encode()), "__REALTIME_TIMESTAMP": "0"})
         self.assertEqual(journal.parse(raw).message, "hé")
         self.assertIsNone(journal.parse("not json"))
+
+    def test_the_tab_at_80_columns(self) -> None:
+        async def body(app, pilot):
+            self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
+            self.assertIn("Live", flat(app))
+
+        run_app(self, JournalBackend(), body, size=NARROW)
 
 
 if __name__ == "__main__":

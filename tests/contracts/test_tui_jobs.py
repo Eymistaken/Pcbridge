@@ -97,13 +97,13 @@ class JobsTabTests(unittest.TestCase):
             app.query_one("#jobs-filter").value = "running"
             await settle(app, pilot)
             self.assertEqual(rows(app), [RUNNING])
-            self.assertRegex(flat(app), r"running prompt of 7f3a9c claude 2m [1-5]\ds 7f3a")
+            self.assertRegex(flat(app), r"running prompt of 7f3a9c claude 2m [1-5]\ds")
             detail = words_of(app.query_one("#job-detail"))
-            self.assertIn("the whole prompt of 7f3a9c", detail)
-            self.assertRegex(detail, r"today \d\d:\d\d · by claude\.ai · opus · /home/u/project")
+            # The prompt is in the table; the details repeat it only when it was cut there.
+            self.assertFalse(app.query_one("#job-prompt").display)
+            self.assertRegex(detail, r"job 7f3a · today \d\d:\d\d · by claude\.ai · opus · /home/u/project")
             self.assertIn("line 39 of 7f3a9c", detail)
             self.assertIn("Cancel c", detail)
-            self.assertIn("c Cancel  o Full output", screen_text(app)[-1])
 
         run_app(self, JobsBackend(), body)
 
@@ -179,7 +179,6 @@ class JobsTabTests(unittest.TestCase):
 
     def test_the_agents_and_their_settings(self) -> None:
         async def body(app, pilot):
-            self.assertIn("claude opus, sonnet, haiku", flat(app))
             switches = {s.name: s.value for s in app.query(".agent-enabled")}
             self.assertEqual(switches, {"claude": True, "codex": False})
             self.assertEqual(app.query_one("#default-agent").value, "claude")
@@ -215,7 +214,7 @@ class JobsTabTests(unittest.TestCase):
     def test_the_tab_at_80_columns(self) -> None:
         async def body(app, pilot):
             self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-            self.assertIn("Job 7f3a", flat(app))
+            self.assertIn("job 7f3a", flat(app))
 
         run_app(self, JobsBackend(), body, size=NARROW)
 

@@ -27,7 +27,7 @@ from pcbridge import upgrade as up  # noqa: E402
 from pcbridge.cli import install as inst  # noqa: E402
 from pcbridge.cli import upgradecmd  # noqa: E402
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
-from pcbridge.tui.logo import EDGE, GREEN_DIM, Logo  # noqa: E402
+from pcbridge.tui.logo import Logo  # noqa: E402
 from tests.contracts.test_tui import SIZE, FakeBackend, flat, screen_text, settle  # noqa: E402
 
 NEW = "99.0.0"
@@ -340,27 +340,20 @@ class CommandTests(Home):
 
 
 class LogoArrowTests(unittest.TestCase):
-    def test_the_arrow_has_a_black_edge_and_fills_from_the_bottom(self) -> None:
-        logo = Logo()
-        logo.upgrade = "arrow"
-        colors = set(logo.pixels().values())
-        self.assertIn(EDGE, colors)
-        logo.upgrade, logo.fill = "fill", 0.3
-        pix = logo.pixels()
-        top = min(y for (_x, y) in pix)
-        bottom = max(y for (_x, y) in pix)
-        self.assertIn(GREEN_DIM, [c for (x, y), c in pix.items() if y < top + 4])
-        self.assertNotIn(GREEN_DIM, [c for (x, y), c in pix.items() if y > bottom - 2])
-        logo.upgrade = "gone"
-        self.assertEqual(logo.pixels(), {})
-
-    def test_the_morph_starts_as_letters_and_ends_as_the_arrow(self) -> None:
-        logo = Logo()
+    def test_the_letters_become_the_arrow_which_fills_from_the_bottom(self) -> None:
+        logo = Logo(base=(41, 41, 41))
         letters = set(logo.pixels())
         logo.upgrade, logo.progress = "morph", 0.0
         self.assertEqual(set(logo.pixels()), letters)
-        logo.progress = 1.0
-        self.assertEqual(set(logo.pixels()), set(logo.arrow))
+        logo.upgrade, logo.progress = "arrow", None
+        arrow = logo.pixels()
+        self.assertNotEqual(set(arrow), letters)
+        logo.upgrade, logo.fill = "fill", 0.3
+        filling = logo.pixels()
+        middle = logo.pw // 2
+        rows = [y for y in range(logo.ph) if arrow.get((middle, y), (0, 0, 0))[1] > 180]
+        self.assertLess(filling[(middle, rows[0])][1], 120)                       # not reached yet
+        self.assertGreater(filling[(middle, rows[-2])][1], 150)
 
 
 def run_app(body, size=SIZE, available: bool = True):

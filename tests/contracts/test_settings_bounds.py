@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from pcbridge import hashing as hashinglib  # noqa: E402
 from pcbridge import settings as S  # noqa: E402
 from tests.contracts.test_settings import example_config  # noqa: E402
 
@@ -23,7 +24,8 @@ class BoundsTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
         self.path = self.dir / "config.toml"
-        self.path.write_text(example_config(self.dir / "state"))
+        # Hashed once here, not again at every save.
+        self.path.write_text(hashinglib.harden_text(example_config(self.dir / "state"))[0])
         self.path.chmod(0o600)
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBRIDGE_")}
         self._env = mock.patch.dict(os.environ, env, clear=True)

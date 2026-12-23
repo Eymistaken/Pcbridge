@@ -6,29 +6,32 @@
 # 12, and shared by every .deb and the wheel: it needs only glibc 2.35, so it
 # runs down to Ubuntu 22.04. The Arch package builds its own from source, as
 # makepkg does anywhere.
+#
+# Every release runs this first (release.yml), and nothing is published when
+# it fails. Between releases it runs when the packaging changes and once a
+# week: a change to the code itself is checked by ci.yml.
 name: package
 
 on:
   push:
+    branches: [main]
     paths:
       - "packaging/**"
       - "pyproject.toml"
       - "setup.py"
-      - "pcbridge/**"
-      - "gnome-extension/**"
+      - "MANIFEST.in"
       - "systemd/**"
-      - "rust/**"
       - ".github/workflows/package.yml"
   pull_request:
     paths:
       - "packaging/**"
       - "pyproject.toml"
       - "setup.py"
-      - "pcbridge/**"
-      - "gnome-extension/**"
+      - "MANIFEST.in"
       - "systemd/**"
-      - "rust/**"
       - ".github/workflows/package.yml"
+  schedule:
+    - cron: "23 4 * * 1"
   workflow_dispatch:
   workflow_call:
 
@@ -120,10 +123,7 @@ jobs:
             $P -c "import pcbridge; assert pcbridge.__file__.startswith(\"/usr/lib/pcbridge/\"), pcbridge.__file__"
             pcbridge doctor --json > doctor.json || true
             $P -c "import json; print(json.load(open(\"doctor.json\"))[\"summary\"])"
-            $P tests/test_models.py
-            $P tests/test_desktop.py
-            # The English guard and the doc link check read the git checkout, not the package.
-            $P -m unittest $(ls tests/contracts/test_*.py | grep -v -e test_english_only -e test_doc_links | tr / . | sed "s/\.py$//")
+            $P tests/run.py
           '
       - uses: actions/upload-artifact@v7
         with:
@@ -188,10 +188,7 @@ jobs:
           cd /tmp/pkgtest
           $P -c "import pcbridge; assert pcbridge.__file__.startswith('/nix/store/'), pcbridge.__file__"
           $P -c "from pcbridge.cli import install; assert install.install_kind() == 'nix', install.install_kind()"
-          $P tests/test_models.py
-          $P tests/test_desktop.py
-          # The English guard and the doc link check read the git checkout, not the package.
-          $P -m unittest $(ls tests/contracts/test_*.py | grep -v -e test_english_only -e test_doc_links | tr / . | sed "s/\.py$//")
+          $P tests/run.py
 
   arch:
     name: arch
@@ -232,9 +229,7 @@ jobs:
             $P -c "from pcbridge.cli import install; assert install.install_kind() == \"pacman\", install.install_kind()"
             pcbridge doctor --json > doctor.json || true
             $P -c "import json; print(json.load(open(\"doctor.json\"))[\"summary\"])"
-            $P tests/test_models.py
-            $P tests/test_desktop.py
-            $P -m unittest $(ls tests/contracts/test_*.py | grep -v -e test_english_only -e test_doc_links | tr / . | sed "s/\.py$//")
+            $P tests/run.py
           '
       - uses: actions/upload-artifact@v7
         with:

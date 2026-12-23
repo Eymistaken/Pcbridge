@@ -49,20 +49,17 @@ reply = json.loads(subprocess.run(["/usr/bin/python3", "pcbridge/desktop/platfor
 print("kwin script:", reply)
 assert reply.get("ok") is True, reply
 PYEOF
+  # With no GPU render node (a CI container) KWin has no frame to give, and
+  # 6.7 crashes when it is asked for one; the frame is checked in the VM.
+  if ! ls /dev/dri/renderD* >/dev/null 2>&1; then
+    echo "screenshot skipped: no GPU render node here"
+    kill %1 2>/dev/null || true
+    exit 0
+  fi
   sleep 3   # KWin follows new .desktop files within seconds
-  compositing="$(busctl --user call org.kde.KWin /KWin org.kde.KWin supportInformation \
-      | grep -o "Compositing Type: [A-Za-z]*" | head -1)"
-  echo "${compositing:-Compositing Type: not reported}"
   out="$(/usr/bin/python3 tests/live/kde/probe_screenshot2.py --repeat 1)"
   echo "$out"
-  if ! echo "$out" | grep -q "\"ok\": true"; then
-    # With no GPU render node (a CI container) KWin composites with QPainter,
-    # and ScreenShot2 is not offered there; the frame is checked in the VM.
-    case "$compositing" in
-      *QPainter*) echo "screenshot skipped: KWin runs QPainter compositing here" ;;
-      *) exit 1 ;;
-    esac
-  fi
+  echo "$out" | grep -q "\"ok\": true"
   kill %1 2>/dev/null || true
 ' || { echo "--- kwin log"; tail -30 "$W/kwin.log"; exit 1; }
 echo "KWin smoke passed"

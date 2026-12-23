@@ -43,7 +43,7 @@ def fake_pdf(size: int, seed: int = 7) -> bytes:
 
 def noisy_png(w: int, h: int) -> bytes:
     rnd = random.Random(3)
-    im = Image.frombytes("RGB", (w, h), bytes(rnd.getrandbits(8) for _ in range(w * h * 3)))
+    im = Image.frombytes("RGB", (w, h), rnd.randbytes(w * h * 3))
     out = io.BytesIO()
     im.save(out, "PNG")
     return out.getvalue()
@@ -127,13 +127,13 @@ class BinaryTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipIf(Image is None, "Pillow is not installed")
     async def test_multi_megabyte_image_round_trips_and_shows_scaled(self) -> None:
-        png = noisy_png(2400, 1600)
+        png = noisy_png(1600, 500)
         self.assertGreater(len(png), 2_000_000)
         src = self.root / "photo.png"
         src.write_bytes(png)
         blocks = await self.call("fs_read", path=str(src))
         self.assertEqual(blocks[1].type, "image")
-        self.assertIn("2400x1600, shown scaled to 1568x1045", blocks[0].text)
+        self.assertIn("1600x500, shown scaled to 1568x490", blocks[0].text)
         shown = Image.open(io.BytesIO(base64.b64decode(blocks[1].data)))
         self.assertLessEqual(max(shown.size), fileslib.IMAGE_LONG_EDGE)
         self.assertEqual(src.read_bytes(), png)

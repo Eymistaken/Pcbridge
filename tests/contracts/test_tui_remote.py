@@ -137,7 +137,6 @@ class RemoteTabTests(unittest.TestCase):
             self.assertEqual(app.query_one("#remote-profile").value, "readonly")
             self.assertEqual(apps(app), [row_id("ChatGPT"), row_id("Gemini [phone]")])  # any name works
             self.assertIn("Clean up 15 old registrations", flat(app))
-            self.assertIn("t On/Off  y Copy address  p Password  x Sign out an app", screen_text(app)[-1])
 
         run_app(self, RemoteBackend(), body)
 
@@ -212,7 +211,8 @@ class RemoteTabTests(unittest.TestCase):
         backend = RemoteBackend()
 
         async def body(app, pilot):
-            await pilot.press("x")
+            table = app.query_one("#apps-table")
+            await pilot.click("#apps-table", offset=(table.region.width - 4, 1))   # its "Sign out"
             await pilot.pause()
             self.assertIn("Sign ChatGPT out?", page(app))
             await pilot.click("#apps-confirm-no")

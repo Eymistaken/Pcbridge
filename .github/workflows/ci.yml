@@ -1,4 +1,5 @@
-# Non-live checks on every push and pull request.
+# Non-live checks on every pull request and on main. A branch without a pull
+# request is checked on its author's machine (`tests/run.py`, seconds).
 #
 # Nothing here drives a desktop: live capture/input/AT-SPI tests need a
 # session and an explicit opt-in (PCBRIDGE_TEST_*), which CI never sets.
@@ -6,11 +7,17 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push to a pull request ends the run of the old one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   python:
@@ -47,18 +54,16 @@ jobs:
             .venv/bin/pip install -e ".[desktop]"
           fi
 
-      - name: English guard and doc links
-        run: .venv/bin/python -m unittest tests/contracts/test_english_only.py tests/contracts/test_doc_links.py -v
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-harness-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/crates/**') }}
+          restore-keys: rust-harness-
 
-      - name: Unit and contract suites
-        run: |
-          .venv/bin/python tests/test_models.py
-          .venv/bin/python tests/test_desktop.py
-          .venv/bin/python tests/test_test_safety.py
-          .venv/bin/python -m unittest discover -s tests/contracts -t .
-
-      - name: Integration suite
-        run: .venv/bin/python -m unittest discover -s tests/integration -t .
+      - name: Every suite, on every core
+        run: .venv/bin/python tests/run.py --integration --slowest 10
 
       - name: Readiness check (in-process)
         run: |

@@ -85,12 +85,11 @@ class ActivityTabTests(unittest.TestCase):
             self.assertEqual(keys(app)[0], "day:0")
             self.assertIn("Today", text)
             self.assertIn("Yesterday", text)
-            self.assertIn("claude.ai desktop ui_click_denied USER_ACTIVE", text)
-            self.assertIn("refused", text)
-            self.assertIn("remote token_issued", text)
-            self.assertIn("codex shell echo", text.replace("shell_run ", ""))
+            self.assertIn("Click · the keyboard was used 3 s ago claude.ai refused", text)
+            self.assertIn("Sign in", text)
+            self.assertRegex(text, r"Run echo \d+ codex \d\d:\d\d")     # nothing said about `exit 0`
             self.assertIn("page 1", text)
-            self.assertIn("enter Details  pgdn Older  pgup Newer", screen_text(app)[-1])
+            self.assertIn("enter Details", screen_text(app)[-1])
             app.query_one("#activity-table").focus()
             await pilot.press("enter")
             await pilot.pause()
@@ -119,7 +118,7 @@ class ActivityTabTests(unittest.TestCase):
             await settle(app, pilot)
             rows = [k for k in keys(app) if not k.startswith("day:")]
             self.assertEqual(len(rows), 1)
-            self.assertIn("fs_read /etc/hosts", flat(app))
+            self.assertIn("Read /etc/hosts", flat(app))
             self.assertFalse(app.query_one("#entry-nav").display)   # one page only
             app.query_one("#activity-kind").value = "all"
             await settle(app, pilot)
@@ -149,7 +148,7 @@ class ActivityTabTests(unittest.TestCase):
     def test_the_tab_at_80_columns(self) -> None:
         async def body(app, pilot):
             self.assertTrue(all(len(r) == 80 for r in screen_text(app)))
-            self.assertIn("ui_click_denied", flat(app))
+            self.assertIn("Click · the keyboard", flat(app))
 
         run_app(self, self.backend, body, size=NARROW)
 

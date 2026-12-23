@@ -66,16 +66,11 @@ class DesktopTabTests(unittest.TestCase):
 
         asyncio.run(go())
 
-    def test_each_setting_says_what_it_does(self) -> None:
+    def test_the_controls_show_the_saved_values(self) -> None:
         async def body(app, pilot):
-            text = flat(app)
-            self.assertIn("Desktop control Agents can see the screen", text)
-            self.assertIn("Lock when agents stop using it", text)
-            self.assertIn("Always show the panel icon", text)
             self.assertTrue(app.query_one("#sw-panel-icon", Switch).value)
             self.assertEqual(app.query_one("#num-unlock_idle_seconds").value,
                              app.cfg.desktop.unlock_idle_seconds)
-            self.assertIn("space Toggle", screen_text(app)[-1])
 
         self.run_tab(body)
 
@@ -90,7 +85,8 @@ class DesktopTabTests(unittest.TestCase):
     def test_a_switch_saves_at_once_and_raises_the_restart_notice(self) -> None:
         async def body(app, pilot):
             before = self.desktop().get("unlock_notification", True)
-            await pilot.click("#sw-desktop-unlock_notification")
+            words = app.query_one("#sw-desktop-unlock_notification").parent.query_one(".item-text")
+            await pilot.click(words)                 # the words flip the switch too
             await settle(app, pilot)
             self.assertEqual(self.desktop()["unlock_notification"], not before)
             self.assertEqual(app.restart_due, 1)

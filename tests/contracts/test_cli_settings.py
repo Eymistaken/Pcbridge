@@ -9,9 +9,11 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import unittest
 from pathlib import Path
@@ -235,10 +237,26 @@ class CliSettingsTests(unittest.TestCase):
         self.assertIn("shell_run", names)
 
     def test_restart_waits_for_jobs_and_uses_systemctl(self) -> None:
+        # A daemon that answers the relay's handshake on the socket.
+        path = Path(self.env["PCBRIDGE_SOCKET"])
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        server = socket.create_server(str(path), family=socket.AF_UNIX)
+        self.addCleanup(server.close)
+
+        def answer() -> None:
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn, conn.makefile("rwb") as stream:
+                    stream.readline()
+                    stream.write(b'{"pcbridge_daemon": {"version": "9.9", "pid": 7}}\n')
+
+        threading.Thread(target=answer, daemon=True).start()
         res = self.cli("restart")
         self.assertIn("systemctl --user restart pcbridge.service", self.log.read_text(encoding="utf-8"))
-        # The stub systemd has no daemon, so the socket never answers.
-        self.assertIn("does not answer", res.stdout)
+        self.assertIn("daemon 9.9 running, pid 7", res.stdout)
 
 
 if __name__ == "__main__":

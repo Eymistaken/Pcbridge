@@ -9,6 +9,7 @@ name: native
 
 on:
   push:
+    branches: [main]
     paths:
       - "rust/**"
       - "scripts/build-native.sh"
@@ -26,6 +27,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux-x86_64:
@@ -53,6 +58,14 @@ jobs:
           # build id would then be "unknown".
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-debian12-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/crates/**') }}
+          restore-keys: rust-debian12-
+
       # rust/rust-toolchain.toml pins 1.95.0 with clippy and rustfmt. It is
       # selected by working directory, so every cargo step runs inside rust/.
       - name: Toolchain
@@ -65,11 +78,12 @@ jobs:
 
       - name: Clippy
         working-directory: rust
-        run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo clippy --workspace --all-targets --locked \
-            --features pcbridge-native/test-harness -- -D warnings
+        run: >
+          cargo clippy --workspace --all-targets --locked
+          --features pcbridge-native/test-harness -- -D warnings
 
+      # The test-harness feature only adds tests: every test of a build
+      # without it is in this run too.
       - name: Tests
         working-directory: rust
         # The runner has no desktop session, so the backend would detect
@@ -77,10 +91,9 @@ jobs:
         # the Python fixtures do (tests/integration/__init__.py).
         env:
           XDG_CURRENT_DESKTOP: GNOME
-        run: |
+        run: >
           cargo test --workspace --locked --no-fail-fast
-          cargo test --workspace --locked --no-fail-fast \
-            --features pcbridge-native/test-harness
+          --features pcbridge-native/test-harness
 
       - name: Package release helper
         run: scripts/build-native.sh

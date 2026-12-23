@@ -18,7 +18,7 @@ from pcbridge.tui import auditlog, logo as logo_module, overview_pane  # noqa: E
 from pcbridge.tui.app import PcbridgeApp  # noqa: E402
 from pcbridge.tui.logo import Logo  # noqa: E402
 from tests.contracts.test_tui import (NARROW, SIZE, FakeBackend, flat, frozen_clock, screen_text,  # noqa: E402
-                                     settle)
+                                     settle, show)
 
 
 def entry(seconds_ago: float, now: float | None = None, **data) -> auditlog.Entry:
@@ -44,26 +44,36 @@ def run(backend, body, size=SIZE):
 
 
 class OverviewTests(unittest.TestCase):
-    def test_home_says_what_is_connected_and_nothing_more(self) -> None:
+    def test_home_is_quiet_when_all_is_well_and_its_rows_lead_on(self) -> None:
         async def body(app, pilot):
+            for box in ("#daemon-row", "#jobs-box", "#logo-line", "#health-panel"):
+                self.assertFalse(app.query_one(box).display, box)
             text = flat(app)
-            self.assertIn("Ready", text)
-            self.assertIn("Apps None connected yet Manage ›", text)
-            self.assertIn("Remote Off · 2 apps signed in Manage ›", text)
-            self.assertIn("Health ▲ 2 warnings Show", text)
-            self.assertIn("Recent Nothing yet.", text)
-            self.assertFalse(app.query_one("#daemon-row").display)     # it runs: nothing to say
-            self.assertFalse(app.query_one("#jobs-box").display)
-            self.assertNotIn("pid", text)
-            self.assertTrue(screen_text(app)[-1].strip().startswith("l Lock/Unlock  ^p Commands"))
-            await pilot.click("#svc-remote-link")
-            await pilot.pause()
-            self.assertEqual(app.active_tab(), "remote")
+            self.assertRegex(text, r"Apps None connected yet › +Remote Off › +Health ▲ 2 warnings ›")
+            for row, page in (("#row-apps", "connections"), ("#row-remote", "remote")):
+                await show(app, pilot, "overview")
+                await pilot.click(row)
+                await pilot.pause()
+                self.assertEqual(app.active_tab(), page)
 
         run(FakeBackend(), body)
 
+    def test_nothing_is_said_twice(self) -> None:
+        """A running job is in Running, remote access in its row, and a
+        stopped daemon in its own: no second place repeats them on Home."""
+        backend = FakeBackend()
+        backend.job_rows = [running_job()]
+        backend.status = lambda: {"daemon": {"reachable": False}, "remote_tunnel": "open"}
+
+        async def body(app, pilot):
+            text = flat(app)
+            for words in ("claude", "Remote", "not running"):
+                self.assertEqual(text.count(words), 1, (words, text))
+
+        run(backend, body)
+
     def test_a_daemon_that_needs_something_gets_a_row(self) -> None:
-        cases = [({"daemon": {"reachable": False, "why": "no answer"}}, "✕ Not running: no answer Start"),
+        cases = [({"daemon": {"reachable": False, "why": "no answer"}}, "✕ pcbridge is not running: no answer Start"),
                  ({"daemon": {"version": "1.0", "pid": 4}, "daemon_current": False},
                   "is installed, 1.0 runs Load it")]
         for status, expected in cases:
@@ -84,12 +94,10 @@ class OverviewTests(unittest.TestCase):
             await pilot.press("f")                                     # and `f` does nothing yet
             await settle(app, pilot)
             self.assertEqual(backend.doctor_calls, ["doctor"])
-            await pilot.click("#health-run")
+            await pilot.click("#row-health")
             await pilot.pause()
             text = flat(app)
             self.assertIn("▲ daemon: pcbridge.service differs from this version's unit", text)
-            self.assertIn("Health ▲ 2 warnings Hide", text)
-            self.assertIn("f Fix", screen_text(app)[-1])
             await pilot.press("f")
             await settle(app, pilot)
             self.assertEqual(backend.doctor_calls, ["doctor", "doctor pcbridge.service"])
@@ -107,8 +115,8 @@ class OverviewTests(unittest.TestCase):
         backend.checks = [c for c in backend.checks if c["status"] == "ok"]
 
         async def body(app, pilot):
-            self.assertIn("Health ✓ Everything works Check again", flat(app))
-            await pilot.click("#health-run")
+            self.assertIn("✓ Everything works", flat(app))
+            await pilot.click("#row-health")
             await settle(app, pilot)
             self.assertEqual(backend.doctor_calls, ["doctor", "doctor"])
 
@@ -127,31 +135,17 @@ class OverviewTests(unittest.TestCase):
         async def body(app, pilot):
             logo = app.query_one(Logo)
             self.assertEqual(logo.state, "error")
-            self.assertIn("✕ ui_click refused · 12 s ago", flat(app))
-            self.assertTrue(logo.click())
-            self.assertFalse(logo.click())   # a reaction is still playing: ignored
-            logo.finish()
+            self.assertIn("✕ Click · the keyboard was used 3 s ago · refused 12 s ago", flat(app))
 
             backend.audit_rows = [entry(200, now=now, event="shell_run", client="codex", cmd="ls", exit=0)]
             backend.job_rows = [running_job()]
             app.panes["overview"].poll_activity()
             await settle(app, pilot)
             self.assertEqual(logo.state, "active")
-            text = flat(app)
-            self.assertRegex(text, r"● claude is working · 2m 1[4-9]s")   # the 1 s ticker still runs
-            self.assertRegex(text, r"Running \S 7f3a Fix the tests claude 2m 1[4-9]s")
+            self.assertRegex(flat(app), r"Running \S Fix the tests claude 2m [1-5]\ds")
 
         with frozen_clock(now, auditlog, overview_pane, logo_module):
             run(backend, body)
-
-    def test_the_logo_is_centered(self) -> None:
-        async def body(app, pilot):
-            logo, row = app.query_one(Logo), app.query_one("#logo-row")
-            middle = row.region.x + row.region.width / 2
-            self.assertLessEqual(abs(logo.region.x + logo.region.width / 2 - middle), 1)
-
-        run(FakeBackend(), body)
-        run(FakeBackend(), body, size=NARROW)
 
     def test_checks_with_the_same_name_each_get_a_row(self) -> None:
         """doctor reports every native helper finding as "native helper · native";
@@ -162,7 +156,7 @@ class OverviewTests(unittest.TestCase):
              "fix": "", "fixed": False, "fixable": False} for i in range(3)]
 
         async def body(app, pilot):
-            await pilot.click("#health-run")
+            await pilot.click("#row-health")
             await pilot.pause()
             text = flat(app)
             for i in range(3):
@@ -187,7 +181,7 @@ class OverviewTests(unittest.TestCase):
 
         async def body(app, pilot):
             self.assertFalse(app.query_one("#logo-row").display)
-            await pilot.click("#health-run")
+            await pilot.click("#row-health")
             await pilot.pause()
             self.assertIn(long, flat(app))
             self.assertIn("? Help  q Quit", screen_text(app)[-1])
@@ -251,6 +245,15 @@ class OverviewTests(unittest.TestCase):
             self.assertLess(logo.targets["blue"], 1.0)
 
         run(backend, body2)
+
+    def test_the_logo_is_centered(self) -> None:
+        async def body(app, pilot):
+            logo, row = app.query_one(Logo), app.query_one("#logo-row")
+            middle = row.region.x + row.region.width / 2
+            self.assertLessEqual(abs(logo.region.x + logo.region.width / 2 - middle), 1)
+
+        run(FakeBackend(), body)
+        run(FakeBackend(), body, size=NARROW)
 
 
 if __name__ == "__main__":

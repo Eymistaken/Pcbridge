@@ -196,7 +196,7 @@ class WalkThroughTests(unittest.TestCase):
             self.assertIn("✓ Claude Code connected", text)
             self.assertNotIn("Codex connected", text)
             self.assertIn("Type pcbridge to check and change anything.", text)
-            self.assertIn("Desktop control is on. To turn it off, type pcbridge → Desktop.", text)
+            self.assertIn("Desktop control is on. Turn it off in pcbridge → Settings.", text)
             self.assertIn("Undo: /tmp/backup/ROLLBACK.md", text)
 
         app, fake = run(body, sudo=sudo)
@@ -359,7 +359,7 @@ class OutcomeTests(unittest.TestCase):
             await pilot.press("enter")
             await settle(app, pilot)
             text = flat(app)
-            self.assertIn("Desktop control is off. To turn it on, type pcbridge → Desktop.", text)
+            self.assertIn("Desktop control is off. Turn it on in pcbridge → Settings.", text)
             self.assertNotIn("Desktop control is on", text)
 
         run(body, ctx=ctx)

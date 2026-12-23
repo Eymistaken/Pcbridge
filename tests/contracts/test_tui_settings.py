@@ -384,7 +384,7 @@ class SettingsTabTests(unittest.TestCase):
                 rows = screen_text(app)
                 self.assertTrue(all(len(r) == 80 for r in rows))
                 self.assertIn("General", flat(app))
-                self.assertIn("^s Save", rows[-1])
+                self.assertIn("? Help  q Quit", rows[-1])
 
         asyncio.run(go())
 
