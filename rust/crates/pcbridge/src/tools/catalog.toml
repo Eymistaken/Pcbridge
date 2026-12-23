@@ -1,0 +1,1839 @@
+# Every tool pcbridge offers: what a client is told about it.
+#
+# `hints` are the MCP hints; one that is not there is false.
+#   read-only    changes nothing on the computer
+#   destructive  may change or delete what exists (anything that drives input
+#                or runs commands)
+#   idempotent   the same call twice has no further effect
+#   open-world   reaches beyond pcbridge's own state: the network, other
+#                applications, the screen (its text is untrusted input)
+# `wraps` is true for a tool that answers with text only; its answer is then
+# also there as structured content.
+#
+# A parameter without `default` and `optional` has to be given. A description
+# that starts with "@" is a text from [shared], or one made from the config
+# (@agents, @models, @efforts). Say WHEN to use a tool, not only what it does.
+
+[shared]
+force = """\
+Skip only the check that refuses input while the machine is in use (USER_ACTIVE: keyboard or \
+pointer used within [desktop] idle_guard_seconds, 60 s by default). Set it when the user \
+asked you for this desktop work: right after they type the request on this machine, their \
+own keystroke trips that check, and so does your previous action, so keep it for the rest of \
+that work. Do not set it on your own initiative or when someone else may be using the \
+machine; wait for the machine to be idle instead. The screen lock, the grant and the rate \
+limit still apply.\
+"""
+text = """\
+The text to look for, as it reads on screen. Case, Turkish letters and punctuation do not \
+matter; several words match consecutive words on one line.\
+"""
+monitor = """\
+Which screen to read: 'all' (default), a monitor number like '1' or '2', a connector name, \
+or 'primary'. One monitor is faster than two.\
+"""
+region = """\
+Read only this part of one monitor: [x, y, width, height], in the same spaces as \
+screen_capture's region (with shot, pixels in that screenshot). Smaller is faster and more \
+accurate.\
+"""
+
+[[tool]]
+name = "list_agents"
+title = "List available coding agents"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+List the coding agents installed on the computer (Claude Code,
+Antigravity CLI, ...), whether their executables are found on PATH, and
+which models and reasoning effort levels each one accepts. Call this
+first if you are unsure which agent, model or effort value to use."""
+
+[[tool]]
+name = "agent_run"
+title = "Send a prompt to a coding agent"
+hints = ["destructive", "open-world"]
+wraps = true
+description = """
+Start a coding agent (Claude Code / Antigravity CLI) on the user's
+computer with the given prompt. Runs in the background with no time limit
+unless `timeout` is given, so long tasks are not cut off. Returns a job
+id; poll it with job_status. Use model/effort to pick
+how much reasoning power the task deserves — the default is a cheap, fast
+model, so ask for a stronger one for hard work. Call list_agents to see
+what is available. This can modify files and run commands on the machine."""
+
+[[tool.params]]
+name = "prompt"
+type = "string"
+description = "The instruction to send to the agent."
+
+[[tool.params]]
+name = "agent"
+type = "string"
+optional = true
+description = "@agents"
+
+[[tool.params]]
+name = "model"
+type = "string"
+optional = true
+description = "@models"
+
+[[tool.params]]
+name = "effort"
+type = "string"
+optional = true
+description = "@efforts"
+
+[[tool.params]]
+name = "workdir"
+type = "string"
+optional = true
+description = "Absolute path of the project directory to run in."
+
+[[tool.params]]
+name = "resume_session"
+type = "string"
+optional = true
+description = """\
+Session id from a previous run, to continue that conversation instead of starting a new one.\
+"""
+
+[[tool.params]]
+name = "wait_seconds"
+type = "integer"
+default = 30
+min = 0
+max = 110
+description = """\
+Block up to this many seconds waiting for the agent to finish. Use 0 to return immediately, \
+30-60 for short tasks.\
+"""
+
+[[tool.params]]
+name = "timeout"
+type = "integer"
+optional = true
+description = """\
+Stop the agent after this many seconds. Leave it empty for no time limit (the default); \
+job_cancel stops the agent at any time.\
+"""
+
+[[tool]]
+name = "job_status"
+title = "Check a background job"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+Get the status, progress steps and final answer of a background job."""
+
+[[tool.params]]
+name = "job_id"
+type = "string"
+description = "Job id returned by agent_run."
+
+[[tool.params]]
+name = "wait_seconds"
+type = "integer"
+default = 0
+min = 0
+max = 110
+description = "Optionally wait this long for completion."
+
+[[tool]]
+name = "job_output"
+title = "Read raw job output"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+Read the raw, unparsed terminal output of a background job. Use when
+job_status does not show enough detail or the agent crashed."""
+
+[[tool.params]]
+name = "job_id"
+type = "string"
+description = "Job id."
+
+[[tool.params]]
+name = "tail_chars"
+type = "integer"
+default = 6000
+min = 200
+max = 60000
+description = "How many trailing characters."
+
+[[tool]]
+name = "job_list"
+title = "List background jobs"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+List recent background jobs on the computer, newest first."""
+
+[[tool.params]]
+name = "limit"
+type = "integer"
+default = 15
+min = 1
+max = 100
+
+[[tool.params]]
+name = "only_running"
+type = "boolean"
+default = false
+
+[[tool]]
+name = "job_cancel"
+title = "Cancel a job"
+hints = ["destructive", "idempotent"]
+wraps = true
+description = """
+Stop a running background job (sends SIGTERM, then SIGKILL)."""
+
+[[tool.params]]
+name = "job_id"
+type = "string"
+
+[[tool]]
+name = "tmux_list"
+title = "List live terminal sessions"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+List the live tmux terminal sessions on the computer. These are real
+terminals the user can also attach to physically."""
+
+[[tool]]
+name = "tmux_start"
+title = "Open a live terminal session"
+hints = ["idempotent"]
+wraps = true
+description = """
+Open a new persistent terminal session on the computer, optionally
+launching an interactive CLI (like `claude`) inside it. The user can
+watch it on the computer with the command the reply names."""
+
+[[tool.params]]
+name = "session"
+type = "string"
+description = "Short name, e.g. 'cc' or 'work'."
+
+[[tool.params]]
+name = "command"
+type = "string"
+optional = true
+description = "Command to launch inside, e.g. 'claude'. Omit for a plain shell."
+
+[[tool.params]]
+name = "workdir"
+type = "string"
+optional = true
+
+[[tool]]
+name = "tmux_send"
+title = "Type into a live terminal"
+hints = ["destructive", "open-world"]
+wraps = true
+description = """
+Type text into an existing live terminal session and press Enter. Use
+this to talk to an interactive CLI that is already running (for example an
+open Claude Code session), then read what appeared on screen."""
+
+[[tool.params]]
+name = "session"
+type = "string"
+description = "Session name from tmux_list."
+
+[[tool.params]]
+name = "text"
+type = "string"
+description = "Text to type into the terminal."
+
+[[tool.params]]
+name = "press_enter"
+type = "boolean"
+default = true
+
+[[tool.params]]
+name = "capture_after_seconds"
+type = "integer"
+default = 6
+min = 0
+max = 90
+description = "Wait this long, then return the screen."
+
+[[tool]]
+name = "tmux_keys"
+title = "Press keys in a live terminal"
+hints = ["destructive", "open-world"]
+wraps = true
+description = """
+Send raw key presses (Enter, Escape, Ctrl-C, arrow keys, y/n) to a live
+terminal session — useful for answering an agent's confirmation prompt."""
+
+[[tool.params]]
+name = "session"
+type = "string"
+
+[[tool.params]]
+name = "keys"
+type = "strings"
+description = """\
+tmux key names, e.g. ['Enter'], ['Escape'], ['C-c'] (Ctrl+C), ['Down','Enter'], ['y']. Use \
+for confirming prompts or menus.\
+"""
+
+[[tool.params]]
+name = "capture_after_seconds"
+type = "integer"
+default = 3
+min = 0
+max = 60
+
+[[tool]]
+name = "tmux_capture"
+title = "Read a live terminal screen"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+Read the current contents of a live terminal session's screen."""
+
+[[tool.params]]
+name = "session"
+type = "string"
+
+[[tool.params]]
+name = "lines"
+type = "integer"
+default = 60
+min = 5
+max = 400
+
+[[tool]]
+name = "tmux_kill"
+title = "Close a live terminal"
+hints = ["destructive", "idempotent"]
+wraps = true
+description = """
+Close a live terminal session and everything running inside it."""
+
+[[tool.params]]
+name = "session"
+type = "string"
+
+[[tool]]
+name = "shell_run"
+title = "Run a shell command"
+hints = ["destructive", "open-world"]
+wraps = true
+description = """
+Run a short shell command on the user's computer and return its
+output. The shell is bash by default (`[shell] program` in the config
+picks another). For anything that may take longer than a minute use
+shell_run_background instead. This path can also send a deterministic
+request, such as a URL, to an application that is already running. Use
+window_focus when a new graphical process must survive pcbridge restarts
+and remain discoverable as a desktop window."""
+
+[[tool.params]]
+name = "command"
+type = "string"
+description = "Shell command line to execute."
+
+[[tool.params]]
+name = "workdir"
+type = "string"
+optional = true
+
+[[tool.params]]
+name = "timeout"
+type = "integer"
+default = 60
+min = 1
+max = 120
+
+[[tool]]
+name = "shell_run_background"
+title = "Run a long shell command in background"
+hints = ["destructive", "open-world"]
+wraps = true
+description = """
+Start a long-running shell command in the background (builds, installs,
+downloads). Returns a job id to poll with job_status. The command has no
+time limit unless `timeout` is given. A new graphical
+process started here shares pcbridge's service lifetime; use window_focus
+when the desktop must own that process and keep its window discoverable."""
+
+[[tool.params]]
+name = "command"
+type = "string"
+
+[[tool.params]]
+name = "workdir"
+type = "string"
+optional = true
+
+[[tool.params]]
+name = "timeout"
+type = "integer"
+optional = true
+description = """\
+Stop the command after this many seconds. Leave it empty for no time limit (the default); \
+job_cancel stops it at any time.\
+"""
+
+[[tool]]
+name = "fs_list"
+title = "List a directory"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+List the contents of a directory on the computer with sizes and dates."""
+
+[[tool.params]]
+name = "path"
+type = "string"
+optional = true
+
+[[tool.params]]
+name = "show_hidden"
+type = "boolean"
+default = false
+
+[[tool]]
+name = "fs_read"
+title = "Read a file"
+hints = ["read-only", "idempotent"]
+description = """
+Read a UTF-8 text file on the computer (source code, logs, configs,
+notes) one page at a time. Use it instead of shell slicing whenever a
+file is longer than one page: each page names the lines it covers,
+the file's size, line count and sha256, and ends either with "End of
+file." or with a cursor for the next page, so the beginning, middle
+and end are all reachable without gaps or repeats. Use start_line=-N
+for the end of a log, and the sha256 with fs_edit's expected_sha256.
+Images (PNG, JPEG, GIF, WebP) come back as a picture, scaled when
+large. For the exact bytes of any file, such as a PDF to take off the
+machine, use encoding="base64" and follow the cursors; the header's
+sha256 checks the joined result. Each chunk passes through your
+context, so this suits files of up to a few tens of kilobytes; for a
+larger file, use fs_download_link instead of copying it chunk by
+chunk. Other binary and non-UTF-8 files
+are refused in auto mode with a plain message, never as corrupted
+text."""
+
+[[tool.params]]
+name = "path"
+type = "string"
+optional = true
+description = "Absolute path of the file to read. Use paths instead for several files."
+
+[[tool.params]]
+name = "start_line"
+type = "integer"
+optional = true
+description = """\
+1-based line to start at; negative counts from the end (-200 = the last 200 lines). Default: \
+the beginning.\
+"""
+
+[[tool.params]]
+name = "cursor"
+type = "string"
+optional = true
+description = """\
+The cursor the previous page returned, to read the next page of the same file in order.\
+"""
+
+[[tool.params]]
+name = "max_chars"
+type = "integer"
+optional = true
+min = 200
+max = 60000
+description = """\
+Page budget in characters, shared between all paths. Default 8000 for text and 20000 for \
+base64, which is also base64's maximum.\
+"""
+
+[[tool.params]]
+name = "max_lines"
+type = "integer"
+optional = true
+min = 1
+description = "Stop the page after this many lines."
+
+[[tool.params]]
+name = "line_numbers"
+type = "boolean"
+default = false
+description = "Prefix each line with its number (adds about 7 characters per line)."
+
+[[tool.params]]
+name = "paths"
+type = "strings"
+optional = true
+max = 20
+description = "Several files at once; max_chars is split evenly and each file gets its own cursor."
+
+[[tool.params]]
+name = "encoding"
+type = "string"
+default = "auto"
+choices = ["auto", "base64"]
+description = """\
+auto: text as text, images as a picture. base64: the exact bytes of any file (PDF, image, \
+archive, non-UTF-8 text) in chunks of up to 20000 base64 characters, each with its own \
+sha256 and a cursor for the next.\
+"""
+
+[[tool]]
+name = "fs_write"
+title = "Write a file"
+hints = ["destructive", "idempotent"]
+wraps = true
+description = """
+Create, overwrite or append to a text file on the computer. Use it
+for new files and whole rewrites; for a change to part of an existing
+file use fs_edit, which does not resend the whole file. Overwrites are
+atomic (a reader never sees half a file). Pass expected_sha256 when
+replacing a file you read earlier, so a change someone else made in
+the meantime is reported as a conflict instead of being lost. For a
+binary file use content_base64; one too large for one call goes in
+chunks with offset and each chunk's chunk_sha256, and the last chunk
+carries final_sha256, so the file appears only once every byte
+arrived intact. For a file the user has on their phone, larger than
+a few tens of kilobytes, use fs_upload_link instead."""
+
+[[tool.params]]
+name = "path"
+type = "string"
+description = "Absolute path of the file to write."
+
+[[tool.params]]
+name = "content"
+type = "string"
+optional = true
+description = "UTF-8 text to write."
+
+[[tool.params]]
+name = "append"
+type = "boolean"
+default = false
+description = "Append instead of overwriting."
+
+[[tool.params]]
+name = "expected_sha256"
+type = "string"
+optional = true
+description = """\
+Write only if the file still has this SHA-256 (from fs_read or fs_edit); otherwise it is a \
+conflict and nothing is written.\
+"""
+
+[[tool.params]]
+name = "create_only"
+type = "boolean"
+default = false
+description = "Write only if the file does not exist yet."
+
+[[tool.params]]
+name = "content_base64"
+type = "string"
+optional = true
+description = "Exact bytes as base64 instead of content: a PDF, an image, any binary file."
+
+[[tool.params]]
+name = "offset"
+type = "integer"
+optional = true
+min = 0
+description = """\
+For a file sent in several base64 chunks: the byte offset of this chunk (0 starts the \
+upload, then the staged size the previous reply gave).\
+"""
+
+[[tool.params]]
+name = "chunk_sha256"
+type = "string"
+optional = true
+description = """\
+Required with offset: this chunk's own SHA-256 (fs_read's base64 header gives it as "chunk \
+sha256"). A chunk that does not match is not staged, so a copying slip is caught at once.\
+"""
+
+[[tool.params]]
+name = "final_sha256"
+type = "string"
+optional = true
+description = """\
+With the last chunk (or a single base64 write): the whole file's SHA-256. The file is put in \
+place only if the bytes match.\
+"""
+
+[[tool]]
+name = "fs_edit"
+title = "Edit part of a file"
+hints = ["destructive"]
+wraps = true
+description = """
+Change part of an existing text file by exact text replacement,
+without resending the whole file. Use it for focused changes to code,
+configs and notes; use fs_write to create a file or rewrite it
+entirely. old_text must match exactly once unless replace_all is set;
+a missing or ambiguous match changes nothing and says where the
+matches are. The file's line endings (LF or CRLF) and BOM are kept,
+the write is atomic, and expected_sha256 turns a change made by
+someone else since your read into a conflict. Returns a unified diff
+and the new sha256; dry_run returns the diff only."""
+
+[[tool.params]]
+name = "path"
+type = "string"
+description = "Absolute path of the text file to edit."
+
+[[tool.params]]
+name = "old_text"
+type = "string"
+optional = true
+description = "Exact text to replace (include enough lines to make it unique)."
+
+[[tool.params]]
+name = "new_text"
+type = "string"
+optional = true
+description = "The replacement text."
+
+[[tool.params]]
+name = "replace_all"
+type = "boolean"
+default = false
+description = "Replace every match of old_text; otherwise it must match once."
+
+[[tool.params]]
+name = "edits"
+type = "edits"
+optional = true
+max = 50
+description = "Several replacements, applied in order and written together, or not at all."
+
+[[tool.params]]
+name = "expected_sha256"
+type = "string"
+optional = true
+description = "Edit only if the file still has this SHA-256 (from fs_read)."
+
+[[tool.params]]
+name = "dry_run"
+type = "boolean"
+default = false
+description = "Show the diff without writing anything."
+
+[[tool]]
+name = "fs_download_link"
+title = "Link to download a file"
+hints = ["read-only"]
+wraps = true
+description = """
+Make a one-time link that lets the user download one file from this
+computer straight to their phone or browser, without the bytes passing
+through your context. Use it whenever the user wants a file off the
+machine that is larger than a few tens of kilobytes (a PDF, a photo,
+a video, an archive): base64 through fs_read is not reliable at that
+size. The link opens a page with the file's name, size and SHA-256
+and a Download button; it works for one complete download and only
+for a few minutes, so make it when the user is ready to open it. The
+reply gives the size and SHA-256 too."""
+
+[[tool.params]]
+name = "path"
+type = "string"
+description = "Absolute path of the file to send."
+
+[[tool]]
+name = "fs_upload_link"
+title = "Link to upload a file"
+hints = ["destructive", "open-world"]
+wraps = true
+description = """
+Make a one-time link to an upload page where the user picks one file
+on their phone or browser, and it is stored at path on this computer
+without the bytes passing through your context. Use it whenever the
+user wants to put a file larger than a few tens of kilobytes on the
+machine (a photo, a PDF, a video, an archive): base64 through fs_write
+is not reliable at that size. The name of the file on the phone does
+not matter; it is stored exactly at path, put in place only once it
+arrived whole. It works for one complete upload within a few minutes.
+The page shows the user the stored SHA-256; check the result yourself
+with fs_list (size) or a hash."""
+
+[[tool.params]]
+name = "path"
+type = "string"
+description = "Absolute path where the uploaded file is stored. Its directory must exist."
+
+[[tool.params]]
+name = "overwrite"
+type = "boolean"
+default = false
+description = "Replace the file if it exists. Off: an existing file is never replaced."
+
+[[tool.params]]
+name = "expected_sha256"
+type = "string"
+optional = true
+description = """\
+Accept only a file with this SHA-256 (64 hex digits), when the user told you which file it \
+is.\
+"""
+
+[[tool]]
+name = "fs_search"
+title = "Search inside files"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+Search for text inside files under a directory (uses ripgrep if
+available, otherwise grep)."""
+
+[[tool.params]]
+name = "query"
+type = "string"
+description = "Text or regex to search for."
+
+[[tool.params]]
+name = "path"
+type = "string"
+optional = true
+
+[[tool.params]]
+name = "max_results"
+type = "integer"
+default = 40
+min = 1
+max = 200
+
+[[tool]]
+name = "system_capabilities"
+title = "Desktop capabilities"
+hints = ["read-only", "idempotent"]
+description = """
+Report desktop backend capabilities and authorization independently.
+This probe is read-only and does not require desktop_unlock. Call it before
+choosing a desktop action or when a desktop tool reports an error."""
+
+[[tool]]
+name = "desktop_unlock"
+title = "Allow desktop control for a while"
+hints = ["destructive"]
+description = """
+Open pcbridge's time-limited authorization grant for desktop tools.
+Operating-system permissions are separate and system_capabilities reports
+them independently. Call this before using a desktop tool when the user
+has authorized screen reading or control; the grant expires on its own."""
+
+[[tool.params]]
+name = "minutes"
+type = "integer"
+default = 15
+min = 1
+max = 120
+description = "How long the permission stays open, in minutes."
+
+[[tool.params]]
+name = "reason"
+type = "string"
+optional = true
+description = "Short note about what this is for; goes to the audit log."
+
+[[tool]]
+name = "desktop_lock"
+title = "Stop desktop control"
+hints = ["idempotent"]
+description = """
+Close the desktop control permission immediately instead of waiting for
+it to expire, and destroy the virtual keyboard/mouse devices. Any key or
+mouse button still held down is released first. Use when the user says they
+are done, or asks you to stop touching their screen."""
+
+[[tool]]
+name = "mouse"
+title = "Move or click the mouse"
+hints = ["destructive", "open-world"]
+description = """
+Move the mouse pointer, click, drag, scroll or hold a button down on the
+user's desktop. Requires desktop_unlock first. Use when the user asks
+you to press a button, open a menu or otherwise operate a graphical
+application. When you took the coordinates off a screenshot, pass that
+image's shot id and give x/y as you see them — the server converts them for
+you, so you never do the offset and scale arithmetic yourself. Without a
+shot, coordinates are global desktop pixels. The pointer glides to its
+target rather than teleporting, so a move takes a moment. For a drag that
+needs stops along the way — a slider, a selection rectangle, a file onto a
+folder — use hold, then move, then release; the drag action is the
+single-shot version. Take a screenshot or check the result after acting —
+never click blind.
+
+move and move_by are different jobs. move goes TO a point: it is exact,
+it is what you verify against a screenshot, and it is the only way to
+put the pointer on something you want to click. move_by nudges BY a
+delta and is not a way to reach anything: it exists for applications
+that lock the pointer and read relative motion — games, 3D and CAD
+viewports, WebGL canvases — which never see an absolute "go to this
+point" at all. After a move_by the pointer's position is unknown, so
+read the screen again before you click, or go back to a known point
+with an absolute move.
+
+move_by units are not pixels or degrees. The scale is fixed and linear
+(pcbridge adds no acceleration, and applications that lock the pointer
+read unaccelerated motion), but it belongs to the setting or the
+application that reads it, and it is not known in advance: calibrate
+it once — send a known delta such as 400, measure on screenshots how
+far the cursor or view turned, divide, and reuse that ratio. An
+application that has just captured the pointer (entering a game world,
+closing a menu) may drop the start of the first nudge, so send a small
+throwaway nudge first and never calibrate on that one.
+
+A click or scroll without x and y happens where the pointer already
+is. That is how you click inside an application that has locked the
+pointer — aim with move_by, then click with no coordinates — and it
+also works after a move you already verified."""
+
+[[tool.params]]
+name = "action"
+type = "string"
+description = """\
+One of: move, move_by, click, double_click, triple_click, right_click, middle_click, drag, \
+scroll, hold, release. hold presses a button down and leaves it down (for free-form drag: \
+hold, then move, then release); triple_click selects a whole line in most text widgets. \
+move_by is the odd one out: it nudges the pointer BY a delta instead of moving it TO a \
+point, and it is not a way to reach anything on screen.\
+"""
+
+[[tool.params]]
+name = "x"
+type = "integer"
+optional = true
+description = """\
+Target X. A global desktop coordinate, unless you pass shot (then it is the pixel you see in \
+that screenshot) or monitor (then it is a full-resolution coordinate inside it). Leave x and \
+y both out of a click or scroll to act where the pointer already is.\
+"""
+
+[[tool.params]]
+name = "y"
+type = "integer"
+optional = true
+description = "Target Y, in the same space as x."
+
+[[tool.params]]
+name = "to_x"
+type = "integer"
+optional = true
+description = "For drag: X where the drag ends."
+
+[[tool.params]]
+name = "to_y"
+type = "integer"
+optional = true
+description = "For drag: Y where the drag ends."
+
+[[tool.params]]
+name = "dx"
+type = "integer"
+default = 0
+min = -4000
+max = 4000
+description = """\
+For move_by: how far to nudge horizontally, in device units, positive to the right. Not \
+screen pixels and not a coordinate: on the desktop a unit moves the cursor by a fixed factor \
+set by the user's mouse-speed setting, and inside an application that locks the pointer the \
+application applies its own scale (a game's sensitivity). Either way the effect is linear, \
+so calibrate instead of guessing: send a known delta, compare screenshots before and after, \
+and divide.\
+"""
+
+[[tool.params]]
+name = "dy"
+type = "integer"
+default = 0
+min = -4000
+max = 4000
+description = "For move_by: how far to nudge vertically, positive downward. Same units as dx."
+
+[[tool.params]]
+name = "scroll_amount"
+type = "integer"
+default = 3
+min = -50
+max = 50
+description = "For scroll: wheel clicks. Positive scrolls up, negative down."
+
+[[tool.params]]
+name = "horizontal"
+type = "boolean"
+default = false
+description = """\
+For scroll: use the horizontal wheel instead of the vertical one. Positive scroll_amount \
+goes right, negative left.\
+"""
+
+[[tool.params]]
+name = "button"
+type = "string"
+default = "left"
+description = """\
+For hold/release: which button. One of left, right, middle. Ignored by the click actions, \
+which imply their own button.\
+"""
+
+[[tool.params]]
+name = "hold_ms"
+type = "integer"
+optional = true
+min = 0
+max = 1000
+description = """\
+For the click actions: how long each press lasts, in milliseconds. Leave it empty for the \
+configured default (60 ms), which is long enough for applications that poll input on a fixed \
+tick, such as games. At most 150 for double_click and triple_click, so the presses still \
+count as one gesture; for a longer press use hold, then release.\
+"""
+
+[[tool.params]]
+name = "smooth"
+type = "boolean"
+optional = true
+description = """\
+Override how the pointer travels for this call. The server default glides through \
+intermediate points so the motion looks natural; pass false to jump straight to the target, \
+which is faster but skips hover and drag-start events some applications need.\
+"""
+
+[[tool.params]]
+name = "shot"
+type = "string"
+optional = true
+description = """\
+The id of the screenshot you read the coordinates off, as printed next to that image by \
+screen_capture (for example 'm2-a1b2c3'). Pass it and give x/y exactly as you see them in \
+that picture: the server knows where the image sits on the desktop and how much it was \
+scaled down, and does the conversion itself. Do not combine it with monitor.\
+"""
+
+[[tool.params]]
+name = "monitor"
+type = "integer"
+optional = true
+description = """\
+Treat x/y as full-resolution coordinates inside this monitor instead of the whole desktop. \
+Monitors are numbered left to right starting at 1. Use shot instead when the coordinates \
+come off a screenshot, because a screenshot may be scaled down.\
+"""
+
+[[tool.params]]
+name = "force"
+type = "boolean"
+default = false
+description = "@force"
+
+[[tool]]
+name = "keyboard"
+title = "Type text or press keys"
+hints = ["destructive", "open-world"]
+description = """
+Type text or press key combinations on the user's desktop.
+Requires desktop_unlock first. Use when the user asks you to fill in a
+field, confirm a dialog with Enter, or trigger a shortcut. Text is entered
+through the clipboard, so accented and non-English characters come out
+correctly; the previous clipboard contents are restored afterwards.
+
+hold keeps keys down across later calls, which is how you build gestures
+the shortcut syntax cannot express — hold shift, click twice to extend a
+selection, release. Always release what you hold: a key left down makes
+the machine unusable for the user. As a backstop the server releases
+everything by itself after a timeout and says so in the next reply, but
+that is damage control, not a substitute for releasing.
+
+Shortcuts that close a window or quit an application are refused unless
+you also pass confirm_close, so unsaved work is never discarded on a
+guess. If you get that refusal, decide whether closing is really what
+the user asked for before repeating the call."""
+
+[[tool.params]]
+name = "action"
+type = "string"
+description = """\
+One of: type, key, hold, release. key presses a combination and lets go; hold presses and \
+leaves it down until you call release.\
+"""
+
+[[tool.params]]
+name = "text"
+type = "string"
+optional = true
+description = "For type: the text to enter."
+
+[[tool.params]]
+name = "keys"
+type = "string"
+optional = true
+description = """\
+For key/hold/release: a combination like 'ctrl+v', 'super', 'alt+tab', 'Return', 'Escape', \
+'f5', 'down'. Any number of keys may be combined with '+' and they all go down together — \
+the virtual keyboard has none of the ghosting limits of real hardware. 'shift' is the left \
+Shift; use 'rightshift' when the right Shift key itself matters.\
+"""
+
+[[tool.params]]
+name = "raw"
+type = "boolean"
+default = false
+description = """\
+For type: send raw key codes instead of pasting via the clipboard. The clipboard path is the \
+default because it is immune to the machine's keyboard layout; raw only handles ASCII and \
+will produce wrong punctuation on a non-US layout. Leave this false unless the target \
+application ignores paste.\
+"""
+
+[[tool.params]]
+name = "confirm_close"
+type = "boolean"
+default = false
+description = """\
+Required to send a shortcut that closes a window or quits an application (alt+F4, ctrl+q, \
+ctrl+w). Without it the call is refused, because unsaved work would be gone without anyone \
+being asked. Set it only when closing is the actual intent; it is not a retry flag.\
+"""
+
+[[tool.params]]
+name = "force"
+type = "boolean"
+default = false
+description = "@force"
+
+[[tool]]
+name = "screen_info"
+title = "Describe the screens"
+hints = ["read-only", "idempotent"]
+description = """
+Describe the monitors: how many there are, their resolution, where each
+one sits in the shared coordinate space, and which one is primary. Use this
+before clicking or capturing anything, so you know which coordinates land on
+which screen. Contains no personal data, only the hardware layout."""
+
+[[tool]]
+name = "screen_capture"
+title = "Take a screenshot"
+hints = ["read-only", "open-world"]
+description = """
+Take a screenshot of the user's screen. Use when the user asks what is on
+their screen, and before clicking somewhere, to check what is actually
+there. If your client can display images you get the picture itself and can
+look at it; otherwise you get a short-lived link the user can open on their
+phone. Every image comes with a short id, and to act on something you see
+you pass that id as `shot` to `mouse` or `computer_batch` together with the
+pixel coordinates exactly as they appear in the picture — the server knows
+where the image sits and how far it was scaled down, so you never convert
+anything yourself. For GTK applications prefer `ui_dump` — it is cheaper and
+cannot miss, because it does not use coordinates at all. Capture only the
+monitor you need, and use region to look closer at part of it: both cost
+a fraction of a two-monitor capture."""
+
+[[tool.params]]
+name = "monitor"
+type = "string"
+default = "all"
+description = """\
+Which screen to capture: 'all' (default, one image per monitor), a monitor number like '1' \
+or '2', a connector name like 'DP-1', 'primary', or 'window' for just the focused window, \
+cut out of its monitor's picture; a 'window' image's shot id works for coordinates like any \
+other.\
+"""
+
+[[tool.params]]
+name = "scale"
+type = "integer"
+optional = true
+description = """\
+Longest edge of the returned image in pixels, after cropping. 0 means full resolution. Leave \
+empty for the configured default.\
+"""
+
+[[tool.params]]
+name = "include_pointer"
+type = "boolean"
+optional = true
+description = "Draw the mouse pointer into the image."
+
+[[tool.params]]
+name = "region"
+type = "integers"
+optional = true
+min = 4
+max = 4
+description = """\
+Capture only this part of one monitor: [x, y, width, height]. Same spaces as mouse \
+coordinates: with shot, pixels in that earlier screenshot (the usual way to zoom into \
+something you saw); with a monitor number, full-resolution pixels inside that monitor; \
+otherwise global desktop pixels. It must stay inside one monitor. The new image gets its own \
+shot id, and clicks on it land where they should. A small region costs far fewer tokens and \
+comes back at full resolution.\
+"""
+
+[[tool.params]]
+name = "shot"
+type = "string"
+optional = true
+description = """\
+With region: the id of the screenshot the region was read off, as printed next to it (for \
+example 'm2-a1b2c3').\
+"""
+
+[[tool.params]]
+name = "enhance"
+type = "boolean"
+default = false
+description = """\
+Brighten and stretch the contrast of the image you receive, for dark scenes (a game at \
+night, a dark theme). The picture keeps its size, so coordinates and the shot id work \
+unchanged; the saved file stays untouched.\
+"""
+
+[[tool]]
+name = "screen_record"
+title = "Record the screen"
+hints = ["open-world"]
+description = """
+Record the screen over time, so you can see motion a single screenshot
+misses: an animation that stutters, a transition that flashes for 80 ms, a
+hover state that comes and goes. Use 'start' with a short duration_s (say
+5-15 s), then act (click, hover, scroll), and the recording stops by
+itself; 'status' then shows when and where the screen changed. Use
+wait=true for something that happens by itself, to get the timeline and a
+few key frames in one call. Use 'clip' right after you missed something:
+it keeps the last seconds the server already held. Frames are lossless and
+timed to the millisecond. They show the past: to click, take a fresh
+screen_capture; frames from a recording carry no shot id. Recordings are
+deleted with the screenshots after `shot_keep_hours`."""
+
+[[tool.params]]
+name = "action"
+type = "string"
+default = "status"
+choices = ["start", "stop", "status", "list", "clip"]
+description = """\
+'start' a recording; 'stop' the one that runs; 'status' of the running or last one (or of \
+`recording_id`), with its motion timeline once it ended; 'list' the recordings on disk; \
+'clip' freezes the last `seconds` of the screen history (kept while the grant is open) into \
+a recording.\
+"""
+
+[[tool.params]]
+name = "duration_s"
+type = "integer"
+optional = true
+min = 1
+max = 1800
+description = """\
+start: seconds to record, then it stops by itself. Leave empty to record until 'stop' (30 \
+minutes at most). With wait=true at most 95.\
+"""
+
+[[tool.params]]
+name = "monitor"
+type = "string"
+default = "all"
+description = """\
+start: 'all' (default), a monitor number like '1', a connector name like 'DP-1', or \
+'primary'. With region, the space the region is in.\
+"""
+
+[[tool.params]]
+name = "region"
+type = "integers"
+optional = true
+min = 4
+max = 4
+description = """\
+start: record only [x, y, width, height], inside one monitor, in the same spaces as \
+screen_capture's region (with shot: pixels of that screenshot; with a monitor number: inside \
+that monitor; otherwise global). Smaller is cheaper and lasts longer under the size limit.\
+"""
+
+[[tool.params]]
+name = "shot"
+type = "string"
+optional = true
+description = "start, with region: the screenshot the region was read off."
+
+[[tool.params]]
+name = "fps"
+type = "integer"
+optional = true
+min = 0
+max = 60
+description = """\
+start: frames a second at most; 0 = every frame the compositor paints. Default: every frame \
+up to 2 minutes, about 30 for longer recordings and until stopped.\
+"""
+
+[[tool.params]]
+name = "wait"
+type = "boolean"
+default = false
+description = """\
+start: block until the recording ends (duration_s at most 95) and return the motion timeline \
+and a few key frames in the same call. For things that happen by themselves: a loading \
+animation, a transition. Leave false to start, then act (click, hover), then look with \
+'status'.\
+"""
+
+[[tool.params]]
+name = "include_pointer"
+type = "boolean"
+optional = true
+description = "start: draw the mouse pointer into the frames."
+
+[[tool.params]]
+name = "seconds"
+type = "integer"
+optional = true
+min = 1
+max = 300
+description = "clip: how many seconds back, up to the screen history's length (default 10)."
+
+[[tool.params]]
+name = "recording_id"
+type = "string"
+optional = true
+description = "status: a recording from 'list' instead of the latest."
+
+[[tool]]
+name = "screen_frames"
+title = "Look at recorded frames"
+hints = ["open-world"]
+description = """
+Look at what the screen did over time, frame by frame, with each frame's
+time in milliseconds. Use it after screen_record (pass the recording id), or
+on the screen history right after something happened that a screenshot
+missed. Start with mode='timeline' (text, cheap) to see when and where things
+changed, then ask for 'changes', 'frames' at chosen times, or a 'sheet' (many
+small frames in one picture) to look closer; give `region` to crop to the
+part that matters and to count only its changes. mode='wait' blocks until a
+region starts or stops changing, e.g. until a spinner stops. mode='export'
+makes an MP4 of a recording (or of the history's last seconds) with a
+one-time download link, when the user wants to watch it or a client can
+hand video to its model; the frames above stay the exact record. These frames
+show the past and carry no shot id: never click from them; take a fresh
+screen_capture to act."""
+
+[[tool.params]]
+name = "source"
+type = "string"
+default = "history"
+description = """\
+'history' (default): the screen history, the last seconds the server keeps while the desktop \
+grant is open. Or a recording id from screen_record (like 'rec-1765550000123-ab12' or a \
+'clip-...').\
+"""
+
+[[tool.params]]
+name = "mode"
+type = "string"
+default = "timeline"
+choices = ["timeline", "changes", "frames", "sheet", "wait", "export"]
+description = """\
+'timeline' (default, text only, cheapest): when and where the screen changed, one line per \
+burst. 'changes': the frames where something changed (the one before, each burst's largest \
+change, where it settled). 'frames': frames at `at_ms`, or spread evenly over the range. \
+'sheet': many frames in ONE picture, each labeled with its time (at `at_ms`, else the \
+changes, else spread evenly). 'wait' (the history only): block until `region` starts or \
+stops changing. 'export': an MP4 video of the range (and crop) with a download link, for a \
+person to watch or a client that passes video to its model.\
+"""
+
+[[tool.params]]
+name = "at_ms"
+type = "numbers"
+optional = true
+max = 24
+description = """\
+frames/sheet: the times to show, in ms on the source's clock (the times the timeline prints, \
+times 1000); each gives the frame on the screen at that moment.\
+"""
+
+[[tool.params]]
+name = "start_ms"
+type = "number"
+optional = true
+description = "The range's start, in ms on the source's clock."
+
+[[tool.params]]
+name = "end_ms"
+type = "number"
+optional = true
+description = "The range's end, in ms on the source's clock."
+
+[[tool.params]]
+name = "last_s"
+type = "number"
+optional = true
+max = 1800
+above = 0
+description = "Instead of start_ms: only the last this many seconds of the source."
+
+[[tool.params]]
+name = "max_frames"
+type = "integer"
+optional = true
+min = 1
+max = 24
+description = """\
+changes/frames: pictures at most (default 6, at most 12; more frames come back smaller). \
+sheet: frames on the sheet (default 12, at most 24).\
+"""
+
+[[tool.params]]
+name = "monitor"
+type = "string"
+default = "all"
+description = """\
+'all' (default), a monitor number like '1', a connector name like 'DP-1', or 'primary': only \
+that monitor's frames. With region, the space the region is in.\
+"""
+
+[[tool.params]]
+name = "region"
+type = "integers"
+optional = true
+min = 4
+max = 4
+description = """\
+[x, y, width, height], inside one monitor: crop every frame to it, and count only changes \
+that touch it. Same spaces as screen_capture's region (with shot: pixels of that screenshot; \
+with a monitor number: inside that monitor; otherwise global).\
+"""
+
+[[tool.params]]
+name = "shot"
+type = "string"
+optional = true
+description = "With region: the screenshot the region was read off."
+
+[[tool.params]]
+name = "until"
+type = "string"
+default = "start"
+choices = ["start", "stop"]
+description = """\
+wait: 'start' returns at the first change (in region, or anywhere); 'stop' returns once \
+nothing changed for quiet_ms.\
+"""
+
+[[tool.params]]
+name = "timeout_s"
+type = "integer"
+default = 30
+min = 1
+max = 95
+description = "wait: give up after this many seconds (at most 95)."
+
+[[tool.params]]
+name = "quiet_ms"
+type = "integer"
+default = 1000
+min = 100
+max = 10000
+description = "wait with until='stop': how long without a change counts as stopped."
+
+[[tool.params]]
+name = "fps"
+type = "integer"
+optional = true
+min = 1
+max = 60
+description = """\
+export: frames a second of the MP4 (default 30, at most 60). Each picture is the frame on \
+the screen at that moment.\
+"""
+
+[[tool.params]]
+name = "embed"
+type = "boolean"
+default = false
+description = """\
+export: also return the MP4 inside the answer as a video/mp4 resource (up to \
+`export_embed_max_mb`), for a client that passes video on to its model. Most clients do not; \
+the link always works.\
+"""
+
+[[tool]]
+name = "find_text"
+title = "Find text on screen"
+hints = ["read-only", "open-world"]
+description = """
+Read the screen with OCR and return where a piece of text is, as plain
+text: no image comes back, so it costs a fraction of a screenshot. Use it
+in windows the accessibility tree cannot see — games, many Electron and
+Java applications — to find a button or label and click it: every match
+comes with a shot id, and its x/y go straight into mouse(action="click",
+x=…, y=…, shot=…). Prefer ui_dump where it works; it cannot misread. OCR
+can miss very small or stylized text, and it reports matches it is not
+sure of as approximate."""
+
+[[tool.params]]
+name = "text"
+type = "string"
+min = 1
+max = 200
+description = "@text"
+
+[[tool.params]]
+name = "monitor"
+type = "string"
+default = "all"
+description = "@monitor"
+
+[[tool.params]]
+name = "region"
+type = "integers"
+optional = true
+min = 4
+max = 4
+description = "@region"
+
+[[tool.params]]
+name = "shot"
+type = "string"
+optional = true
+description = "With region: the screenshot the region was read off."
+
+[[tool]]
+name = "wait_for_text"
+title = "Wait for text on screen"
+hints = ["read-only", "open-world"]
+description = """
+Wait until a piece of text appears on screen (or, with gone, until it
+disappears), reading the screen with OCR about once a second, and return
+where it is. Use this instead of a blind wait for something that takes an
+unknown time: a game or installer loading, a dialog opening, a page
+finishing. It returns as soon as the text is seen, with a shot id and
+coordinates ready for mouse(shot=…), or tells you it timed out and what it
+read instead. Nothing is typed or clicked."""
+
+[[tool.params]]
+name = "text"
+type = "string"
+min = 1
+max = 200
+description = "@text"
+
+[[tool.params]]
+name = "timeout_seconds"
+type = "integer"
+default = 20
+min = 1
+max = 45
+description = """\
+Give up after this many seconds. Kept under a minute so the call returns before your client \
+stops waiting for it.\
+"""
+
+[[tool.params]]
+name = "gone"
+type = "boolean"
+default = false
+description = "Wait for the text to DISAPPEAR instead, for example a 'Loading' label."
+
+[[tool.params]]
+name = "monitor"
+type = "string"
+default = "all"
+description = "@monitor"
+
+[[tool.params]]
+name = "region"
+type = "integers"
+optional = true
+min = 4
+max = 4
+description = "@region"
+
+[[tool.params]]
+name = "shot"
+type = "string"
+optional = true
+description = "With region: the screenshot the region was read off."
+
+[[tool]]
+name = "ui_dump"
+title = "Read the screen as text"
+hints = ["read-only", "open-world"]
+description = """
+List what is on screen as text: every button, menu, text box and label
+the application publishes, each with a short id. Use this when structured
+controls are useful, then act on an item with `ui_click` or `ui_set_text`
+using its id. Prefer it over clicking coordinates when the target appears
+here because accessibility actions address the control directly."""
+
+[[tool.params]]
+name = "target"
+type = "string"
+default = "focused"
+description = """\
+Which window to read: 'focused' (default) for the active window, or an application name like \
+'gnome-text-editor'.\
+"""
+
+[[tool.params]]
+name = "interactive_only"
+type = "boolean"
+default = true
+description = """\
+Only list things that can be clicked or typed into. Set false to also get labels and static \
+text.\
+"""
+
+[[tool]]
+name = "ui_click"
+title = "Click something on screen"
+hints = ["destructive", "open-world"]
+description = """
+Click a button, menu item or link by the id `ui_dump` gave it. This asks
+the application to activate that item directly, so it works regardless of
+where the window sits or what has focus. Use it whenever the thing you want
+appears in `ui_dump`; fall back to the `mouse` tool only for things the
+application does not publish, like canvases and games.
+
+The mouse pointer does NOT move when you use this — the click never goes
+through the virtual mouse. That is intended and it is why this tool cannot
+miss. Do not "correct" it by moving the pointer with the `mouse` tool
+first: the accessibility tree's coordinates are wrong on this system, so
+you would only put the pointer somewhere the click is not happening.
+
+The id is checked against the item itself, not just its label. If the
+application closed, the item disappeared or was redrawn, or its label
+changed since your `ui_dump`, the click is refused and nothing is
+clicked; call `ui_dump` again and use the new id."""
+
+[[tool.params]]
+name = "id"
+type = "string"
+description = "Id of the item from `ui_dump`, e.g. '#90e6'."
+
+[[tool.params]]
+name = "force"
+type = "boolean"
+default = false
+description = "@force"
+
+[[tool]]
+name = "ui_set_text"
+title = "Type into a text box"
+hints = ["destructive", "idempotent", "open-world"]
+description = """
+Replace the contents of a text box directly, by the id `ui_dump` gave it.
+Prefer this over the `keyboard` tool for filling in fields: it writes into
+the widget itself instead of simulating keystrokes, so nothing depends on
+the keyboard layout and no other window can steal the text. Note it
+replaces what is already there rather than appending. Like `ui_click`,
+it is refused when the box is no longer the one `ui_dump` listed."""
+
+[[tool.params]]
+name = "id"
+type = "string"
+description = "Id of the text box from `ui_dump`, e.g. '#1b72'."
+
+[[tool.params]]
+name = "text"
+type = "string"
+description = "The text to put in the box."
+
+[[tool.params]]
+name = "force"
+type = "boolean"
+default = false
+description = "@force"
+
+[[tool]]
+name = "window_list"
+title = "List open windows"
+hints = ["read-only", "idempotent", "open-world"]
+description = """
+List the windows that are currently open, marking which one has focus.
+Use this to find out what the user is working on, or to pick a window to
+bring forward with `window_focus`. Cheap compared to `ui_dump`: it does
+not read the contents of any window."""
+
+[[tool]]
+name = "window_focus"
+title = "Bring a window to the front"
+hints = ["destructive", "open-world"]
+description = """
+Bring an application's window to the front, launching the application
+first if it is not running. Nothing is typed when the target is already
+in front. An open window is activated through the GNOME Shell extension
+when available; a closed application is started directly. Only when an
+open window cannot be activated that way does desktop search run, as a
+slower fallback. Every result is checked against the window that ends up
+in front, and a wrong window is reported as an error, not as success.
+
+Use this when the desktop must own the new process lifetime and keep the
+window discoverable across pcbridge restarts. Shell commands remain valid
+for deterministic work and for handing a request, such as a URL, to an
+application process that is already running.
+
+The extension path takes milliseconds, a cold launch about a second, the
+search fallback several seconds. If the app is already up and you only
+need to press a button or fill a field, prefer `ui_click` /
+`ui_set_text` — those reach the widget directly and do not require the
+window to be in front at all."""
+
+[[tool.params]]
+name = "window"
+type = "string"
+description = """\
+Application or window name as a human would say it, e.g. 'Text Editor', 'Google Chrome', \
+'Vesktop'. The application does NOT have to be running: a closed application is launched. On \
+Hyprland, use an exact hyprland:0x... identity from window_list or an unambiguous \
+application/title. GNOME titles require its Shell extension; without it, give the installed \
+application's name.\
+"""
+
+[[tool.params]]
+name = "force"
+type = "boolean"
+default = false
+description = "@force"
+
+[[tool]]
+name = "computer_batch"
+title = "Run several actions in one go"
+hints = ["destructive", "open-world"]
+description = """
+Run a whole sequence of desktop actions in a single call, then show you
+the result. Use this instead of calling `mouse`, `keyboard`, `ui_click` one
+at a time: each separate call asks the user for confirmation on their
+phone, so a five-step menu selection becomes five interruptions. Put the
+whole sequence here instead. Actions stop as soon as one fails, the time
+budget runs out, or focus changes before a later key — you get
+back what was done and what was left. A list whose estimated duration
+(waits included) exceeds the time budget is refused before anything
+runs, so split long sequences into several calls, and wait for
+something to appear with `wait_for_text` rather than a long blind
+wait."""
+
+[[tool.params]]
+name = "actions"
+type = "string"
+description = """\
+JSON array of actions, run in order. Each item is {"a": "<kind>", ...}. Kinds: key {keys, \
+confirm_close?}, type {text, raw?}, hold {keys, confirm_close?}, release {keys}, wait {ms}, \
+move {x, y, shot?, monitor?}, click/double_click/triple_click/right_click/middle_click {x?, \
+y?, shot?, monitor?, hold_ms?}, mouse_down {button?, x?, y?, shot?}, mouse_up {button?}, \
+drag {x, y, to_x, to_y, button?, shot?}, scroll {amount, horizontal?, shot?}, move_by {dx, \
+dy}, ui_click {id}, ui_set_text {id, text}, launch {app}, focus {window}, record {ms, \
+region?, shot?, monitor?, fps?}. record starts a screen recording of ms (up to 60000) and \
+goes on at once, so the steps after it are recorded with no delay between an action and its \
+recording; the call returns once it ended, with its id and motion timeline for \
+screen_frames. One per list. shot is the id of the screenshot you read the coordinates off \
+(screen_capture prints it, e.g. 'm2-a1b2c3'): pass it and give x/y exactly as you see them \
+in that picture, and the server converts them for you. A click or scroll with no x/y acts \
+where the pointer already is (after move_by, inside an application that locked the pointer); \
+hold_ms is how long each press lasts, default 60, at most 150 for double and triple clicks. \
+hold/mouse_down stay down across later actions, so a drag with stops along the way is \
+mouse_down, move, move, mouse_up. move_by nudges the pointer BY a delta instead of moving it \
+TO a point, for applications that lock the pointer and read relative motion (games, 3D \
+viewports, WebGL); it is not a way to reach anything on screen and it leaves the pointer \
+position unknown. Its dx/dy are device units with a fixed, linear scale that the application \
+decides: calibrate with a known delta and screenshots rather than guessing, and expect the \
+first nudge after the application captures the pointer to lose its start. A key/hold that \
+closes a window or quits an application (alt+F4, ctrl+q, ctrl+w) needs confirm_close on that \
+item; without it the whole list is rejected and nothing runs. Example: \
+[{"a":"click","x":640,"y":360,"shot":"m2-a1b2c3"},{"a":"wait","ms":400},{"a":"type","text":"hello"}]\
+"""
+
+[[tool.params]]
+name = "final"
+type = "string"
+default = "ui_dump"
+description = """\
+What to return afterwards so you can see the result: 'ui_dump' (default), 'screen_capture', \
+or 'none'.\
+"""
+
+[[tool.params]]
+name = "final_monitor"
+type = "string"
+default = "all"
+description = """\
+With final='screen_capture': which screen to capture, in screen_capture's monitor syntax \
+('all', '1', '2', 'primary'). One monitor costs half of two.\
+"""
+
+[[tool.params]]
+name = "final_enhance"
+type = "boolean"
+default = false
+description = """\
+With final='screen_capture': brighten a dark picture, as screen_capture's enhance does.\
+"""
+
+[[tool.params]]
+name = "expect_focus"
+type = "string"
+default = ""
+description = """\
+If a click in this sequence is meant to switch to a different window, name that window here \
+(a fragment is enough). Without it, any focus change after a click stops the sequence, \
+because the following keystrokes would land somewhere unintended.\
+"""
+
+[[tool.params]]
+name = "force"
+type = "boolean"
+default = false
+description = "@force"
+
+[[tool]]
+name = "computer_task"
+title = "Let a local agent drive the screen"
+hints = ["destructive", "open-world"]
+description = """
+Hand a long-running graphical task to an agent on the user's own machine
+and get a job id back, so you are not blocked while it works. The local
+agent takes a screenshot, looks at it, clicks, checks the result, and
+repeats until the goal is met; poll it with `job_status`.
+
+If you can see images yourself, you usually do NOT need this: call
+`screen_capture`, look, then `computer_batch`. Reach for this one when the
+work is long enough that you would rather not sit through it — a
+many-step flow, an install wizard, a slow app. Reach for `ui_dump` +
+`ui_click` first for anything the accessibility tree lists; that path is
+cheaper than both and cannot miss."""
+
+[[tool.params]]
+name = "goal"
+type = "string"
+description = """\
+What should end up being true on screen, in plain language. Be specific about the target: \
+which app, which conversation, which file. Example: 'In Vesktop, open the DM with alex and \
+send: hello'.\
+"""
+
+[[tool.params]]
+name = "app"
+type = "string"
+optional = true
+description = """\
+Application to open and bring to the front first, e.g. 'Vesktop' or 'Text Editor'. Leave \
+empty to work with whatever is already on screen.\
+"""
+
+[[tool.params]]
+name = "agent"
+type = "string"
+optional = true
+description = "@agents"
+
+[[tool.params]]
+name = "model"
+type = "string"
+optional = true
+description = "@models"
+
+[[tool.params]]
+name = "effort"
+type = "string"
+optional = true
+description = "@efforts"
+
+[[tool.params]]
+name = "max_steps"
+type = "integer"
+optional = true
+min = 1
+max = 200
+description = """\
+Roughly how many look-act rounds the agent may spend. This is a budget in its instructions, \
+not a hard cap.\
+"""
+
+[[tool.params]]
+name = "wait_seconds"
+type = "integer"
+default = 0
+min = 0
+max = 110
+description = """\
+Block this long waiting for it to finish. GUI work takes minutes, so 0 and polling with \
+job_status is usually right.\
+"""
+
+[[tool.params]]
+name = "timeout"
+type = "integer"
+optional = true
+description = """\
+Stop the agent after this many seconds. Default: the `[limits] default_job_timeout` setting \
+(0 = no limit).\
+"""
+
+[[tool.params]]
+name = "force"
+type = "boolean"
+default = false
+description = "@force"
+
+[[tool]]
+name = "system_status"
+title = "Computer status"
+hints = ["read-only", "idempotent"]
+wraps = true
+description = """
+Show the desktop computer's current status: uptime, load, memory, disk
+usage, GPU, plus running jobs and open terminal sessions."""
+
+[[tool]]
+name = "notify"
+title = "Show a desktop notification"
+hints = []
+wraps = true
+description = """
+Pop up a desktop notification on the user's computer screen. Useful to
+leave a note for when they get back to the machine."""
+
+[[tool.params]]
+name = "message"
+type = "string"
+description = "Notification body text."
+
+[[tool.params]]
+name = "title"
+type = "string"
+default = "pcbridge"
+description = "Notification title."
+
+[[tool]]
+name = "panel_icon"
+title = "Show or hide pcbridge's panel icon"
+hints = ["idempotent"]
+wraps = true
+description = """
+Show or hide pcbridge's icon in the GNOME top bar, when the user asks for
+it. `hide` hides the icon only while desktop control is closed: whenever
+desktop control is granted the icon appears anyway, and nothing can hide it
+then. The setting persists across logins. The kill switch stays available
+as `pcbridge lock` either way."""
+
+[[tool.params]]
+name = "action"
+type = "string"
+default = "status"
+choices = ["show", "hide", "status"]
+description = """\
+`hide`: hide the icon while desktop control is closed. `show`: show it all the time (the \
+default). `status`: report the current setting.\
+"""

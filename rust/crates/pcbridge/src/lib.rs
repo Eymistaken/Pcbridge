@@ -4,6 +4,7 @@ pub mod assets;
 pub mod audit;
 pub mod command;
 pub mod config;
+pub mod desktop;
 pub mod executables;
 pub mod files;
 pub mod hashing;
