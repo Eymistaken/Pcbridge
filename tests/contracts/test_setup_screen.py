@@ -316,7 +316,8 @@ class WalkThroughTests(unittest.TestCase):
             await pilot.press("enter")
             await settle(app, pilot)
             await pilot.click("Exit q")
-            self.assertIsNone(pilot.look())
+            pilot.process.wait(10)
+            self.assertIsNone(pilot.look())      # said to a screen that is gone: no error, now or on close
 
         app, _ = run(exit_at_the_end)
         self.assertEqual(app.result, setup_screen.DONE)

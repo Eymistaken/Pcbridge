@@ -62,13 +62,16 @@ def pid_alive(pid: int) -> bool:
     """Whether the process runs. A zombie does not: it has exited and only
     waits for its parent to reap it, which may never happen when it was
     reparented to an init that does not reap (a container's PID 1)."""
+    # In this order: one that is reaped in between is gone for the second look.
+    if _is_zombie(pid):
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
-    return not _is_zombie(pid)
+        pass
+    return True
 
 
 def _is_zombie(pid: int) -> bool:

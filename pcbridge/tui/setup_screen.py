@@ -302,8 +302,7 @@ class SetupScreen:
     def say(self, message: dict[str, Any]) -> None:
         with self._write:
             try:
-                self._to.write(json.dumps(message) + "\n")
-                self._to.flush()
+                self._to.write(json.dumps(message).encode() + b"\n")
             except (OSError, ValueError):       # the screen is gone; the work goes on
                 self._released.set()
 
@@ -335,7 +334,8 @@ class SetupScreen:
         os.close(their_read)
         os.close(their_write)
         self._from = os.fdopen(read, encoding="utf-8")
-        self._to = os.fdopen(write, "w", encoding="utf-8")
+        # Unbuffered: what a screen that is gone did not take must not come up again on close.
+        self._to = os.fdopen(write, "wb", buffering=0)
         self.say(self.facts())
         self.say(self.plan())
         return process

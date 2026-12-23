@@ -10,6 +10,11 @@
   program is missing (ARM, a checkout that did not build it) setup prints its
   steps instead.
 
+### Fixed
+
+- A job whose process ended at the very moment pcbridge looked could still
+  count as running until the next look.
+
 ## 2.60.0 - 2026-12-23
 
 ### Added

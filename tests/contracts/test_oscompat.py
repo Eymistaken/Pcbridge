@@ -15,6 +15,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from pcbridge import oscompat
 
@@ -125,6 +126,19 @@ class ProcessTest(unittest.TestCase):
         while oscompat.pid_alive(grandchild) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(oscompat.pid_alive(grandchild))
+
+    def test_a_process_reaped_during_the_check_is_not_alive(self) -> None:
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)     # exited, not reaped yet
+        kill = os.kill
+
+        def reaped_right_after(pid: int, sig: int) -> None:
+            kill(pid, sig)
+            child.wait()
+
+        with mock.patch.object(oscompat.os, "kill", reaped_right_after):
+            self.assertFalse(oscompat.pid_alive(child.pid))
+        child.wait()
 
     def test_a_zombie_is_not_alive(self) -> None:
         # Not waited for, the exited child stays a zombie until wait().
