@@ -27,7 +27,11 @@ pub fn shown(value: &Value) -> String {
 
 #[must_use]
 pub fn quoted(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
     let mut out = String::from(quote);
     for c in text.chars() {
         match c {
@@ -109,11 +113,16 @@ impl Read for Vec<String> {
 
 /// `key` of a table, or `default` when it is not there.
 pub fn get<T: Read>(table: &Table, key: &str, default: T) -> Result<T, String> {
-    table.get(key).map_or(Ok(default), |value| T::read(value, key))
+    table
+        .get(key)
+        .map_or(Ok(default), |value| T::read(value, key))
 }
 
 /// A section; an absent one, and one that is no table, is empty.
 #[must_use]
 pub fn section(raw: &Table, name: &str) -> Table {
-    raw.get(name).and_then(Value::as_table).cloned().unwrap_or_default()
+    raw.get(name)
+        .and_then(Value::as_table)
+        .cloned()
+        .unwrap_or_default()
 }

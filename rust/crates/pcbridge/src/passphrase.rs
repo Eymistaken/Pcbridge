@@ -3,27 +3,24 @@
 
 use std::io;
 
-use crate::assets;
-
+const LIST: &str = include_str!("../../../../pcbridge/data/eff_large_wordlist.txt");
 pub const WORDS: usize = 6;
 
 /// The word list without its dice numbers and without hyphenated words.
-pub fn words() -> io::Result<Vec<String>> {
-    let text = std::fs::read_to_string(assets::path("data/eff_large_wordlist.txt")?)?;
-    let words = text.lines().filter_map(|line| line.rsplit('\t').next());
+#[must_use]
+pub fn words() -> Vec<&'static str> {
+    let words = LIST.lines().filter_map(|line| line.rsplit('\t').next());
     let words = words.map(str::trim);
-    Ok(words
+    words
         .filter(|word| !word.is_empty() && !word.contains('-'))
-        .map(String::from)
-        .collect())
+        .collect()
 }
 
 /// `table-cloud-pencil-sea-seven-oak`.
 pub fn generate(count: usize) -> io::Result<String> {
-    let words = words()?;
-    let picked: io::Result<Vec<String>> = (0..count)
-        .map(|_| Ok(words[below(words.len())?].clone()))
-        .collect();
+    let words = words();
+    let picked: io::Result<Vec<&str>> =
+        (0..count).map(|_| Ok(words[below(words.len())?])).collect();
     Ok(picked?.join("-"))
 }
 

@@ -29,7 +29,9 @@ const PROMPT_SHOWN: c_int = 2;
 pub fn user() -> String {
     let id = uid().to_string();
     let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
-    let mut lines = passwd.lines().map(|line| line.split(':').collect::<Vec<_>>());
+    let mut lines = passwd
+        .lines()
+        .map(|line| line.split(':').collect::<Vec<_>>());
     let name = lines.find(|line| line.get(2) == Some(&id.as_str()));
     // An account from LDAP or systemd-homed is not in the file.
     let known = || std::env::var("USER").or_else(|_| std::env::var("LOGNAME"));
@@ -140,7 +142,13 @@ pub fn verify(password: &str) -> Result<bool, String> {
         let authenticate: Symbol<Step> = pam.get(b"pam_authenticate\0").map_err(missing)?;
         let end: Symbol<Step> = pam.get(b"pam_end\0").map_err(missing)?;
         let mut handle = ptr::null_mut();
-        if start(c"login".as_ptr(), answers.user.as_ptr(), &conversation, &mut handle) != SUCCESS {
+        if start(
+            c"login".as_ptr(),
+            answers.user.as_ptr(),
+            &conversation,
+            &mut handle,
+        ) != SUCCESS
+        {
             return Ok(false);
         }
         let result = authenticate(handle, 0);

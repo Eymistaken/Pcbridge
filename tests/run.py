@@ -31,6 +31,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ("test_models", "test_desktop", "test_test_safety")
 #: These read the git checkout, which a package's copy of the tests is not.
 CHECKOUT_ONLY = ("test_english_only", "test_doc_links")
+#: These still run on the Python code. Every other one runs on the Rust program,
+#: through tests/facade. The list only gets shorter (v3).
+PYTHON_ONLY = Path(__file__).with_name("python_only.txt").read_text(encoding="utf-8").split()
 CHUNK = 8           # tests in one process, so one long module cannot hold up the rest
 TIMEOUT = 600
 
@@ -45,6 +48,9 @@ def flat(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
 
 def run_part(module: str, part: int, parts: int) -> int:
     sys.path.insert(0, str(ROOT))
+    if module.rsplit(".", 1)[-1] not in PYTHON_ONLY:
+        sys.path.insert(0, str(ROOT / "tests/facade"))
+        import pcbridge  # noqa: F401  before a module puts the Python code first
     tests = list(flat(unittest.defaultTestLoader.loadTestsFromName(module)))[part::parts]
     result = unittest.TextTestRunner(buffer=False).run(unittest.TestSuite(tests))
     return 0 if result.wasSuccessful() else 1
@@ -78,11 +84,17 @@ def build_once(names: list[str]) -> None:
     each would have rustup install it: those installs break one another. A
     failure is left to the modules, which say what is wrong.
     """
-    uses = ("test_setup_screen", "test_nixos", "integration")
-    if not any(name.startswith(uses) for name in names) or not (ROOT / "rust").is_dir() or not shutil.which("cargo"):
+    if not (ROOT / "rust").is_dir() or not shutil.which("cargo"):
         return
-    subprocess.run(["cargo", "build", "--quiet", "--locked", "-p", "pcbridge-ui"], cwd=ROOT / "rust",
-                   stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    build = ["cargo", "build", "--quiet", "--locked"]
+    modules = {name.split()[-2] if "/" in name else name.split()[-1] for name in names}
+    programs = []
+    if modules - set(PYTHON_ONLY) - set(SCRIPTS):
+        programs.append([*build, "-p", "pcbridge", "--features", "test-harness"])
+    if any(name.startswith(("test_setup_screen", "test_nixos", "integration")) for name in names):
+        programs.append([*build, "-p", "pcbridge-ui"])
+    for argv in programs:
+        subprocess.run(argv, cwd=ROOT / "rust", stdin=subprocess.DEVNULL, capture_output=True, check=False)
 
 
 def environment(home: str) -> dict[str, str]:

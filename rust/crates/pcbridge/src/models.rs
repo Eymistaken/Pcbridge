@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{AgentSpec, Config};
 
@@ -35,7 +35,7 @@ pub fn normalize(text: &str) -> String {
 }
 
 /// What a request came to. With an `error` the job must not start.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resolution {
     pub agent: String,
     pub model: Option<String>,
@@ -86,7 +86,7 @@ fn canonical(spec: &AgentSpec, text: &str) -> Option<String> {
         let efforts = agent_efforts(spec);
         let standard = EFFORTS.iter().map(|effort| (*effort).to_owned());
         let names = standard.chain(efforts).chain(models);
-        names.filter(|name| normalize(name) == key).last()
+        names.filter(|name| normalize(name) == key).next_back()
     };
     let mut alias = spec.aliases.iter().rev();
     match alias.find(|(name, _)| normalize(name) == key) {
@@ -103,7 +103,11 @@ fn enabled_names(cfg: &Config) -> String {
 /// `a, b, c`, or `-` for none.
 pub fn or_dash<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     let names: Vec<&str> = names.into_iter().collect();
-    if names.is_empty() { "-".into() } else { names.join(", ") }
+    if names.is_empty() {
+        "-".into()
+    } else {
+        names.join(", ")
+    }
 }
 
 fn list(names: &[String]) -> String {
@@ -167,8 +171,10 @@ fn pick_agent(cfg: &Config, agent: &str, model: &str) -> Result<String, Resoluti
     let knows = |spec: &AgentSpec| {
         canonical(spec, model).is_some_and(|name| spec.known_models().contains(&name))
     };
-    let hits: Vec<&String> =
-        enabled().filter(|(_, spec)| knows(spec)).map(|(name, _)| name).collect();
+    let hits: Vec<&String> = enabled()
+        .filter(|(_, spec)| knows(spec))
+        .map(|(name, _)| name)
+        .collect();
     if let Some(first) = hits.first() {
         let default = hits.iter().find(|name| **name == &cfg.default_agent);
         return Ok((*default.unwrap_or(first)).clone());
@@ -201,7 +207,9 @@ pub fn resolve(cfg: &Config, agent: &str, model: &str, effort: &str) -> Resoluti
     let refused = |error: String| Resolution::refused(&name, error);
     let Some(spec) = cfg.agents.get(&name) else {
         let names = enabled_names(cfg);
-        return refused(format!("'{name}' is not defined. Available agents: {names}"));
+        return refused(format!(
+            "'{name}' is not defined. Available agents: {names}"
+        ));
     };
     let mut notes = Vec::new();
     if !spec.chooses() {
@@ -211,7 +219,11 @@ pub fn resolve(cfg: &Config, agent: &str, model: &str, effort: &str) -> Resoluti
                  config.toml); the request was ignored."
             ));
         }
-        return Resolution { agent: name, notes, ..Resolution::default() };
+        return Resolution {
+            agent: name,
+            notes,
+            ..Resolution::default()
+        };
     }
 
     let mut chosen = Some(spec.default_model.clone()).filter(|model| !model.is_empty());
@@ -239,7 +251,10 @@ pub fn resolve(cfg: &Config, agent: &str, model: &str, effort: &str) -> Resoluti
             ));
         }
         chosen = Some(known);
-    } else if let Some(model) = chosen.as_ref().filter(|m| spec.restricted_models.contains(m)) {
+    } else if let Some(model) = chosen
+        .as_ref()
+        .filter(|m| spec.restricted_models.contains(m))
+    {
         return refused(format!(
             "Configuration error: the default model of '{name}', '{model}', is restricted. A \
              default can never be a restricted model."
@@ -248,8 +263,12 @@ pub fn resolve(cfg: &Config, agent: &str, model: &str, effort: &str) -> Resoluti
 
     let allowed = spec.efforts_for(chosen.as_deref());
     let mut level = if effort.is_empty() {
-        let own = chosen.as_ref().and_then(|model| spec.model_effort.get(model));
-        let own = own.filter(|effort| !effort.is_empty()).unwrap_or(&spec.default_effort);
+        let own = chosen
+            .as_ref()
+            .and_then(|model| spec.model_effort.get(model));
+        let own = own
+            .filter(|effort| !effort.is_empty())
+            .unwrap_or(&spec.default_effort);
         Some(own.clone()).filter(|effort| !effort.is_empty())
     } else {
         Some(canonical(spec, effort).unwrap_or_else(|| normalize(effort)))
@@ -270,16 +289,25 @@ pub fn resolve(cfg: &Config, agent: &str, model: &str, effort: &str) -> Resoluti
             notes.extend(note);
         }
     }
-    if let (true, Some(model), false, None) =
-        (spec.effort_required_with_model, &chosen, allowed.is_empty(), &level)
-    {
+    if let (true, Some(model), false, None) = (
+        spec.effort_required_with_model,
+        &chosen,
+        allowed.is_empty(),
+        &level,
+    ) {
         return refused(format!(
             "'{name}' needs an effort together with a model, but none could be resolved. Valid \
              levels for '{model}': {}. (The CLI fails a call without effort.)",
             allowed.join(", ")
         ));
     }
-    Resolution { agent: name, model: chosen, effort: level, notes, error: None }
+    Resolution {
+        agent: name,
+        model: chosen,
+        effort: level,
+        notes,
+        error: None,
+    }
 }
 
 /// The choice as the flags of the agent's own program.
@@ -307,7 +335,11 @@ pub fn describe_agent(spec: &AgentSpec) -> Vec<String> {
         let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
         names.join(", ")
     };
-    let own = |model: &str| spec.model_effort.get(model).filter(|effort| !effort.is_empty());
+    let own = |model: &str| {
+        spec.model_effort
+            .get(model)
+            .filter(|effort| !effort.is_empty())
+    };
     let default = Some(&spec.default_model).filter(|model| !model.is_empty());
     let mut line = format!(
         "  - default: `{}`",
@@ -323,8 +355,11 @@ pub fn describe_agent(spec: &AgentSpec) -> Vec<String> {
     }
     for model in &spec.models {
         let efforts = spec.efforts_for(Some(model));
-        let efforts =
-            if efforts.is_empty() { "no effort".into() } else { efforts.join(", ") };
+        let efforts = if efforts.is_empty() {
+            "no effort".into()
+        } else {
+            efforts.join(", ")
+        };
         let default = own(model).map_or(String::new(), |effort| format!(" (default {effort})"));
         out.push(format!("    - `{model}` — effort: {efforts}{default}"));
     }
@@ -333,7 +368,10 @@ pub fn describe_agent(spec: &AgentSpec) -> Vec<String> {
         out.push(format!("  - only when asked for by name: {names}"));
     }
     if !spec.blocked_models.is_empty() {
-        out.push(format!("  - blocked (never chosen): {}", ticks(&spec.blocked_models)));
+        out.push(format!(
+            "  - blocked (never chosen): {}",
+            ticks(&spec.blocked_models)
+        ));
     }
     if spec.effort_required_with_model {
         out.push("  - note: this agent needs an effort whenever a model is given".into());

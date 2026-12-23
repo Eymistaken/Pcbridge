@@ -1,5 +1,5 @@
-//! The files pcbridge installs or shows: the GNOME extension, the units, the
-//! udev rule, the commented config, the skill, the word list.
+//! The files pcbridge installs: the GNOME extension, the units, the udev rule,
+//! the skill. What it only reads itself is compiled in.
 //!
 //! An installation has them in `share/pcbridge` beside `bin`; a checkout has
 //! them where git does.
@@ -9,15 +9,16 @@ use std::io;
 use std::path::PathBuf;
 
 /// The name everything uses, and where a checkout keeps it.
-const ASSETS: [(&str, &str); 8] = [
-    ("gnome-extension", "gnome-extension/pcbridge-gorunur@eymistaken.local"),
+const ASSETS: [(&str, &str); 6] = [
+    (
+        "gnome-extension",
+        "gnome-extension/pcbridge-gorunur@eymistaken.local",
+    ),
     ("cinnamon-applet", "cinnamon-applet/pcbridge@eymistaken"),
     ("systemd", "systemd"),
     ("udev", "packaging/udev"),
     ("modules-load", "packaging/modules-load"),
-    ("config.example.toml", "config.example.toml"),
     ("skills", "skills"),
-    ("data", "pcbridge/data"),
 ];
 
 /// The git checkout this program was built in, if it still runs from there.
@@ -53,12 +54,23 @@ pub fn path(name: &str) -> io::Result<PathBuf> {
     let places: Vec<PathBuf> = places
         .into_iter()
         .flatten()
-        .map(|base| if rest.is_empty() { base } else { base.join(rest) })
+        .map(|base| {
+            if rest.is_empty() {
+                base
+            } else {
+                base.join(rest)
+            }
+        })
         .collect();
     if let Some(found) = places.iter().find(|path| path.exists()) {
         return Ok(found.clone());
     }
-    let places: Vec<String> = places.iter().map(|path| path.display().to_string()).collect();
+    let places: Vec<String> = places
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
     let places = places.join(", ");
-    Err(missing(format!("pcbridge asset {name} is missing; looked in: {places}")))
+    Err(missing(format!(
+        "pcbridge asset {name} is missing; looked in: {places}"
+    )))
 }

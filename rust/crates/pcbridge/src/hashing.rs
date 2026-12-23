@@ -38,7 +38,7 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
 
 fn derive(password: &str, salt: &[u8], (log_n, r, p): (u8, u32, u32)) -> Option<[u8; 32]> {
     // A damaged or planted hash must not ask for gigabytes.
-    if log_n > 20 || u64::from(r) * 128 << log_n > 64 << 20 {
+    if log_n > 20 || (u64::from(r) * 128) << log_n > 64 << 20 {
         return None;
     }
     let mut out = [0; 32];
@@ -100,7 +100,10 @@ pub fn token_digest(token: &str) -> String {
 
 #[must_use]
 pub fn is_token_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `sha256$<hex>`: how the static token is written to config.toml.
@@ -111,7 +114,9 @@ pub fn hash_token(token: &str) -> String {
 
 #[must_use]
 pub fn is_token_hash(value: &str) -> bool {
-    value.strip_prefix(TOKEN_PREFIX).is_some_and(is_token_digest)
+    value
+        .strip_prefix(TOKEN_PREFIX)
+        .is_some_and(is_token_digest)
 }
 
 /// Whether `given` matches `stored`: a `sha256$` hash, or a plaintext value.
@@ -130,7 +135,11 @@ pub fn verify_token(given: &str, stored: &str) -> bool {
 #[must_use]
 pub fn is_hashed(key: &str, value: &str) -> bool {
     value.is_empty()
-        || if key == "password" { is_password_hash(value) } else { is_token_hash(value) }
+        || if key == "password" {
+            is_password_hash(value)
+        } else {
+            is_token_hash(value)
+        }
 }
 
 /// The stored form of a new `[auth] password` or `static_token` value.
@@ -155,7 +164,12 @@ pub fn plaintext_keys(text: &str) -> Vec<String> {
         return Vec::new();
     };
     let plain = |key: &&str| auth_value(&doc, key).is_some_and(|value| !is_hashed(key, &value));
-    SECRET_KEYS.iter().copied().filter(plain).map(String::from).collect()
+    SECRET_KEYS
+        .iter()
+        .copied()
+        .filter(plain)
+        .map(String::from)
+        .collect()
 }
 
 /// Replace the plaintext secrets of `[auth]` with their hashes; comments and
@@ -171,11 +185,13 @@ pub fn harden_text(text: &str, reuse: Option<&str>) -> (String, Vec<String>) {
     let old = reuse.and_then(|text| text.parse::<DocumentMut>().ok());
     for key in &keys {
         let plain = auth_value(&doc, key).unwrap_or_default();
-        let matches = if key == "password" { verify_password } else { verify_token };
+        let matches = if key == "password" {
+            verify_password
+        } else {
+            verify_token
+        };
         let old = old.as_ref().and_then(|old| auth_value(old, key));
-        let kept = old.filter(|old| {
-            !old.is_empty() && is_hashed(key, old) && matches(&plain, old)
-        });
+        let kept = old.filter(|old| !old.is_empty() && is_hashed(key, old) && matches(&plain, old));
         let new = kept.unwrap_or_else(|| hash_secret(key, &plain));
         replace(&mut doc, key, new);
     }
@@ -187,8 +203,12 @@ pub fn harden_text(text: &str, reuse: Option<&str>) -> (String, Vec<String>) {
 
 /// Put a value where the old one is, with the comment beside it.
 fn replace(doc: &mut DocumentMut, key: &str, new: String) {
-    let auth = doc.get_mut("auth").and_then(|auth| auth.as_table_like_mut());
-    let old = auth.and_then(|auth| auth.get_mut(key)).and_then(|item| item.as_value_mut());
+    let auth = doc
+        .get_mut("auth")
+        .and_then(|auth| auth.as_table_like_mut());
+    let old = auth
+        .and_then(|auth| auth.get_mut(key))
+        .and_then(|item| item.as_value_mut());
     if let Some(old) = old {
         let mut new = Value::from(new);
         *new.decor_mut() = old.decor().clone();

@@ -32,3 +32,10 @@ x11rb = { version = "0.13.2", default-features = false, features = ["randr", "sc
 zbus = "5.13"
 # Builds its own copy of the C library: needs a C compiler, links nothing.
 zstd = { version = "0.14.2", default-features = false }
+
+# A password check takes 50 ms with this and 2 s without.
+[profile.dev.package]
+pbkdf2.opt-level = 3
+salsa20.opt-level = 3
+scrypt.opt-level = 3
+sha2.opt-level = 3

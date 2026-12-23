@@ -34,7 +34,9 @@ fn version(path: &Path) -> Vec<u64> {
     numbers.filter_map(|number| number.parse().ok()).collect()
 }
 
-fn nvm() -> Vec<PathBuf> {
+/// The `bin` folders of nvm's node versions, the current one first.
+#[must_use]
+pub fn nvm_folders() -> Vec<PathBuf> {
     let root = env::var_os("NVM_DIR").filter(|root| !root.is_empty());
     let root = root.map_or_else(|| paths::home().join(".nvm"), PathBuf::from);
     let versions = fs::read_dir(root.join("versions/node"));
@@ -72,7 +74,7 @@ pub fn find(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     which(name, path).or_else(|| {
         let known = WELL_KNOWN.iter().map(|folder| home_expanded(folder));
         known
-            .chain(nvm())
+            .chain(nvm_folders())
             .map(|folder| folder.join(name))
             .find(|candidate| is_executable(candidate))
     })

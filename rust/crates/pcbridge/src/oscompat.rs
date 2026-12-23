@@ -44,6 +44,12 @@ pub fn private_problem(path: &Path) -> Option<String> {
     (mode & 0o077 != 0).then(|| format!("mode {mode:o}"))
 }
 
+/// Whether this user owns `path` itself, not what a link points to.
+#[must_use]
+pub fn is_mine(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|info| info.uid() == uid())
+}
+
 /// Write a private file whole: a reader sees the old one or the new one, and
 /// a full disk leaves the old one.
 pub fn write_private(path: &Path, text: &str) -> io::Result<()> {

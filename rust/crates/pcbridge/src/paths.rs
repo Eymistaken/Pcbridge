@@ -128,7 +128,9 @@ pub fn expand_vars(text: &str) -> String {
         out.push_str(&rest[..at]);
         let after = &rest[at + 1..];
         let (name, length) = if let Some(braced) = after.strip_prefix('{') {
-            braced.find('}').map_or(("", 0), |end| (&braced[..end], end + 2))
+            braced
+                .find('}')
+                .map_or(("", 0), |end| (&braced[..end], end + 2))
         } else {
             let word = |c: char| c.is_alphanumeric() || c == '_';
             let end = after.find(|c| !word(c)).unwrap_or(after.len());
