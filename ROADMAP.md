@@ -53,9 +53,9 @@ here, not by moving sections.
    *Decided against*.
 9. **Screen recording.** So that an agent can see motion and not only
    still screenshots. ~~R: remove Windows~~ (done 2026-12-12), ~~V0:
-   measure~~ (done 2026-12-12), V1-V4 (GNOME) reviewed and pushed; V5
-   (KDE, Hyprland and X11, polled) is committed and waits for the managing
-   session's review. The goal, the state, what was learned and the open
+   measure~~ (done 2026-12-12), ~~V1-V5~~ (shipped in 2.13.0). Left: the
+   live checks in [REMAINING_TESTS.md](REMAINING_TESTS.md). The goal, the
+   state, what was learned and the open
    decisions are in
    *Optional: screen recording*; the stages and their rules are in
    [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md).
@@ -518,6 +518,10 @@ at the machine* checks, batched for a session at the machine.
   (virtio-gpu, two 1280x800 outputs). Done when the Plasma checks
   (`tests/live/kde/check_mcp.py`) pass on a physical machine, with a
   fractional scale and a real lock and unlock.
+- **The tray menu on a real Plasma, Hyprland or Xfce panel.** Lock and Unlock
+  are two items since 2.61.3, so that a click on Lock cannot unlock when the
+  grant ends while the menu is open. Checked in unit tests only. Done when
+  the open menu is seen to change with the grant and Lock locks.
 - **Hyprland on physical hardware.** The two-output VM acceptance results
   are in [measured facts](docs/dev/measured-facts.md#hyprland-release-scope-and-limits).
   Check a real mirrored connector, monitor hotplug, fractional scale,
@@ -621,9 +625,14 @@ at the machine* checks, batched for a session at the machine.
   headless extension smoke and joins `shell-version`.
 - **An AUR package.** `packaging/arch/PKGBUILD` builds from a checkout;
   publishing needs a `-git` or release-tarball variant and an AUR account.
-- **A frame around the screen on Plasma.** The grant shows as a lasting
-  notification there; a KWin effect or a layer-shell overlay could draw the
-  GNOME frame's equivalent.
+- ~~**A frame around the screen on Plasma.**~~ Done (2.50.0): the native
+  helper draws it as layer-shell strips for every grant.
+- **Package tests before a tag.** `package.yml` runs on a push only when the
+  packaging changes, and it runs the tests without the source tree. A test
+  that reads a file outside the package passes CI and fails only at the
+  release (2.61.2 was tagged and never published because of one). Until then
+  run `gh workflow run package.yml --ref main` and wait for green before
+  tagging. Done when a push that changes `tests/` runs one package job.
 - **A lock shortcut on Plasma out of the box.** `pcbridge-lock.desktop` is
   installed with no shortcut, like the GNOME one; binding one needs
   kglobalaccel (`X-KDE-Shortcuts`), which was not measured.
@@ -655,8 +664,24 @@ Kept so the same idea is not proposed again without a new reason.
 
 ## New ideas
 
-Notes from driving an Arch Linux VM in GNOME Boxes (installing Hyprland and
-Caelestia through the VM window). Not yet triaged.
+Ideas, requests and bugs that are not being worked on yet; a new one goes
+here first, with what would prove it done.
+
+- **The `pcbridge` title opens Home** (2026-12-23). The name at the left of
+  the terminal UI's header looks like a button, but a click on it does
+  nothing. Done when a click on it opens Home from every tab and page, also
+  while it says that pcbridge is not running, and it shows on hover that it
+  can be clicked.
+- **Version 3: pcbridge in Rust** (2026-12-23, started by a contributor).
+  The Python code moves to Rust on a branch of its own, and `main` stays as
+  it is until the maintainer decides to merge. No test is deleted to make it
+  pass: the Python tests are connected to the Rust programs instead. Done
+  when every suite and every package is green on the branch, an upgrade from
+  2.x keeps the config, the sign-ins and the jobs, and the branch has been
+  reviewed before the merge.
+
+From driving an Arch Linux VM in GNOME Boxes (installing Hyprland and
+Caelestia through the VM window), not yet triaged:
 
 - **Focus tracking misreads a VM window that grabs the keyboard.** With the
   Boxes window in front and holding the keyboard grab, the focused window was
