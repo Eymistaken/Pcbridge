@@ -253,8 +253,11 @@ class JobsPane(Pane):
         """Show one job (Home's running jobs open it here)."""
         self.selected = job_id
         self.detail = None
-        self.filter = "all" if not any(j["id"] == job_id and j.get("status") == "running"
-                                       for j in self.jobs) else self.filter
+        if all(j["id"] != job_id for j in self.visible()):
+            # Only a job the filter hides changes it, and the picker says so.
+            self.filter = "all"
+            picker = self.query_one("#jobs-filter", Segmented)
+            picker.set_options(picker.options, self.filter)
         self._hide_confirm()
         self.show_detail()
         self.poll()

@@ -85,7 +85,7 @@ Our own colors for accents and states; the background is
 
 | Token | Hex | Used for |
 |---|---|---|
-| accent | `#8ebaf4` | the open tab, links, the chosen segment, focus; the blue of the logo's glow |
+| accent | `#8ebaf4` | the open tab, links, the chosen segment, focus; the logo's blue |
 | working | `#8ebaf4` | a running job: the same blue |
 | ok | `#8bc997` | healthy, connected, done, a switch that is on |
 | warning | `#dbb970` | unlocked, tunnel open, restart due, doctor warnings |
@@ -141,26 +141,24 @@ change applies (`RESTART_NONE`, `RESTART_DAEMON`, `RESTART_CLIENTS`).
 
 ### The logo
 
-**The wordmark**, on Home, when the terminal has at least 64 columns and 28
+**The wordmark**, on Home, when the terminal has at least 72 columns and 28
 rows; in a smaller one the space goes to the content. It is drawn with half
 blocks (`▀`): one cell holds two pixels stacked, the upper half in the
 cell's foreground color and the lower half in its background color, so a
 pixel is close to square.
 
-The letters are Geist Bold, drawn to 56 x 12 pixels with 16 levels of ink a
-pixel (`logo.WORD`, one hex digit each), so their curves are smooth. With
-the room its glow needs the logo takes **66 columns x 9 rows**. A soft gray
-gradient runs from light at the left to darker at the right, and a state
-tints it.
+The letters are drawn by hand on 63 x 14 pixels (`logo.WORD`) with strokes 2
+pixels wide, and every pixel is on or off. Smoothed letters and a blurred
+glow behind them were tried until 2.61.0: at this size a half-lit pixel is a
+gray square, so the word looked blurred and the glow blotchy. The logo takes
+**63 columns x 9 rows**.
 
-**The glow** is the letters blurred (a Gaussian of 2 pixels) in the state's
-color, blended over the terminal's own background; it fades to nothing
-before the canvas ends, so there is no box. Without an answer to OSC 11 the
-background is unknown and nothing is drawn around the letters.
+**The state is the letters' color**, a gradient from light at the left to
+stronger at the right:
 
-| State | Glow |
+| State | Letters |
 |---|---|
-| idle | none |
+| idle | gray |
 | a job runs | blue, breathing (3.6 s a breath) |
 | a tool is used | blue, weaker and still |
 | the last call failed | red, for 60 s |
@@ -318,10 +316,9 @@ cargo.
 
 ## Facts behind it
 
-- The glow's base: the UI asks the terminal for its background (OSC 11)
-  before Textual starts and blends over the answer; without one the logo has
-  no glow. Over a fixed `#1b1b1b` every glow cell showed as a dark halo on a
-  colored terminal background.
+- What fades (the logo when it lifts off, setup's stars) fades into the
+  terminal's own background: the UI asks for it (OSC 11) before Textual
+  starts. Without an answer it takes `#1b1b1b`.
 - The int bounds are `settings.BOUNDS`, only what `config.py` enforces,
   each checked against the loader by `test_settings_bounds.py`.
 - The panel icon is the GNOME extension's own GSettings key

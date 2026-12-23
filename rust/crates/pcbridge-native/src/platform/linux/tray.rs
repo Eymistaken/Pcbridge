@@ -29,9 +29,12 @@ const SIZES: [i32; 4] = [22, 32, 44, 64];
 const ROOT: i32 = 0;
 const STATE: i32 = 1;
 const SEPARATOR: i32 = 2;
-const TOGGLE: i32 = 3;
-const OPEN: i32 = 4;
-const ITEMS: [i32; 4] = [STATE, SEPARATOR, TOGGLE, OPEN];
+/// Two items, one of them shown: a click means what the menu said, also when
+/// the grant ended while the menu was open.
+const LOCK: i32 = 3;
+const UNLOCK: i32 = 4;
+const OPEN: i32 = 5;
+const ITEMS: [i32; 5] = [STATE, SEPARATOR, LOCK, UNLOCK, OPEN];
 
 /// What the icon and the menu show.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -89,8 +92,8 @@ impl View {
     pub const fn action(self, item: i32) -> Option<&'static str> {
         match item {
             OPEN => Some("open"),
-            TOGGLE if self.unlocked => Some("lock"),
-            TOGGLE if self.control => Some("unlock"),
+            LOCK => Some("lock"),
+            UNLOCK if self.control && !self.unlocked => Some("unlock"),
             _ => None,
         }
     }
@@ -108,14 +111,13 @@ impl View {
             SEPARATOR => {
                 out.insert("type".into(), Value::from("separator"));
             }
-            TOGGLE => {
-                let label = if self.unlocked {
-                    "Lock desktop control"
-                } else {
-                    "Unlock desktop control"
-                };
-                out.insert("label".into(), Value::from(label));
-                let usable = self.action(TOGGLE).is_some();
+            LOCK => {
+                out.insert("label".into(), Value::from("Lock desktop control"));
+                out.insert("visible".into(), Value::from(self.unlocked));
+            }
+            UNLOCK => {
+                out.insert("label".into(), Value::from("Unlock desktop control"));
+                let usable = self.action(UNLOCK).is_some();
                 out.insert("visible".into(), Value::from(usable));
             }
             OPEN => {
@@ -429,9 +431,16 @@ mod tests {
             jobs: 2,
             ..locked
         };
-        assert_eq!(locked.action(TOGGLE), Some("unlock"));
-        assert_eq!(unlocked.action(TOGGLE), Some("lock"));
-        assert_eq!(View::default().action(TOGGLE), None);
+        assert_eq!(locked.action(UNLOCK), Some("unlock"));
+        assert_eq!(View::default().action(UNLOCK), None);
+        // The menu was opened before the grant ended, or before it began.
+        assert_eq!(locked.action(LOCK), Some("lock"));
+        assert_eq!(unlocked.action(UNLOCK), None);
+        for view in [locked, unlocked, View::default()] {
+            let shown = |item| view.properties(item)["visible"] == Value::from(true);
+            assert_eq!(shown(LOCK), view.unlocked);
+            assert_eq!(shown(UNLOCK), view.control && !view.unlocked);
+        }
         assert_eq!(locked.action(OPEN), Some("open"));
         assert_eq!(locked.action(STATE), None);
         assert_eq!(locked.text(), "Desktop control is locked");

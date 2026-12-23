@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.61.2 - 2026-12-23
+
+### Fixed
+
+- **The Jobs filter stays where you put it.** Picking a finished job switched
+  the list to every job while the filter still said Recent, and a click on
+  Recent did nothing. The filter now changes only when it hides the job that
+  is opened, and it says so.
+- **"Lock desktop control" in the tray menu always locks** (KDE Plasma,
+  Hyprland and Xfce). When desktop control ran out while the menu was open, a
+  click on it could unlock desktop control again.
+
+## 2.61.1 - 2026-12-23
+
+### Fixed
+
+- **The logo is sharp.** Its letters had gray, half-lit edges and a blotchy
+  glow behind them, so it looked blurred and broken. They are now drawn with
+  whole pixels, on Home and in setup, and their color says what pcbridge is
+  doing: gray when idle, blue while something runs, red after an error.
+
 ## 2.61.0 - 2026-12-23
 
 ### Changed

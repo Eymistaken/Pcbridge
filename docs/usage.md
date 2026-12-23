@@ -333,11 +333,12 @@ usable down to about 50 x 20.
   `unlock_max_minutes` ceiling), and while it is unlocked starts the clock
   over. `l` locks at once but asks before it unlocks.
 - **1 Home**: the connected apps, remote access and health, each a row that
-  opens more; the running jobs and the last actions. The logo glows blue
-  while a job runs or a tool is used, red for a minute after a call failed.
+  opens more; the running jobs and the last actions. The logo is blue while
+  a job runs or a tool is used, red for a minute after a call failed.
   **Health** lists what `pcbridge doctor` found, with **Fix** where it can
-  repair it (in the terminal, when it has to ask you something). When a newer release is out the logo
-  turns into a green arrow; a click or `u` updates.
+  repair it (in the terminal, when it has to ask you something). When a
+  newer release is out the logo turns into a green arrow; a click or `u`
+  updates.
 - **2 Jobs**: recent, running or all jobs, and the selected job's live
   output. **Cancel** asks and keeps the output so far.
 - **3 Connections**

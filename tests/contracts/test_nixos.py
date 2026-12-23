@@ -356,9 +356,11 @@ class SetupStepTests(unittest.TestCase):
     def setUp(self) -> None:
         # A machine where a person has to add the lines, unless a test says otherwise.
         self.reason = "this system is built from a flake"
-        patch = mock.patch.object(setupflow, "nixos_config_reason", lambda: self.reason)
-        patch.start()
-        self.addCleanup(patch.stop)
+        # The rule is not there: this computer may have pcbridge's own.
+        for patch in (mock.patch.object(setupflow, "nixos_config_reason", lambda: self.reason),
+                      mock.patch.object(nixos, "UINPUT_RULE", Path("/nowhere/pcbridge-uinput.rules"))):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def context(self) -> setupflow.Context:
         ctx = screen.context()

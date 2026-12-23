@@ -758,7 +758,7 @@ impl Setup {
     }
 
     fn welcome(&self, page: &mut Page<Do>, wide: bool) {
-        let (motion, base) = (self.facts.motion, self.facts.base);
+        let motion = self.facts.motion;
         let millis = self.entered.elapsed().as_millis() as usize;
         let reveal = if motion {
             millis * 60 / 1000
@@ -767,11 +767,11 @@ impl Setup {
         };
         let shown = millis / 100;
         page.columns(
-            if wide { LOGO_WIDTH + 2 } else { 0 },
+            if wide { LOGO_WIDTH + 4 } else { 0 },
             !wide,
             |page| {
                 if wide {
-                    page.draw(LOGO_HEIGHT, |buf, x, y| logo(buf, x, y, base, reveal));
+                    page.draw(LOGO_HEIGHT, |buf, x, y| logo(buf, x, y, reveal));
                 }
                 page.text(span(
                     "Lets your coding agents use this computer: terminals, files, background jobs and, \

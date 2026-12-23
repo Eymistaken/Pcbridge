@@ -308,8 +308,8 @@ class PcbridgeApp(App):
     def __init__(self, backend: Backend | None = None,
                  terminal_background: tuple[int, int, int] | None = None) -> None:
         super().__init__(ansi_color=True)
-        # The terminal's background (OSC 11), when it answered; the logo's
-        # glow blends over it, else over a fixed dark base.
+        # The terminal's background (OSC 11), when it answered; the logo
+        # fades into it, else into a fixed dark gray.
         self.terminal_background = terminal_background
         self.register_theme(THEME)
         self.theme = "pcbridge"
