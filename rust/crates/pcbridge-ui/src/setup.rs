@@ -65,6 +65,8 @@ pub struct Setup {
     at: usize,
     cursor: usize,
     scroll: u16,
+    /// The cursor moved: scroll to it.
+    follow: bool,
     most_scroll: u16,
     copied: bool,
     nixos: Nixos,
@@ -119,6 +121,7 @@ impl Setup {
             at: 0,
             cursor: 0,
             scroll: 0,
+            follow: false,
             most_scroll: 0,
             copied: false,
             nixos: Nixos::default(),
@@ -338,6 +341,7 @@ impl Setup {
                 let count = self.list().len();
                 if count > 0 {
                     self.cursor = (self.cursor + if down { 1 } else { count - 1 }) % count;
+                    self.follow = true;
                 } else {
                     self.scroll_by(if down { 1 } else { -1 });
                 }
@@ -536,6 +540,9 @@ impl Setup {
         let body = Rect::new(gutter, first, area.width - 2 * gutter, button_row - first);
         let mut page = Page::new(body.width);
         let row = self.page(&step, &mut page, wide);
+        if std::mem::take(&mut self.follow) {
+            self.scroll = page.follow(self.scroll, body.height);
+        }
         let (most, hits) = page.show(buf, body, self.scroll);
         self.most_scroll = most;
         self.scroll = self.scroll.min(most);
@@ -814,7 +821,10 @@ impl Setup {
             let mut line = vec![
                 span("  ◆  ", DIM),
                 span(pad(name, 24), TEXT),
-                span(what.clone(), MUTED),
+                span(
+                    cut(what, usize::from(page.width()).saturating_sub(29)),
+                    MUTED,
+                ),
             ];
             if wide && !how.is_empty() {
                 line.push(span(format!("  · {how}"), DIM));
@@ -881,6 +891,9 @@ impl Setup {
                 page.single(span(format!("      {}", item.sub), DIM), back);
             }
             page.click(from, Do::Tick(at));
+            if here {
+                page.cursor = Some((from, page.y));
+            }
         }
     }
 

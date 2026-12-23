@@ -18,6 +18,8 @@ pub struct Page<A> {
     left: u16,
     width: u16,
     pub y: u16,
+    /// The rows of the item the cursor is on.
+    pub cursor: Option<(u16, u16)>,
 }
 
 impl<A: Clone> Page<A> {
@@ -29,6 +31,7 @@ impl<A: Clone> Page<A> {
             left: 0,
             width,
             y: 0,
+            cursor: None,
         }
     }
 
@@ -79,6 +82,14 @@ impl<A: Clone> Page<A> {
     pub fn click(&mut self, from: u16, action: A) {
         let area = Rect::new(self.left, from, self.width, self.y - from);
         self.hits.push((area, action));
+    }
+
+    /// The scroll nearest to `scroll` that shows the cursor's item.
+    #[must_use]
+    pub fn follow(&self, scroll: u16, height: u16) -> u16 {
+        self.cursor.map_or(scroll, |(top, bottom)| {
+            scroll.max(bottom.saturating_sub(height)).min(top)
+        })
     }
 
     /// Two columns side by side, or one under the other when `stacked`.

@@ -533,6 +533,20 @@ class NarrowTests(unittest.TestCase):
         run(body, size=NARROW)
 
 
+    def test_a_page_too_long_scrolls_and_the_cursor_stays_in_sight(self) -> None:
+        async def body(app, pilot):
+            await pilot.press("enter", "enter")
+            self.assertNotIn("❯", flat(app).split("Found on")[0])
+            for name in ("Claude Code", "Codex", "OpenCode"):
+                self.assertRegex(flat(app), rf"❯ \[.\] {name}")
+                await pilot.press("down")
+            self.assertIn("pgdn more", flat(app))
+            await pilot.press("pagedown", "pagedown")
+            self.assertIn("ticked: Claude Code, Codex.", flat(app))
+
+        run(body, size=(64, 17))
+
+
 class SinkTests(unittest.TestCase):
     def test_lines_go_to_the_sink_instead_of_stdout(self) -> None:
         got: list[tuple[str, str]] = []
