@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
+SCENERY_RS = ROOT / "rust/crates/pcbridge-ui/src/scenery.rs"
 sys.path.insert(0, str(ROOT))
 
 from pcbridge.tui import logo as L  # noqa: E402
@@ -29,8 +30,9 @@ class LookTests(unittest.TestCase):
             strips = L.Logo(state, base=BASE)._strips()
             self.assertEqual({s.cell_length for s in strips}, {63})
 
+    @unittest.skipUnless(SCENERY_RS.exists(), "the Rust sources are not in this tree")
     def test_setup_draws_the_same_letters(self) -> None:
-        source = (ROOT / "rust/crates/pcbridge-ui/src/scenery.rs").read_text(encoding="utf-8")
+        source = SCENERY_RS.read_text(encoding="utf-8")
         self.assertIn("".join(f'    "{row}",\n' for row in L.WORD), source)
 
     def test_a_state_colors_the_letters_and_draws_nothing_around_them(self) -> None:
