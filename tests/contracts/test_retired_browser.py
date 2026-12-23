@@ -29,8 +29,11 @@ class RetiredBrowserTests(unittest.TestCase):
         self.record = self.browser / "keeper.json"
 
     def spawn(self, *argv: str) -> subprocess.Popen:
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv])
-        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        # It says so once it is Python: Nix starts it through a wrapper first.
+        proc = subprocess.Popen([sys.executable, "-c", "import time; print(flush=True); time.sleep(60)", *argv],
+                                stdout=subprocess.PIPE)
+        self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdout.close()))
+        proc.stdout.readline()
         self.record.write_text(json.dumps({"keeper_pid": proc.pid, "browser_pid": 1}))
         return proc
 
