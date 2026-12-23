@@ -12,17 +12,30 @@ runs the daemon in the foreground for debugging.
 
 ## Tests
 
-The suites are plain scripts or unittest; pytest is optional.
-
 ```bash
-./.venv/bin/python tests/test_models.py           # agent resolution and output parsers
-./.venv/bin/python tests/test_desktop.py          # desktop logic, sends NO input
-./.venv/bin/python tests/test_test_safety.py      # the live-test selector's safety
-./.venv/bin/python -m unittest discover -s tests/contracts -t .
-./.venv/bin/python -m unittest discover -s tests/integration -t .
+./.venv/bin/python tests/run.py                 # everything that needs no build: under a minute
+./.venv/bin/python tests/run.py tui settings    # only the modules with these words in their name
+./.venv/bin/python tests/run.py --integration   # a real daemon too (the first run builds the helper)
+(cd rust && cargo test --workspace --locked --no-fail-fast --features pcbridge-native/test-harness)
 for t in gnome-extension/tests/*.js; do gjs -m "$t"; done
-(cd rust && cargo test --workspace --locked --no-fail-fast)
 ```
+
+`tests/run.py` runs every module in processes of its own on every core, with
+a throwaway home, and prints only failures. `--slowest 10` shows where the
+time goes. A single file still runs as plain unittest:
+`python -m unittest tests.contracts.test_relay`.
+
+**How much to run.** While you work, the modules of what you touched. Before
+a push, `tests/run.py --integration` once, and the Rust line when `rust/`
+changed. A change to documents alone needs `tests/run.py english doc_links`.
+There is no need to repeat a suite that passed on the same code: CI runs it
+again on the pull request, and a release runs it inside every package.
+
+| Workflow | When | What |
+|---|---|---|
+| `ci.yml` | pull requests, `main` | every suite on Python 3.12, 3.13 and 3.14, the wheel, the GNOME extension, a headless GNOME and KWin |
+| `native.yml` | the same, when the helper changed | format, clippy, the Rust tests, the release helper on another system |
+| `package.yml` | when the packaging changed, weekly, and for every release | the .deb, Arch and NixOS packages, each with every suite inside |
 
 These non-live suites are hermetic: they do not read your GNOME session,
 your monitors or your config (CI runs them with no session at all). Two
@@ -226,18 +239,18 @@ with it.
 
 Lessons that each cost a red CI run or a bad push once:
 
-- **Rust:** `cargo fmt --all --check` and
-  `cargo clippy --workspace --all-targets --locked -- -D warnings` in
-  `rust/`, as `native.yml` runs them. The native workflow fails on
+- **Rust:** `cargo fmt --all --check` and `cargo clippy --workspace
+  --all-targets --locked --features pcbridge-native/test-harness -- -D
+  warnings` in `rust/`, as `native.yml` runs them. The native workflow fails on
   formatting alone (2.11.1 needed a formatting-only fix after its tag).
 - **Chain the commit to the guard tests with `&&`, never `;`**, so a
   failing test stops the commit. A stage was pushed once with a failing
   English-only guard.
 - **Scan for secrets:** `config.toml` is not tracked, and neither your
   password nor your static token appears in `git diff`.
-- **Known flaky job:** *headless KWin smoke (experimental)* fails now and
-  then; a rerun has passed each time. Anything else that fails is a real
-  failure.
+- **A red job is a real failure.** The headless KWin job was red for weeks
+  and was called flaky: KWin crashed whenever it was asked for a screenshot
+  on a runner without a GPU. The job no longer asks there.
 - **Documents:** a new or moved Markdown file goes into
   [docs/README.md](../README.md), and `test_doc_links.py` must pass.
 

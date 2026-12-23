@@ -1647,6 +1647,32 @@ profile to hiding the window on each desktop, are in this file at tag
 Measured 2026-09-23 in the Arch VM, Plasma 6.7.5 on Wayland, with the
 probes in `tests/live/kde/`.
 
+- **The frame and the tray icon in a virtual KWin** (2026-12-23, NixOS, KWin
+  6.6.6 with `--virtual` under its own D-Bus and runtime directory, no system
+  bus; no input sent, only the virtual screen captured).
+  - **KWin takes a layer surface with an unknown namespace for a normal
+    window**, so effects draw on it: `kde-rounded-corners` gave each of the
+    four strips round corners and a white outline. With the namespace
+    `on-screen-display` it draws nothing, and the strips stay on the overlay
+    layer, above a full-screen window.
+  - Two 1280x720 monitors: 8 strips, ready in 0.6 s. New strips after the
+    second went to scale 1.5 (0.85 s), moved below the first (1.9 s), was
+    disabled (0.75 s, 4 strips) and enabled again (0.75 s), and after a
+    rotation (2.0 to 2.3 s; the layout is read every 2 s). One process all
+    along.
+  - Locked: not ready after 0.25 s and nothing of it in the picture of the
+    lock screen; back 0.6 s after the unlock. Revoked: gone in 0.55 s. A 3 s
+    grant: gone 3.5 s after it opened.
+  - KWin's own hit test (`workspace.windowAt`) finds the full-screen window
+    under the strips at all four edges, so clicks pass through.
+  - Frame times: 16.8 ms (median) while it fades, 50 ms while it breathes;
+    before, 50 and 250. At 2560x1440 the breathing costs KWin 2.1 % and the
+    helper 4.5 % of one core (KWin: 0.0 % without the frame).
+  - Tray, with a real `kded6` and `plasmashell`: registered in 1.1 s; other
+    colors for a running job and an unlock within 0.9 s; still there after
+    `plasmashell --replace`; registered again 1.1 s after `kded6` restarted;
+    `Activate` opened the terminal UI in Konsole. The panel itself was not
+    drawn in that session, so the colors were read over D-Bus.
 - **The grant's frame and the tray icon on a physical Plasma machine**
   (2026-12-22, NixOS, Plasma 6.6.6 on Wayland, one 2560x1440 output at scale
   1; a throwaway daemon, no input sent, no screen captured). KWin accepts the
@@ -2837,3 +2863,22 @@ guard in the code (the guards limit damage, they do not make it impossible):
   that may reach it calls `ready()` first. With it, 3 of 3 fresh runs were
   clean (`tests/contracts/test_tui_imports.py`). The daemon and the CLI
   import on one thread and are not affected.
+
+## The test suites
+
+Measured 2026-12-23, 1,335 unit and contract tests.
+
+- One after another they take 292 s of CPU time; on GitHub's four-core
+  runners that was 315 to 386 s a job, and 285 to 437 s inside each package.
+  With `tests/run.py`: 23 to 31 s on 24 cores, 107 s on four.
+- Most of it is waiting for terminal screens to settle, about 0.3 s of work
+  a screen, so more processes help more than faster tests.
+- Every push ran them in up to 10 jobs, and a release about 40 times (branch,
+  `main`, tag and package workflows). The 313 Rust tests ran twice a push:
+  the `test-harness` build's 354 include all of them.
+- `tomlkit` takes 80 ms to parse the commented example config. It did so at
+  every settings load and twice per save; the help texts are cached now and
+  secrets are looked for with `tomllib`.
+- A daemon takes itself for a systemd service when `INVOCATION_ID` is set,
+  and starts jobs in scopes; a runner started by systemd passes it on, so
+  `tests/run.py` removes it.

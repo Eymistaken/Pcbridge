@@ -137,7 +137,7 @@ def summary_of(event: str, d: dict[str, Any]) -> str:
     """A short, content-free summary from the entry's own fields."""
     if "reason" in d and result_of(event, d) == "refused":
         # Without the code in front of it: `USER_ACTIVE: the keyboard ...`.
-        return _short(re.sub(r"^[A-Z][A-Z_]+: ", "", str(d["reason"])))
+        return "· " + _short(re.sub(r"^[A-Z][A-Z_]+: ", "", str(d["reason"])))
     if "error" in d:
         return _short(d["error"])
     if event.startswith("shell_run") and "cmd" in d:

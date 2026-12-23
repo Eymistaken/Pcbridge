@@ -20,13 +20,19 @@ The design has to be buildable in the terminal UI as it is:
   wraps, a table gives its space to one column (`widgets.FitTable`), and a
   picker that does not fit becomes `‹ choice ›` (`widgets.Segmented`). Check
   a changed screen at 120 x 38, 80 x 24 and 50 x 20.
-- **Show what a person acts on.** One place per fact: desktop control is in
-  the bar, so no page repeats it. A detail opens when it is asked for. A
+- **Show what a person acts on, once.** Desktop control is in the bar, so no
+  page repeats it; a running job is under Running, so no line above it says
+  that an agent works; a switch shows on or off, so no word beside it does;
+  a key that stands on a visible button is not in the footer. A detail opens
+  when it is asked for. A
   number nobody acts on (a pid, a count, a path) stays in `pcbridge status`
   or `pcbridge doctor`.
 - **Plain words.** "Remote access", not "tunnel"; a setting's name says what
   it does, its key is only in All settings.
-- Mouse and keyboard both work everywhere; every action has a key.
+- Mouse and keyboard both work everywhere; every action has a key. A click
+  on a setting's words turns its switch too.
+- **What moves, moves smoothly:** 30 frames a second for the logo, 10 for a
+  spinner, and nothing runs a timer while it rests.
 - Slow work (lock, unlock, restart, status, doctor) stays in worker
   threads, so the screen never freezes.
 - The grant and daemon safety behavior do not change: unlocking still
@@ -43,9 +49,10 @@ The design has to be buildable in the terminal UI as it is:
 
 1. **The header**, on the terminal's own background: a filled strip looked
    like another program's. Left: `pcbridge`, or `✕ pcbridge is not running`
-   (error), then the tabs. Right: `↑ Update to X` while a release is
-   offered, `◉ Remote on` (warning) while the tunnel is open, and `◆ Locked`
-   with `Unlock 15 min` (a default button) and `▾`, or `◇ Unlocked 14:52` with `Lock l`
+   (error; not on Home, which has a row for it), then the tabs. Right:
+   `↑ Update to X` while a release is offered, `◉ Remote on` (warning) while
+   the tunnel is open (not on Home either), and `◆ Locked`
+   with `Unlock 15 min l` (a default button) and `▾`, or `◇ Unlocked 14:52` with `Lock l`
    (danger) and `▾`. The `▾` opens the durations (5 min, 15 min, 30 min,
    1 h, 2 h (max), stopping at `unlock_max_minutes`); a pick acts at once,
    and while it is unlocked starts the clock over. With desktop control off
@@ -115,13 +122,13 @@ for a row action (`Revoke`, red text, no background).
 `pcbridge/settings.py` already knows each setting's kind; the screen uses
 it.
 
-- **bool:** Textual's own `Switch` on one row. On: the slider sits right, in
-  ok green. Off: left, in gray. Space toggles.
-- **choice:** a segmented picker on one row, the chosen segment bold in
-  accent on the selection color; `‹ choice ›` where the row is too narrow. `←` `→`
+- **bool:** `On  ━━━●` in ok green, `Off ●━━━` in gray (`widgets.Switch`; a
+  table draws the same with `switch_text`). The knob slides. Space or a click
+  toggles.
+- **choice:** a segmented picker: one dark track, the chosen segment raised
+  and bold; `‹ choice ›` where the row is too narrow. `←` `→`
   move.
-- **int:** `− 90 s +`, the value right-aligned in an input-colored cell,
-  with the unit; `+` `−` step, digits type. The allowed range is printed
+- **int:** `− 90 s +` as one dark track, the value bold, with the unit; `+` `−` step, digits type. The allowed range is printed
   under it (`default 90 s · 10 s to 600 s`). The bounds come from the
   settings schema; where the schema has none, none is
   shown.
@@ -135,93 +142,68 @@ change applies (`RESTART_NONE`, `RESTART_DAEMON`, `RESTART_CLIENTS`).
 ### The logo
 
 **The wordmark**, on Home, when the terminal has at least 64 columns and 28
-rows; in a smaller one the space goes to the content. It is drawn
-with half blocks (`▀` `▄` `█`): one cell holds two pixels stacked,
-the upper half in the cell's foreground color and the lower half in its
-background color, so a pixel is close to square. The letters are a bold
-pixel font, strokes two pixels wide:
+rows; in a smaller one the space goes to the content. It is drawn with half
+blocks (`▀`): one cell holds two pixels stacked, the upper half in the
+cell's foreground color and the lower half in its background color, so a
+pixel is close to square.
 
-```
-p        c        b        r       i   d        g        e
-......   ......   ##....   .....   ##  ....##   ......   ......
-......   ......   ##....   .....   ..  ....##   ......   ......
-#####.   .#####   #####.   ##.##   ##  .#####   .#####   .####.
-##..##   ##....   ##..##   ####.   ##  ##..##   ##..##   ##..##
-##..##   ##....   ##..##   ##...   ##  ##..##   ##..##   ######
-##..##   ##....   ##..##   ##...   ##  ##..##   ##..##   ##....
-#####.   .#####   #####.   ##...   ##  .#####   .#####   .#####
-##....   ......   ......   .....   ..  ......   ....##   ......
-##....   ......   ......   .....   ..  ......   #####.   ......
-```
+The letters are Geist Bold, drawn to 56 x 12 pixels with 16 levels of ink a
+pixel (`logo.WORD`, one hex digit each), so their curves are smooth. With
+the room its glow needs the logo takes **66 columns x 9 rows**. A soft gray
+gradient runs from light at the left to darker at the right, and a state
+tints it.
 
-Rows 0-1 are the ascender, 2-6 the x-height, 7-8 the descender. Letters
-are joined with one empty pixel column: 50 pixels wide, 9 high. With the
-glow margin (3 pixels on every side) the logo takes
-**56 columns × 8 rows**, centered at the top of Home.
+**The glow** is the letters blurred (a Gaussian of 2 pixels) in the state's
+color, blended over the terminal's own background; it fades to nothing
+before the canvas ends, so there is no box. Without an answer to OSC 11 the
+background is unknown and nothing is drawn around the letters.
 
-**Color.** The word is one piece, not split into "pc" and "bridge": a
-soft horizontal gray gradient, light at the left to darker at the right,
-with a slight darkening toward the bottom (mix 16 % toward
-`rgb(78,78,78)` at the last pixel row). The state tints the gray and
-adds a glow:
+| State | Glow |
+|---|---|
+| idle | none |
+| a job runs | blue, breathing (3.6 s a breath) |
+| a tool is used | blue, weaker and still |
+| the last call failed | red, for 60 s |
 
-| State | Letters, left → right | Glow color | Ring alphas (distance 1, 2, 3) |
-|---|---|---|---|
-| idle | `rgb(222,222,222)` → `rgb(128,128,128)` | none | 0, 0, 0 |
-| active | `rgb(232,238,247)` → `rgb(142,160,188)` | `rgb(92,142,214)` | 0.46, 0.24, 0.09 |
-| error | `rgb(247,230,229)` → `rgb(186,140,138)` | `rgb(214,92,90)` | 0.44, 0.22, 0.08 |
+- States ease in and out at 30 frames a second. A breath is drawn once and
+  its frames are used again; an idle logo has no timer.
+- A click sends one band of light across the letters.
+- A newer release morphs the word into a green arrow, which fills from the
+  bottom while the update runs and then lifts off.
+- With `TEXTUAL_ANIMATIONS=none` every change is immediate.
 
-The glow is cell backgrounds: every empty pixel within 3 pixels of a
-letter pixel (Chebyshev distance) takes the glow color at the ring's
-alpha.
-
-- Idle: nothing running. Active: a tool call or a job is running. Error:
-  the last call failed; it clears 60 s after the last error.
-- Under the logo, one line: `Ready` (muted), `● claude is working · 2m 14s`
-  or `● Codex is using screen_capture` (working), `✕ ui_click refused ·
-  12 s ago` (error), or the update's progress.
-- Hover brightens the whole logo a little.
-
-**Click reactions.** Each click plays one reaction, picked at
-random from five, never the same one twice in a row. **While one runs,
-further clicks are ignored**, so a reaction always finishes. It runs at
-about 30 frames per second only while it lasts; an idle logo uses no
-timer. With progress `p` from 0 to 1 and `env = sin(π·p)`:
-
-| Reaction | Length | What changes |
-|---|---|---|
-| pulse | 1.2 s | ring alphas × (1 + 1.3·env) plus (0.30, 0.16, 0.08)·env, so even idle glows briefly; letters mix 15 %·env toward white |
-| sweep | 1.0 s | a light band crosses the letters left to right: center at `-6 + p·(width+12)` pixels, letters within 4 pixels mix up to 75 % toward white |
-| flow | 1.6 s | the gradient travels: position `t` becomes `tri(t + 2p)`, where `tri` is a triangle wave of period 2, so it ends where it started |
-| wave | 1.3 s | each pixel column moves up or down by `round(sin(x·0.45 − p·3π)·1.4·env)` pixels, a half cell at a time |
-| sparkle | 1.4 s | empty pixels within the glow margin light up at random (about 12 %·env of them each 90 ms), in a light version of the state color |
+The line under it shows only for an error (`✕ Click · ... · refused 12 s
+ago`) and for an update.
 
 ### Home
 
-The logo and its line, then rows with a name, a value and one action:
+The logo, then:
 
 - **pcbridge**, only when something is wrong: not running (`Start`), a newer
   version installed than running (`Load it`), a config that does not load.
-- **Apps** (their names, `Manage ›`), **Remote** (`Off` or `◉ On`, and how
-  many apps are signed in, `Manage ›`).
-- **Health**: `✓ Everything works`, or `▲ 2 warnings` with `Show`, which
-  opens the findings in full with `Fix f` or what to run.
+- A card with three rows, each opening its page: **Apps** (their names),
+  **Remote** (`Off`, or `◉ On` and how many apps are signed in), **Health**
+  (`✓ Everything works`, or `▲ 2 warnings`, which opens the findings in full
+  with `Fix f` or what to run).
 - **Running**, only while a job runs: up to five, each opens Jobs.
-- **Recent**: the last five actions, each opens Activity.
+- **Recent**: the last five actions in words (`Run make test`, `Read
+  /etc/hosts`; `auditlog.TITLES`), each opens Activity.
 
 ### Jobs
 
-`Recent | Running | All`, a table (state, prompt, agent, time, id), and the
-selected job: prompt, a dim line (when, by whom, model, folder), the output
+`Recent | Running | All`, a table (state, prompt, agent, time), and the
+selected job: its prompt when the table had to cut it, a dim line (id, when,
+by whom, model, folder), the output
 following while it runs, `Cancel c`, `Full output o`, `Copy session id`.
 Cancel asks inline. Which agents may run is a setting, so it is in Settings.
 
 ### Connections
 
 - **This computer:** a table (switch, app, state), the ones that are not
-  installed last. The selected app shows what a change would write, from
-  `connect --dry-run`, then `Connect` or `Disconnect space`, `Update u` for
-  an old entry, and after a change the reminder to restart the app.
+  installed last. A word stands beside the switch only for `needs an
+  update` and `not installed`. An app that is off or outdated shows what a
+  change would write, from `connect --dry-run`; `Update u` for an old entry,
+  and after a change the reminder to restart the app.
 - **Remote:** the switch with what it means, the address with `Copy y`, the
   password with `Replace… p`, the tools remote apps get, and the signed-in
   apps, each with `Sign out` that asks inline. How to connect an app shows
@@ -230,8 +212,8 @@ Cancel asks inline. Which agents may run is a setting, so it is in Settings.
 
 ### Activity
 
-- **Actions:** pickers for the kind and the app, a table (time, app, kind,
-  what, result) by day, a page at a time. Enter opens the entry as written.
+- **Actions:** pickers for the kind and the app, a table (time, what, app,
+  and the result when it is not ok) by day, a page at a time. Enter opens the entry as written.
 - **Logs:** `● Live f` or `❚❚ Paused f`, the level, `Find`, and the journal
   in a dark box, wrapped. New lines collect behind a button while paused.
 
@@ -309,13 +291,11 @@ bold title, muted text, buttons right-aligned with their keys.
   `? Help` and `q Quit`, nor leave out the keys that do not fit.
 - The logo renders a `Strip` per row: for each cell, `▀` with the upper
   pixel as foreground and the lower as background. A `set_interval(1/30)`
-  runs only during a reaction.
-- The glow's alpha needs a background to blend against, and the screen's
-  background is `ansi_default`, which Textual cannot read. Blend against a
-  fixed dark base (`#1b1b1b`) and accept slightly visible cells on a
-  light or colored terminal background, or blend against the terminal's
-  background when it can be queried (OSC 11). Decide by trying both on
-  the maintainer's green theme.
+  runs only while something moves.
+- A table swallows a click on a cell. `FitTable.CellClicked` says which row
+  and column it was; `FitTable.Fitted` says that a column got another width.
+- Do not name an attribute or a method as Textual does: `_animate` and
+  `_running` each broke a widget.
 - Slow work stays in workers: status, doctor (and each fix), restart,
   update, lock, unlock, the clients' states, the audit pages, the
   journal.
@@ -323,9 +303,9 @@ bold title, muted text, buttons right-aligned with their keys.
 ## Facts behind it
 
 - The glow's base: the UI asks the terminal for its background (OSC 11)
-  before Textual starts and blends over the answer, falling back to
-  `#1b1b1b` when there is none. Over a fixed `#1b1b1b` every glow cell
-  showed as a dark halo on a colored terminal background.
+  before Textual starts and blends over the answer; without one the logo has
+  no glow. Over a fixed `#1b1b1b` every glow cell showed as a dark halo on a
+  colored terminal background.
 - The int bounds are `settings.BOUNDS`, only what `config.py` enforces,
   each checked against the loader by `test_settings_bounds.py`.
 - The panel icon is the GNOME extension's own GSettings key

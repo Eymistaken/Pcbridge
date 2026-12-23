@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The frame around the screen is smooth.** Its light falls off without
+  bands, the corners have no seams, and it fades at the screen's rate instead
+  of in visible steps (KDE Plasma, Hyprland, Cinnamon and Xfce).
+- **The terminal UI has a new logo and new controls.** Switches, pickers,
+  numbers and check boxes look like what they are, a click on a setting's
+  words turns its switch, and animations run at 30 frames a second.
+- **Nothing is said twice.** Home no longer says that an agent works above
+  the job that shows it; Jobs, Connections and Activity lost columns and
+  buttons that repeated what stood beside them; the footer leaves out keys
+  that are on a visible button. Actions read as words: `Run make test`.
+- The README starts with what pcbridge does and how to install it; what
+  only developers need moved into the documents.
+- `tests/run.py` runs the test suites on every core: under a minute instead
+  of five to six.
+
+### Fixed
+
+- **On KDE Plasma, window effects drew corners and an outline on each part of
+  the frame** (seen with kde-rounded-corners).
+- A click on an app's switch in Connections and on `Sign out` in Remote did
+  nothing.
+- Opening a settings page was slow: the commented example config was parsed
+  again each time.
+- A native helper that crashed could stay in the list `pcbridge doctor`
+  reads until the next request.
+
 ## 2.50.0 - 2026-12-22
 
 The number jumps from 2.13 because this release is halfway to a new

@@ -89,15 +89,6 @@ VMs, not against this machine's monitors.
 - If no safe, reversible way exists, run it in a nested or headless
   mutter with virtual monitors instead, and say so.
 
-## 5. The two fixed TUI tests in CI
-
-The timing-dependent logo test in `tests/contracts/test_tui_overview.py`
-and `test_tui_jobs` (which failed across midnight) were fixed with a
-frozen clock in 2.13.0. Locally the logo test passed 100 runs and 30 under
-CPU load, and the jobs test passed 10 under load. Watch the next CI runs
-(Python 3.13 and the deb ubuntu-24.04 job, where the logo test failed
-before). If they stay green, delete this item.
-
 ## Optional
 
 - Whether Codex, OpenCode and the other clients pass an embedded
@@ -107,11 +98,10 @@ before). If they stay green, delete this item.
 ## The frame and the tray icon on KDE Plasma (after 2.13.0)
 
 The frame, its end on a lock and the tray menu passed on one physical
-Plasma 6.6.6 machine (measured facts, *KDE Plasma*). Still open:
+Plasma 6.6.6 machine. Two monitors, a fractional scale, moving, unplugging
+and rotating one, the lock screen, expiry, the edges, KWin's cost, and the
+tray icon's colors, restarts and click passed in a virtual KWin 6.6.6
+(measured facts, *KDE Plasma*). Still open, each on real hardware or a VM:
 
-- The frame with two monitors, with a fractional scale, after moving or
-  unplugging a monitor, after locking and unlocking the screen, and on
-  expiry; clicks at the screen's edges reach the window below.
-- The tray icon after `plasmashell --replace`, its color while a job runs,
-  and a real click opening the terminal UI. Hyprland with waybar, and Xfce.
-- What the frame costs KWin while a grant is open.
+- The frame on two physical monitors.
+- The tray icon on Hyprland with waybar, and on Xfce.

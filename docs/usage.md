@@ -332,17 +332,17 @@ usable down to about 50 x 20.
   **Unlock** unlocks at once; its `▾` picks another duration (5 min to the
   `unlock_max_minutes` ceiling), and while it is unlocked starts the clock
   over. `l` locks at once but asks before it unlocks.
-- **1 Home**: what pcbridge does right now (the logo glows blue while a job
-  runs or a tool is used, red for a minute after a call failed), the
-  connected apps, remote access, health, the running jobs and the last
-  actions. **Show** beside Health lists what `pcbridge doctor` found, with
-  **Fix** where it can repair it. When a newer release is out the logo
+- **1 Home**: the connected apps, remote access and health, each a row that
+  opens more; the running jobs and the last actions. The logo glows blue
+  while a job runs or a tool is used, red for a minute after a call failed.
+  **Health** lists what `pcbridge doctor` found, with **Fix** where it can
+  repair it. When a newer release is out the logo
   turns into a green arrow; a click or `u` updates.
-- **2 Jobs**: recent, running or all jobs; the selected job's prompt and
-  live output. **Cancel** asks and keeps the output so far.
+- **2 Jobs**: recent, running or all jobs, and the selected job's live
+  output. **Cancel** asks and keeps the output so far.
 - **3 Connections**
-  - *This computer*: a switch per app, what the change writes before it is
-    written, and **Update** for an entry that starts an old pcbridge.
+  - *This computer*: a switch per app (space, or a click on it), what turning
+    one on writes before it is written, and **Update** for an entry that starts an old pcbridge.
   - *Remote*: the tunnel's switch (opening asks: it exposes the machine),
     the address with **Copy**, the password, the tools remote apps get, and
     the signed-in apps with **Sign out**. **Replace…** asks for your login

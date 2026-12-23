@@ -1,21 +1,10 @@
 # Installing pcbridge
 
-Supported: GNOME Shell 46 or 50, KDE Plasma 6, or Hyprland 0.56.2 on
-Wayland, and Cinnamon or Xfce on X11. Hyprland validation is from an
-isolated Arch VM; physical hardware remains untested. Cinnamon and Xfce
-were checked in VMs: Debian 13 (Cinnamon 6.4, Xfce 4.20) and Debian 12
-(Cinnamon 5.6, Xfce 4.18, standing in for Pardus 23), and Cinnamon 6.0 in
-a Linux Mint 21.3 live session. X11 is a weaker security model; read
-[security.md](security.md) before turning desktop control on there.
-Distributions: the Debian family (Ubuntu 24.04, Zorin OS 18, Debian 12 and
-13, Linux Mint 21; Ubuntu 26.04 builds and installs in CI) and Arch Linux.
-Python 3.12 or newer (the install script offers one when the system's is
-older). GNOME 47-49 are expected to work and are untested;
-`system_capabilities` says so when it sees one. GNOME or Plasma on X11,
-Cinnamon's experimental Wayland session, Plasma 5 and other desktops are
-not supported for the desktop tools (they refuse and say why); the shell,
-file, tmux and agent tools work anywhere, and the install script sets them
-up there too.
+The desktop tools work on GNOME, KDE Plasma 6 and Hyprland on Wayland, and
+on Cinnamon and Xfce on X11; [Supported systems](#supported-systems) has the
+versions. Elsewhere they refuse and say why, and the shell, file, tmux and
+agent tools still work. Python 3.12 or newer is needed; the install script
+offers one when the system's is older.
 
 ## 1. Install
 
@@ -212,6 +201,8 @@ a plank per step, from "this pc" to the agents, and every choice is taken
 with the arrow keys, space and Enter, or the mouse. Nothing changes before
 Install.
 
+![The setup screen's welcome: what setup found on this computer](images/setup-welcome.png)
+
 1. **Welcome** shows what setup found: the distribution, desktop and
    session, the Python, whether desktop control can work here, and the MCP
    clients on the computer.
@@ -227,6 +218,9 @@ Install.
    When a package needs sudo, the screen hands the terminal back for the
    password (`sudo -v`) and comes back after it, so pcbridge never sees the
    password; the package manager then runs without a terminal.
+
+   ![The install step: one row per step, each with its time and result](images/setup-install.png)
+
 6. **Shell PATH**, only when `~/.local/bin` is not on `PATH` (Arch, for
    example): setup says why and offers to add one line to the file of your
    login shell (`~/.bashrc`, `~/.zshrc`, or a `fish_add_path` file in
@@ -236,6 +230,8 @@ Install.
    `pcbridge` to check and change things, that desktop control is on and
    `pcbridge` turns it off, where remote access is turned on, and anything
    left to do by hand.
+
+   ![The last screen: the connected clients and the next steps](images/setup-ready.png)
 
 `TEXTUAL_ANIMATIONS=none` keeps the screen still. `--plain`, `--yes`, a run
 without a terminal and `TERM=dumb` print the steps instead, as described
@@ -442,6 +438,30 @@ The tunnel does not start at login; `pcbridge remote stop` closes it.
 pcbridge doctor
 pcbridge status
 ```
+
+## Supported systems
+
+The Debian family (Ubuntu 24.04 and 26.04, Zorin OS 18, Debian 12 and 13,
+Linux Mint 21), Arch Linux and NixOS. What each was checked with:
+
+| | Status |
+|---|---|
+| Ubuntu 24.04, Zorin OS 18 (GNOME 46, Wayland) | tested daily |
+| Arch Linux, KDE Plasma 6 (Wayland) | tested end to end in a VM; the package builds, installs and passes the suites in CI |
+| Arch Linux, Hyprland 0.56.2 (Wayland) | native desktop control and capture tested in a two-output VM, including a 17-case acceptance cohort; physical hardware is untested |
+| Arch Linux, GNOME 50 (Wayland) | the extension and screen capture tested in a headless shell |
+| NixOS 26.05, KDE Plasma 6.6 (Wayland) | installed through Nix by the install script in a fresh VM; doctor and the MCP desktop checks (capture, input, accessibility, OCR, the grant's Lock now) pass there; the Nix files build in CI on 26.05 and 26.11 |
+| Debian 13, Ubuntu 26.04 | the `.deb` builds, installs and passes the suites in CI |
+| GNOME 47-49 on Wayland | expected to work, untested; `system_capabilities` reports it |
+| Debian 13 and Debian 12 (standing in for Pardus 23), Cinnamon and Xfce on X11 | the desktop checks (capture, input, window focus, lock, idle, grant frame, kill switch) pass through MCP in VMs; X11 is a weaker security model, see [security](security.md) |
+| Linux Mint 21.3, Cinnamon 6.0 on X11 (glibc 2.35) | the same checks pass in the live session |
+| GNOME or Plasma on X11, Plasma 5, other desktops | desktop tools refuse and say why; everything else works |
+| ARM (aarch64) | from a git checkout only; no desktop control, since the native helper is built for x86_64 alone |
+| Python | 3.12, 3.13, 3.14 |
+
+`system_capabilities` says so when it sees a version that is expected to
+work and untested. X11 is a weaker security model; read
+[security.md](security.md) before turning desktop control on there.
 
 ## Architectures
 

@@ -1038,7 +1038,7 @@ class SetupApp(App[str]):
             yield Static("", id="clients-note")
             remote = Text("claude.ai and your phone connect later, through remote access: ", style=C["muted"])
             remote.append("pcbridge", style=C["accent-light"])
-            remote.append(" → Remote.", style=C["muted"])
+            remote.append(" → Connections.", style=C["muted"])
             yield Static(remote)
             yield SkyFill("clients")
             yield self._buttons(Button(key_label("Next", "⏎"), id="go-next-clients", compact=True,
@@ -1717,10 +1717,10 @@ class SetupApp(App[str]):
         step("Type", "pcbridge", "to check and change anything.")
         if self.ctx.found.desktop_supported:
             if self.desktop_enabled():
-                step("Desktop control is on. To turn it off, type", "pcbridge", "→ Desktop.")
+                step("Desktop control is on. Turn it off in", "pcbridge", "→ Settings.")
             else:
-                step("Desktop control is off. To turn it on, type", "pcbridge", "→ Desktop.")
-        step("Remote access for claude.ai and your phone:", "pcbridge", "→ Remote.")
+                step("Desktop control is off. Turn it on in", "pcbridge", "→ Settings.")
+        step("Remote access for claude.ai and your phone:", "pcbridge", "→ Connections.")
         if outcome is not None and not outcome.ready:
             step("See what is missing:", "pcbridge doctor", "")
         if self.path_choice == "yes":

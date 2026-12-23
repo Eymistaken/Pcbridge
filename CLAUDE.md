@@ -82,11 +82,10 @@ Tests, live-test flags and the rules for testing on this desktop:
 [docs/dev/contributing.md](docs/dev/contributing.md). The short version:
 
 ```bash
-./.venv/bin/python tests/test_models.py
-./.venv/bin/python tests/test_desktop.py          # sends NO input unless PCBRIDGE_TEST_* flags
-./.venv/bin/python -m unittest discover -s tests/contracts -t .
-./.venv/bin/python -m unittest discover -s tests/integration -t .
-(cd rust && cargo test --workspace --locked --no-fail-fast)
+./.venv/bin/python tests/run.py                 # all unit and contract tests, on every core (< 1 min)
+./.venv/bin/python tests/run.py tui settings    # only the modules with these words in their name
+./.venv/bin/python tests/run.py --integration   # a real daemon as well
+(cd rust && cargo test --workspace --locked --no-fail-fast --features pcbridge-native/test-harness)
 PCBRIDGE_TEST_NO_AGENT=1 ./.venv/bin/python tests/test_e2e.py   # ALWAYS with NO_AGENT
 ```
 
@@ -190,8 +189,11 @@ mistakes impossible.
 
 - Make your task list and have the maintainer (on a contributor's machine,
   the person at it) confirm it before starting.
-- **Test after every step.** "It raised no error" is not evidence: verify
-  with `IdleMonitor`, a screenshot, a window title or a fresh process.
+- **Test what you touched as you go, and everything once before a push**
+  (`tests/run.py --integration`). Do not repeat a suite that passed on the
+  same code. A new behavior gets one test, not a test per screen size. "It
+  raised no error" is not evidence: verify with `IdleMonitor`, a screenshot,
+  a window title or a fresh process.
 - A decision that depends on a measurement is made after the measurement.
   Record new measurements in `docs/dev/measured-facts.md`.
 - Commit at the end of each section. The maintainer's commits are
@@ -203,8 +205,8 @@ mistakes impossible.
   - An implementing session per stage commits. It does not push, tag,
     bump the version or publish, and it uses at most two subagents at
     once.
-  - A managing session reviews each stage's diff and reruns every suite
-    itself; a report is not proof. It then scans for secrets, pushes, and
+  - A managing session reviews each stage's diff and runs `tests/run.py
+    --integration` itself once; a report is not proof. It then scans for secrets, pushes, and
     asks the maintainer before the next stage starts.
   - A message to a busy session waits until its turn ends, so stop the
     turn when the work has to stop.
