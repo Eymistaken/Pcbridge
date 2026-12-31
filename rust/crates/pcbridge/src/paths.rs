@@ -1,10 +1,12 @@
 //! Where pcbridge keeps its files: one place that knows the XDG layout.
 //!
-//!     config   $XDG_CONFIG_HOME/pcbridge/config.toml   (~/.config/pcbridge)
-//!     state    $XDG_STATE_HOME/pcbridge                (~/.local/state/pcbridge)
-//!     cache    $XDG_CACHE_HOME/pcbridge                (~/.cache/pcbridge)
-//!     data     $XDG_DATA_HOME/pcbridge                 (~/.local/share/pcbridge)
-//!     runtime  $XDG_RUNTIME_DIR/pcbridge               (mode 0700; the socket)
+//! ```text
+//! config   $XDG_CONFIG_HOME/pcbridge/config.toml   (~/.config/pcbridge)
+//! state    $XDG_STATE_HOME/pcbridge                (~/.local/state/pcbridge)
+//! cache    $XDG_CACHE_HOME/pcbridge                (~/.cache/pcbridge)
+//! data     $XDG_DATA_HOME/pcbridge                 (~/.local/share/pcbridge)
+//! runtime  $XDG_RUNTIME_DIR/pcbridge               (mode 0700; the socket)
+//! ```
 //!
 //! Older pcbridge versions and the GNOME extension read the same places, so
 //! none of them moves. Nothing here creates a directory unless asked to.

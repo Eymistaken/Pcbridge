@@ -283,7 +283,7 @@ pub fn read(png: &Path, languages: &str, timeout: Duration) -> Result<Vec<Word>,
 /// and `s`, and what the small `I` is depends on the language.
 #[must_use]
 pub fn fold(text: &str) -> String {
-    let letter = |c: char| if "ıİI".contains(c) { 'i' } else { c };
+    let letter = |c: char| if "\u{131}\u{130}I".contains(c) { 'i' } else { c };
     let plain = text.chars().map(letter).flat_map(char::to_lowercase).nfkd();
     let plain: String = plain
         .filter(|c| !is_combining_mark(*c))

@@ -1,8 +1,10 @@
 //! Background jobs.
 //!
-//!     <state_dir>/jobs/<id>/meta.json    what it is
-//!                          /out.log      what it printed
-//!                          /exit_code    written when it ends
+//! ```text
+//! <state_dir>/jobs/<id>/meta.json    what it is
+//!                      /out.log      what it printed
+//!                      /exit_code    written when it ends
+//! ```
 //!
 //! Everything is on disk, so a job can be followed after a restart. With
 //! `use_scopes` each job runs in a systemd scope of its own: it then outlives

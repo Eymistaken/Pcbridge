@@ -1,4 +1,3 @@
-test_accessibility_contract
 test_activity_guard_text
 test_auditing
 test_batch_record
@@ -12,7 +11,6 @@ test_cli
 test_cli_settings
 test_clipboard_contract
 test_connections
-test_coordinate_contract
 test_coordinate_v2
 test_daemon
 test_daemon_grant
@@ -46,16 +44,12 @@ test_install_plan
 test_install_sh
 test_job_time_limits
 test_kde_windows
-test_kwin
-test_layout_matrix
 test_mcp_capture_delivery
 test_mcp_contract
 test_mcp_errors
 test_native_accessibility
 test_native_accessibility
 test_native_client
-test_native_clipboard
-test_native_clipboard
 test_native_diagnostics
 test_native_fetch
 test_native_fetch_live
@@ -74,8 +68,6 @@ test_remote_clients
 test_remote_password
 test_retired_browser
 test_runtime_contract
-test_rust_keyboard_provider
-test_rust_pointer_provider
 test_screen_buffer
 test_screen_export
 test_screen_frames
@@ -83,7 +75,6 @@ test_screen_record
 test_sessionctx
 test_setup_screen
 test_shot_artifacts
-test_shot_layout
 test_skill
 test_tomlkit_insert
 test_tool_surface
