@@ -10,8 +10,9 @@
 //!
 //! What cannot be read counts as "no".
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ use serde_json::{Value as Json, json};
 use super::errors::{Code, Error, Result};
 use super::frame::{self, Owner};
 use super::lease::{Store, Token};
+use super::provider::Grants;
 use super::session::{Kind, bus_names, busctl, environment, kind, refresh, support_note};
 use super::{a11y, hyprland, notice};
 use crate::config::Config;
@@ -762,10 +764,81 @@ impl Gate {
         };
         format!("desktop control: granted, {} left{hard}{lock}", time(left))
     }
+}
 
-    #[must_use]
-    pub fn state_dir(&self) -> &Path {
-        &self.cfg.state_dir
+thread_local! {
+    /// The grant that this thread's call was let in with.
+    static ADMITTED: RefCell<Option<Token>> = const { RefCell::new(None) };
+}
+
+/// For a thread that works for the call of another one.
+pub fn set_admitted(token: Option<Token>) {
+    ADMITTED.set(token);
+}
+
+impl Grants for Gate {
+    fn is_enabled(&self) -> bool {
+        self.cfg.desktop.enabled
+    }
+    fn needs_frame(&self) -> bool {
+        Self::needs_frame(self)
+    }
+    fn check(&self, write: bool, force: bool) -> Result<Token> {
+        set_admitted(None);
+        let token = Self::check(self, write, force)?;
+        set_admitted(Some(token.clone()));
+        Ok(token)
+    }
+    fn verify(&self, token: Option<&Token>) -> Result<()> {
+        Self::verify(self, token)
+    }
+    fn check_resources(&self, token: &Token) -> Result<()> {
+        Self::check_resources(self, token)
+    }
+    fn admitted(&self) -> Option<Token> {
+        ADMITTED.with_borrow(Clone::clone)
+    }
+    fn current_token(&self) -> Option<Token> {
+        Self::current_token(self)
+    }
+    fn touch(&self, token: Option<&Token>) -> bool {
+        let token = token.cloned().or_else(|| Self::current_token(self));
+        token.is_some_and(|token| Self::touch(self, &token))
+    }
+    fn unlock(&self, minutes: Option<i64>, reason: &str, by: &str) -> Result<(String, Token)> {
+        set_admitted(None);
+        let (message, token) = Self::unlock(self, minutes, reason, by)?;
+        set_admitted(Some(token.clone()));
+        Ok((message, token))
+    }
+    fn grant_info(&self, token: &Token) -> Result<Json> {
+        Self::grant_info(self, token)
+    }
+    fn lock(&self) -> String {
+        set_admitted(None);
+        Self::lock(self).into()
+    }
+    fn revoke_epoch(&self) -> u64 {
+        Self::revoke_epoch(self)
+    }
+    fn remaining_seconds(&self) -> u64 {
+        Self::remaining_seconds(self)
+    }
+    fn hard_remaining_seconds(&self) -> u64 {
+        Self::hard_remaining_seconds(self)
+    }
+    fn status_line(&self) -> String {
+        Self::status_line(self)
+    }
+    fn audit(&self, event: &str, fields: Json) {
+        Self::audit(self, event, fields);
+    }
+    fn close(&self) -> Result<()> {
+        Self::close(self);
+        Ok(())
+    }
+    fn state_dir(&self) -> Option<PathBuf> {
+        Some(self.cfg.state_dir.clone())
     }
 }
 

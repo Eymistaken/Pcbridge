@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::paths;
+use crate::seam;
 
 pub const WELL_KNOWN: [&str; 7] = [
     "~/.local/bin",
@@ -53,6 +54,9 @@ pub fn nvm_folders() -> Vec<PathBuf> {
 /// `name` on this PATH, or on the process's own one.
 #[must_use]
 pub fn which(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+    if let Some(answer) = seam::replaced("executables.which", (name,)) {
+        return answer.ok().flatten();
+    }
     let own = env::var_os("PATH");
     let path = path.or(own.as_deref())?;
     env::split_paths(path)

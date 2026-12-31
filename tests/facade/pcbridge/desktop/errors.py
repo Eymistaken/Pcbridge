@@ -43,3 +43,11 @@ class DesktopError(RuntimeError):
 
 def from_rust(raw):
     return DesktopError(**raw)
+
+
+def error_from_decision(decision):
+    return DesktopError(
+        code=getattr(decision, "code", None) or ErrorCode.UNSUPPORTED, message=decision.reason,
+        category=getattr(decision, "category", None) or ErrorCategory.SAFETY,
+        retryable=getattr(decision, "retryable", False), suggested_action=getattr(decision, "suggested_action", ""),
+        permission_scope=getattr(decision, "permission_scope", None))

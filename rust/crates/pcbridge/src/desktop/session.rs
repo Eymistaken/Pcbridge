@@ -683,7 +683,10 @@ pub fn busctl(args: &[&str]) -> Option<Json> {
     }
     let mut command = Command::new("busctl");
     command.args(["--user", "--json=short"]).args(args);
-    let done = command::run(&mut command, Duration::from_secs(5)).ok()?;
+    // Those that ask the bus for a short answer get no longer time here.
+    let quick = args.first().is_some_and(|arg| arg.starts_with("--timeout"));
+    let time = Duration::from_secs(if quick { 1 } else { 5 });
+    let done = command::run(&mut command, time).ok()?;
     let answer: Json = serde_json::from_slice(&done.stdout)
         .ok()
         .filter(|_| done.ok())?;

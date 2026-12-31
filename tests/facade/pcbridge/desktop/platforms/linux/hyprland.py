@@ -1,3 +1,6 @@
+import subprocess  # noqa: F401 - patched by tests
+
+from ... import session  # noqa: F401 - patched by tests
 from ...._rust import asked, call, seam
 
 

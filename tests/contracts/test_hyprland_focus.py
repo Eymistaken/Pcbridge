@@ -1,7 +1,6 @@
 """Exact compositor activation retains admission and never guesses keys."""
 
 import unittest
-from contextvars import copy_context
 from types import SimpleNamespace
 from unittest import mock
 
@@ -127,23 +126,21 @@ class HyprlandFocusTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_missing_sequence_and_replacement_cannot_pass_the_runtime_checkpoint(self):
-        with mock.patch.object(DesktopRuntime, "refresh_capture_deadline"):
+        with mock.patch.object(compositor, "current", return_value=compositor.HYPRLAND):
             gate = mock.Mock(last_token=mock.Mock(return_value="original"),
                              verify=mock.Mock(return_value=Decision(True)))
             gate.requires_frame = False
             runtime = DesktopRuntime(capture_provider=mock.Mock(), input_provider=mock.Mock(),
                 accessibility_provider=mock.Mock(), gate=gate)
-            with self.assertRaises(DesktopError):
-                runtime.compositor_checkpoint()
-            with runtime.write_sequence("focus"):
-                copied = copy_context()
+            with runtime.write_sequence("focus") as guard:
                 gate.last_token.return_value = "replacement"
-                runtime.compositor_checkpoint()
-                self.assertEqual(gate.verify.call_args.args, ("original",))
-            with self.assertRaises(DesktopError):
-                runtime.compositor_checkpoint()
-            with self.assertRaises(DesktopError):
-                copied.run(runtime.compositor_checkpoint)
+                # The checkpoint belongs to the grant the call was let in with.
+                guard.admit()
+                self.assertEqual(gate.verify.call_args.args[0].grant_id, "original")
+            # Outside a sequence there is none to pass.
+            with self.assertRaises(DesktopError) as refused:
+                apps.bring_to_front(A.ref, mock.Mock(), mock.Mock(), mock.Mock())
+            self.assertEqual(refused.exception.code, ErrorCode.GRANT_REQUIRED)
             runtime.close()
 
 

@@ -82,12 +82,23 @@ fn read_all(source: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
 }
 
 /// What a test says that the program did.
-fn replaced(command: &Command) -> Option<io::Result<Done>> {
+fn replaced(
+    command: &Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> Option<io::Result<Done>> {
     let words = [command.get_program()]
         .into_iter()
         .chain(command.get_args());
     let words: Vec<_> = words.map(|word| word.to_string_lossy()).collect();
-    let answer: Result<(i32, String, String), _> = seam::replaced("command.run", (words,))?;
+    let answer: Result<(i32, String, String), _> = seam::replaced(
+        "command.run",
+        (
+            words,
+            timeout.as_secs_f64(),
+            input.map(String::from_utf8_lossy),
+        ),
+    )?;
     Some(
         answer
             .map_err(|raised| match raised.text() {
@@ -114,7 +125,7 @@ pub fn run_with(
     input: Option<&[u8]>,
     timeout: Duration,
 ) -> io::Result<Done> {
-    if let Some(done) = replaced(command) {
+    if let Some(done) = replaced(command, input, timeout) {
         return done;
     }
     let stdin = if input.is_some() {

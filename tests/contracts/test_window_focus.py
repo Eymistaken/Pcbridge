@@ -66,7 +66,7 @@ class FocusFastPathTests(unittest.TestCase):
         )
         self.assertEqual(
             sleep.call_args_list,
-            [mock.call(0), mock.call(apps.SEARCH_RESULTS), mock.call(apps.SEARCH_ACTIVATE)],
+            [mock.call(apps.SEARCH_SETTLE), mock.call(apps.SEARCH_RESULTS), mock.call(apps.SEARCH_ACTIVATE)],
         )
         self.assertEqual(
             result, "target-app | Target Window raised (GNOME search, fallback path)"
@@ -81,7 +81,7 @@ class FocusFastPathTests(unittest.TestCase):
         focused = mock.Mock(side_effect=[
             ("Other", "Other"), ("target-app", "Target Window"),
         ])
-        reply = SimpleNamespace(returncode=0, stdout="b false\n", stderr="")
+        reply = SimpleNamespace(returncode=0, stdout='{"type":"b","data":[false]}', stderr="")
         with (
             mock.patch.object(apps.subprocess, "run", return_value=reply),
             mock.patch.object(apps, "entries", return_value=[TARGET]),
@@ -112,7 +112,7 @@ class FocusFastPathTests(unittest.TestCase):
         )
 
     def test_dbus_call_uses_bounded_argument_vector(self) -> None:
-        reply = SimpleNamespace(returncode=0, stdout="b true\n", stderr="")
+        reply = SimpleNamespace(returncode=0, stdout='{"type":"b","data":[true]}', stderr="")
         with mock.patch.object(apps.subprocess, "run", return_value=reply) as run:
             self.assertTrue(apps._extension_activate("A target; $(not shell)"))
 
@@ -123,7 +123,7 @@ class FocusFastPathTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 1.0)
 
     def test_extension_availability_is_a_read_only_name_owner_probe(self) -> None:
-        reply = SimpleNamespace(returncode=0, stdout="b true\n", stderr="")
+        reply = SimpleNamespace(returncode=0, stdout='{"type":"b","data":[true]}', stderr="")
         with mock.patch.object(apps.subprocess, "run", return_value=reply) as run:
             self.assertTrue(apps.extension_focus_available())
 

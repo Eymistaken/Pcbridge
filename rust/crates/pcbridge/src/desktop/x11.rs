@@ -32,6 +32,12 @@ fn place() -> Option<(NativeSpec, PathBuf)> {
     place.clone()
 }
 
+/// The native helper of this config, when there is one.
+#[must_use]
+pub fn helper() -> Option<PathBuf> {
+    native::discover(&place()?.0).ok()
+}
+
 /// The answer; none without a helper, a grant or an answer. A title is content
 /// of the screen, so `granted` questions carry the open grant and are not
 /// asked without one.

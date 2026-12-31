@@ -12,6 +12,7 @@ enum Command {
     Version,
     BuildInfo,
     IdleWatch,
+    Kwin,
     ExportFrames(pcbridge_native::recorder::export::ExportRequest),
     GlowWatch(std::path::PathBuf, pcbridge_core::LeaseToken),
     Tray(std::path::PathBuf, bool),
@@ -40,6 +41,13 @@ fn main() -> ExitCode {
         }
         Command::Serve(mode) => serve(mode),
         Command::IdleWatch => idle_watch(),
+        Command::Kwin => match pcbridge_native::platform::linux::kwin_script::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("pcbridge-native kwin: {error}");
+                ExitCode::from(1)
+            }
+        },
         Command::ExportFrames(request) => export_frames(&request),
         Command::Tray(directory, control) => {
             match pcbridge_native::platform::linux::tray::run(&directory, control) {
@@ -110,6 +118,7 @@ fn command_from_args(arguments: Vec<OsString>) -> Result<Command, &'static str> 
         [Some("--version")] => Ok(Command::Version),
         [Some("--build-info")] => Ok(Command::BuildInfo),
         [Some("idle-watch")] => Ok(Command::IdleWatch),
+        [Some("kwin")] => Ok(Command::Kwin),
         [Some("export-frames"), rest @ ..] => {
             let rest: Option<Vec<&str>> = rest.iter().copied().collect();
             let rest = rest.ok_or("export-frames: arguments must be UTF-8")?;

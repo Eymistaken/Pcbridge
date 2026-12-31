@@ -13,6 +13,7 @@ pub mod idle;
 pub mod image_copy;
 pub mod input;
 pub mod kwin_screenshot;
+pub mod kwin_script;
 pub mod pipewire_source;
 pub mod polled;
 pub mod readiness;

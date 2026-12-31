@@ -202,7 +202,7 @@ class NativeClipboardTests(unittest.TestCase):
             return original_request(method, params, **kwargs)
 
         helper.request = fail_second_write  # type: ignore[method-assign]
-        with self.assertLogs("pcbridge.desktop.backends.rust", level="WARNING"):
+        with self.assertLogs("pcbridge", level="WARNING"):
             note = provider.type_text("yeni", restore_clipboard=True)
         self.assertIn("characters through the clipboard", note)
 

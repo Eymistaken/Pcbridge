@@ -14,10 +14,12 @@ mod daemon;
 mod files;
 mod gate;
 mod native;
+mod parts;
+mod screen;
 mod system;
 
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -94,12 +96,15 @@ fn follow(environment: &serde_json::Map<String, Json>) {
 thread_local! {
     /// The call this thread works for; 0 in a thread that the library started.
     static CALL: Cell<u64> = const { Cell::new(0) };
+    static MY_SEAMS: RefCell<Option<Seams>> = const { RefCell::new(None) };
 }
 /// The questions that wait for an answer from the test.
 static ASKING: Mutex<Option<HashMap<u64, Sender<Json>>>> = Mutex::new(None);
 static NUMBERS: AtomicU64 = AtomicU64::new(1);
 /// What the test replaced, by its name in `pcbridge::seam`.
-static SEAMS: Mutex<Option<HashMap<String, Asked>>> = Mutex::new(None);
+type Seams = Arc<HashMap<String, Asked>>;
+/// Those of the last call, for the threads that the library starts.
+static SEAMS: Mutex<Option<Seams>> = Mutex::new(None);
 
 /// A function that lives in the test, by its number.
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -132,7 +137,8 @@ impl Asked {
 }
 
 fn replaced(name: &str, args: Json) -> Option<Result<Json, Raised>> {
-    let seam = held(&SEAMS).as_ref()?.get(name).copied()?;
+    let mine = MY_SEAMS.with_borrow(Clone::clone);
+    let seam = mine.or_else(|| held(&SEAMS).clone())?.get(name).copied()?;
     // One argument may come without its list.
     let args = if args.is_array() { args } else { json!([args]) };
     let args = if args == json!([null]) {
@@ -162,14 +168,33 @@ fn answer(objects: &Objects, name: &str, args: Json) -> Answer {
         files::call,
         gate::call,
         native::call,
+        parts::call,
+        screen::call,
         system::call,
     ];
     let answer = areas.iter().find_map(|area| area(objects, name, &mut args));
     answer.unwrap_or_else(|| Err(format!("nothing answers to {name}")))
 }
 
+/// What the library logs goes to the test's own log.
+struct Log;
+
+impl log::Log for Log {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        send(&json!({
+            "log": record.args().to_string(), "level": record.level().as_str(),
+            "module": record.target().replace("::", "."),
+        }));
+    }
+    fn flush(&self) {}
+}
+
 fn main() -> io::Result<()> {
     let _ = HOOK.set(replaced);
+    let _ = log::set_logger(&Log).map(|()| log::set_max_level(log::LevelFilter::Info));
     let objects = Arc::<Objects>::default();
     for line in io::stdin().lock().lines() {
         let mut message: Json = serde_json::from_str(&line?)?;
@@ -184,8 +209,9 @@ fn main() -> io::Result<()> {
             continue;
         }
         if let Ok(seams) = serde_json::from_value(message["seams"].take()) {
-            *held(&SEAMS) = Some(seams);
+            *held(&SEAMS) = Some(Arc::new(seams));
         }
+        let seams = held(&SEAMS).clone();
         if let Some(environment) = message["env"].as_object() {
             follow(environment);
         }
@@ -195,6 +221,7 @@ fn main() -> io::Result<()> {
         let objects = Arc::clone(&objects);
         thread::spawn(move || {
             CALL.set(id);
+            MY_SEAMS.set(seams);
             let args = message["args"].take();
             let name = message["call"].as_str().unwrap_or_default();
             let answer = catch_unwind(AssertUnwindSafe(|| answer(&objects, name, args)));

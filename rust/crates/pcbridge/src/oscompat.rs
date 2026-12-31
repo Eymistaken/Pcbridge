@@ -31,6 +31,10 @@ pub fn lock(file: &File, exclusive: bool, wait: bool) -> io::Result<()> {
     )?)
 }
 
+pub fn unlock(file: &File) -> io::Result<()> {
+    Ok(rustix::fs::flock(file, FlockOperation::Unlock)?)
+}
+
 /// Mode 0700 for a directory, 0600 for a file.
 pub fn restrict(path: &Path) -> io::Result<()> {
     let mode = if path.is_dir() { 0o700 } else { 0o600 };

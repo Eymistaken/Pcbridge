@@ -46,6 +46,9 @@ class Monitor:
 
 
 def _sent(monitors):
+    # A test that replaces the layout's name as well lists anything at all.
+    monitors = [m if hasattr(m, "connector") else Monitor(i, "?", 0, 0, 1, 1, 1.0, False)
+                for i, m in enumerate(monitors, 1)]
     return [{**vars(m), "platform_x": m.platform[0], "platform_y": m.platform[1]} for m in monitors]
 
 
@@ -107,6 +110,16 @@ def _given(mons):
     return list_monitors() if mons is None else mons
 
 
+def round_half_away(value):
+    return int(value + 0.5) if value >= 0 else -int(-value + 0.5)
+
+
+def _ordered(mons):
+    """Numbered from the left, as `resolve_state` does it."""
+    return [dataclasses.replace(m, index=i) for i, m in enumerate(sorted(mons, key=lambda m: (m.x, m.y)), 1)]
+
+
+@seam("monitors.topology_id", ask=lambda now: now())
 def topology_id(mons=None):
     return _ask("topology_id", _sent(_given(mons)), [])
 

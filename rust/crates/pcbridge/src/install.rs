@@ -70,6 +70,17 @@ pub fn kind() -> Kind {
     }
 }
 
+/// The path that stays the same: clients and units run this one, and an update
+/// changes only what it leads to.
+#[must_use]
+pub fn launcher() -> PathBuf {
+    match kind() {
+        Kind::Deb | Kind::Pacman => "/usr/bin/pcbridge".into(),
+        Kind::User | Kind::Nix => paths::home().join(".local/bin/pcbridge"),
+        Kind::Git | Kind::Other => env::current_exe().unwrap_or_else(|_| "pcbridge".into()),
+    }
+}
+
 /// How this installation gets a native helper, in one sentence.
 #[must_use]
 pub fn helper_remedy(kind: Kind, has_cargo: bool) -> String {

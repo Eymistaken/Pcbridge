@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use pcbridge_core::display::{
     self, DisplayMode, DisplayState, LayoutMode, LogicalMonitor, PhysicalMonitor,
 };
-pub use pcbridge_core::display::{Monitor, canvas_size, platform_origin, topology_id};
+pub use pcbridge_core::display::{Monitor, canvas_size, platform_origin};
 use regex::Regex;
 use serde_json::{Value as Json, json};
 
@@ -277,6 +277,14 @@ pub fn list_now() -> Table {
         *kept = Some((Instant::now(), kept_as(), monitors.clone()));
     }
     Ok(monitors)
+}
+
+/// What this layout is called: the same as in the native helper, which refuses
+/// a request made for another one.
+#[must_use]
+pub fn topology_id(monitors: &[Monitor]) -> String {
+    let given = seam::replaced("monitors.topology_id", ()).and_then(Result::ok);
+    given.unwrap_or_else(|| display::topology_id(monitors))
 }
 
 pub fn forget() {

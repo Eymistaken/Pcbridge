@@ -9,9 +9,12 @@ import atexit
 import dataclasses
 import itertools
 import json
+import logging
 import operator
 import os
 import queue
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -62,20 +65,42 @@ def seam_value(name: str, module: str, attribute: str) -> None:
     _seams.append(Seam(name, module, attribute, original, None, None, lambda value: value))
 
 
+def also(name: str, module: str, attribute: str, function: Any = None) -> None:
+    """`attribute` of `module` is another name of a function with this seam: a
+    test may replace that one too."""
+    known = next(s for s in _seams if s.name == name)
+    original = operator.attrgetter(attribute)(sys.modules[module]) if function is None else function
+    _seams.append(dataclasses.replace(known, module=module, attribute=attribute, original=original))
+
+
+# The seams that this thread answers right now. What the test's function calls
+# itself is the real one.
+_answering = threading.local()
+
+
 def seamed() -> dict[str, int]:
     """The seams that a test has replaced now, each with the number to ask."""
     out = {}
+    busy = getattr(_answering, "names", ())
     for s in _seams:
-        now = operator.attrgetter(s.attribute)(sys.modules[s.module])
-        if now is s.original:
+        try:
+            now = operator.attrgetter(s.attribute)(sys.modules[s.module])
+        except AttributeError:      # `time` with only one of its functions
+            continue
+        if now is s.original or s.name in busy:
             continue
 
         def ask(*given: Any, s: Seam = s, now: Any = now) -> Any:
-            if s.ask:
-                return s.ask(now, *given)
-            positional, named = s.args(*given) if s.args else ((), {})
-            value = now(*positional, **named)
-            return s.result(value) if s.result else value
+            before = getattr(_answering, "names", ())
+            _answering.names = (*before, s.name)
+            try:
+                if s.ask:
+                    return s.ask(now, *given)
+                positional, named = s.args(*given) if s.args else (given, {})
+                value = now(*positional, **named)
+                return s.result(value) if s.result else value
+            finally:
+                _answering.names = before
 
         key = (id(s), id(now))
         if key not in _asked_seams:
@@ -94,9 +119,14 @@ def _ran(done: Any) -> list[Any]:
     return [code if isinstance(code, int) else 0, text(done.stdout), text(done.stderr)]
 
 
+def _run_args(argv: list[str], timeout: float, given: str | None) -> Any:
+    named = {"capture_output": True, "text": True, "timeout": timeout}
+    return (argv,), named if given is None else {**named, "input": given}
+
+
 # A test that patches `subprocess.run` answers for the programs Rust runs.
-_seams.append(Seam("command.run", "subprocess", "run", subprocess.run,
-                   lambda argv: ((argv,), {"capture_output": True, "text": True}), _ran, None))
+_seams.append(Seam("command.run", "subprocess", "run", subprocess.run, _run_args, _ran, None))
+_seams.append(Seam("executables.which", "shutil", "which", shutil.which, None, None, None))
 
 
 class RustError(Exception):
@@ -119,6 +149,14 @@ def plain(value: Any) -> Any:
     raise TypeError(f"no JSON for {type(value).__name__}")
 
 
+def dumps(value: Any) -> str:
+    """JSON; what has no number there (NaN) is null, and a huge one a float."""
+    try:
+        return json.dumps(value, default=plain, allow_nan=False)
+    except ValueError:
+        return re.sub(r"\b-?(NaN|Infinity)\b", "null", json.dumps(value, default=plain))
+
+
 class Program:
     """One running `pcbridge-test`. Its environment and its folder follow this
     process's, which the tests change."""
@@ -138,6 +176,10 @@ class Program:
     def read(self) -> None:
         for line in self.process.stdout:
             message = json.loads(line)
+            if "log" in message:
+                level = {"WARN": "WARNING"}.get(message["level"], message["level"])
+                logging.getLogger(message["module"]).log(getattr(logging, level), "%s", message["log"])
+                continue
             waiting = self.waiting.get(message["id"])
             if waiting is not None:
                 waiting.put(message)
@@ -156,13 +198,13 @@ class Program:
                 seams = seamed()
                 if seams != self.seams:
                     message["seams"] = self.seams = seams
-            self.process.stdin.write(json.dumps(message, default=plain) + "\n")
+            self.process.stdin.write(dumps(message) + "\n")
 
     def answer(self, question: dict[str, Any]) -> None:
         reply = {"number": question["number"]}
         try:
             reply["answer"] = _functions[question["ask"]](*question["args"])
-            json.dumps(reply["answer"], default=plain)
+            dumps(reply["answer"])
         except Exception as exc:  # noqa: BLE001 - Rust is told, whatever it is
             reply.pop("answer", None)
             fields = getattr(exc, "to_dict", None)
@@ -185,7 +227,13 @@ class Program:
             if answer["error"].startswith('{"desktop":'):
                 from .desktop.errors import from_rust
 
-                raise from_rust(json.loads(answer["error"])["desktop"])
+                error = json.loads(answer["error"])["desktop"]
+                for raised in reversed(self.raised[-8:]):
+                    # What a test's own object raised comes back as it was.
+                    fields = getattr(raised, "to_dict", None)
+                    if (fields() if fields else {"message": str(raised)}).items() <= error.items():
+                        raise raised
+                raise from_rust(error)
             raise RustError(answer["error"])
         return answer["ok"]
 

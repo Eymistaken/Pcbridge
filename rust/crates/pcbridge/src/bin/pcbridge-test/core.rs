@@ -308,6 +308,11 @@ fn settings_call(objects: &Objects, name: &str, args: Json) -> Answer {
     }
 }
 
+/// The only argument, whatever it is.
+pub fn value<T: serde::de::DeserializeOwned>(args: Json) -> Result<T, String> {
+    take::<(T,)>(args).map(|(value,)| value)
+}
+
 pub fn one(args: Json) -> Result<String, String> {
     take::<(String,)>(args).map(|(text,)| text)
 }

@@ -2,6 +2,8 @@
 
 pub mod assets;
 pub mod audit;
+pub mod cancel;
+pub mod clock;
 pub mod command;
 pub mod config;
 pub mod desktop;
@@ -19,12 +21,14 @@ pub mod nixos;
 pub mod oscompat;
 pub mod passphrase;
 pub mod paths;
+pub mod picture;
 pub mod platform;
 pub mod power;
 pub mod seam;
 pub mod session;
 pub mod settings;
 pub mod shell;
+pub mod shots;
 pub mod sysinfo;
 pub mod text;
 pub mod tmux;

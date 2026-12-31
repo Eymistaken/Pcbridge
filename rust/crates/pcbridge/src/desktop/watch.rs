@@ -9,12 +9,12 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::lease::Token;
-use super::safety::Gate;
+use super::provider::SharedGrants;
 
 pub type Cleanup = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Watch {
-    gate: Arc<Gate>,
+    gate: SharedGrants,
     cleanup: Cleanup,
     token: Arc<Mutex<Option<Token>>>,
     started: AtomicBool,
@@ -23,7 +23,7 @@ pub struct Watch {
 
 impl Watch {
     #[must_use]
-    pub fn new(gate: Arc<Gate>, cleanup: Cleanup) -> Self {
+    pub fn new(gate: SharedGrants, cleanup: Cleanup) -> Self {
         Self {
             gate,
             cleanup,

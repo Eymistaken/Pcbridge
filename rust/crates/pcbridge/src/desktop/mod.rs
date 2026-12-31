@@ -1,14 +1,34 @@
 //! The keyboard, the pointer and the screen.
 
 pub mod a11y;
+pub mod apps;
+pub mod capability;
+pub mod capture;
 pub mod errors;
+pub mod execution;
+pub mod export;
+pub mod focused;
 pub mod frame;
+pub mod frames;
+pub mod helper;
 pub mod hyprland;
+pub mod input;
+pub mod kwin;
 pub mod lease;
 pub mod monitors;
 pub mod notice;
+pub mod ocr;
+pub mod panelicon;
 pub mod policy;
+pub mod provider;
+pub mod recording;
+pub mod runtime;
 pub mod safety;
 pub mod session;
+pub mod share;
+pub mod tray;
+pub mod tree;
+pub mod typing;
 pub mod watch;
+pub mod windows;
 pub mod x11;

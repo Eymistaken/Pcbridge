@@ -183,7 +183,7 @@ class GrantBoundHelperTests(unittest.TestCase):
         def broken(_stale) -> None:
             raise RuntimeError("release failed")
 
-        with self.assertLogs("pcbridge.desktop.backends.rust", level="WARNING"):
+        with self.assertLogs("pcbridge", level="WARNING"):
             second = bound.for_grant(("grant-2", 0), retire=broken)
         self.assertTrue(first.closed)
         self.assertIs(bound.client, second)
