@@ -21,6 +21,8 @@ Unix socket: no network, no OAuth. Remote clients use HTTPS + OAuth 2.1
 through Tailscale Funnel (optional). Architecture:
 [docs/architecture.md](docs/architecture.md).
 
+**This branch is the unfinished Rust port: read [HANDOFF.md](HANDOFF.md) first.**
+
 Open work: [ROADMAP.md](ROADMAP.md). Screen recording (stages V1 to V5)
 shipped in 2.13.0. Its stages, decisions and rules are in
 [docs/dev/screen-recording-plan.md](docs/dev/screen-recording-plan.md), and
