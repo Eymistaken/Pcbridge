@@ -189,6 +189,17 @@ mistakes impossible.
 
 - Make your task list and have the maintainer (on a contributor's machine,
   the person at it) confirm it before starting.
+- **[ROADMAP.md](ROADMAP.md) is the one list of open work**: features,
+  ideas and bugs. The live checks are in
+  [REMAINING_TESTS.md](REMAINING_TESTS.md).
+  - Read both before you start a feature, an idea or a fix, and whenever the
+    maintainer asks what is left or what to do next. Look under *Decided
+    against* too, so that a dropped idea does not come back.
+  - A new idea, request or bug that is not done at once goes into *New
+    ideas*, dated, with what would prove it done.
+  - When a piece of work is finished, mark it done there in the same commit
+    or push, add what it left open, and end your report with what is still
+    open: the next few items by name, not the whole list.
 - **Test what you touched as you go, and everything once before a push**
   (`tests/run.py --integration`). Do not repeat a suite that passed on the
   same code. A new behavior gets one test, not a test per screen size. "It
@@ -224,6 +235,6 @@ mistakes impossible.
 | [docs/native/](docs/native/) | the Rust helper: protocol, capture, packaging, verification |
 | [gnome-extension/README.md](gnome-extension/README.md) | the extension, its emergency undo, nested development |
 | [config.example.toml](config.example.toml) | every setting, commented: the reference |
-| [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md) | what changed, what is open |
+| [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md) | what changed; what is open and the new ideas (*Working style* says when to read and update it) |
 | [REMAINING_TESTS.md](REMAINING_TESTS.md) | the live checks still open, with how to run them safely |
 | [AGENTS.md](AGENTS.md) | a thin pointer here for other agents; do not copy this file into it |
